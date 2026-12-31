@@ -1,16 +1,17 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
+use crate::request::MaybeInvalid;
 use jmap_tools::{Key, Property};
 use registry::types::{
     error::{PatchError, ValidationError},
     id::ObjectId,
 };
 use std::borrow::Cow;
-use types::id::Id;
+use types::{blob::BlobId, id::Id};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(bound(serialize = "InvalidProperty<P>: serde::Serialize"))]
@@ -45,6 +46,10 @@ struct SetErrorInner<P: Property> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[serde(rename = "validationErrors")]
     validation_errors: Vec<ValidationError>,
+
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(rename = "notFound")]
+    not_found: Vec<MaybeInvalid<BlobId>>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,12 +92,8 @@ pub enum SetErrorType {
     ForbiddenFrom,
     #[serde(rename = "invalidEmail")]
     InvalidEmail,
-    #[serde(rename = "tooManyRecipients")]
-    TooManyRecipients,
     #[serde(rename = "noRecipients")]
     NoRecipients,
-    #[serde(rename = "invalidRecipients")]
-    InvalidRecipients,
     #[serde(rename = "forbiddenMailFrom")]
     ForbiddenMailFrom,
     #[serde(rename = "forbiddenToSend")]
@@ -101,16 +102,20 @@ pub enum SetErrorType {
     CannotUnsend,
     #[serde(rename = "alreadyExists")]
     AlreadyExists,
-    #[serde(rename = "invalidScript")]
-    InvalidScript,
-    #[serde(rename = "scriptIsActive")]
-    ScriptIsActive,
+    #[serde(rename = "invalidSieve")]
+    InvalidSieve,
+    #[serde(rename = "sieveIsActive")]
+    SieveIsActive,
     #[serde(rename = "addressBookHasContents")]
     AddressBookHasContents,
     #[serde(rename = "nodeHasChildren")]
     NodeHasChildren,
     #[serde(rename = "calendarHasEvent")]
     CalendarHasEvent,
+    #[serde(rename = "noSupportedScheduleMethods")]
+    NoSupportedScheduleMethods,
+    #[serde(rename = "mdnAlreadySent")]
+    MdnAlreadySent,
     // Stalwart registry errors
     #[serde(rename = "objectIsLinked")]
     ObjectIsLinked,
@@ -120,45 +125,25 @@ pub enum SetErrorType {
     PrimaryKeyViolation,
     #[serde(rename = "validationFailed")]
     ValidationFailed,
-}
-
-impl SetErrorType {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            SetErrorType::Forbidden => "forbidden",
-            SetErrorType::OverQuota => "overQuota",
-            SetErrorType::TooLarge => "tooLarge",
-            SetErrorType::RateLimit => "rateLimit",
-            SetErrorType::NotFound => "notFound",
-            SetErrorType::InvalidPatch => "invalidPatch",
-            SetErrorType::WillDestroy => "willDestroy",
-            SetErrorType::InvalidProperties => "invalidProperties",
-            SetErrorType::Singleton => "singleton",
-            SetErrorType::BlobNotFound => "blobNotFound",
-            SetErrorType::MailboxHasChild => "mailboxHasChild",
-            SetErrorType::MailboxHasEmail => "mailboxHasEmail",
-            SetErrorType::TooManyKeywords => "tooManyKeywords",
-            SetErrorType::TooManyMailboxes => "tooManyMailboxes",
-            SetErrorType::ForbiddenFrom => "forbiddenFrom",
-            SetErrorType::InvalidEmail => "invalidEmail",
-            SetErrorType::TooManyRecipients => "tooManyRecipients",
-            SetErrorType::NoRecipients => "noRecipients",
-            SetErrorType::InvalidRecipients => "invalidRecipients",
-            SetErrorType::ForbiddenMailFrom => "forbiddenMailFrom",
-            SetErrorType::ForbiddenToSend => "forbiddenToSend",
-            SetErrorType::CannotUnsend => "cannotUnsend",
-            SetErrorType::AlreadyExists => "alreadyExists",
-            SetErrorType::InvalidScript => "invalidScript",
-            SetErrorType::ScriptIsActive => "scriptIsActive",
-            SetErrorType::AddressBookHasContents => "addressBookHasContents",
-            SetErrorType::NodeHasChildren => "nodeHasChildren",
-            SetErrorType::CalendarHasEvent => "calendarHasEvent",
-            SetErrorType::ObjectIsLinked => "objectIsLinked",
-            SetErrorType::InvalidForeignKey => "invalidForeignKey",
-            SetErrorType::PrimaryKeyViolation => "primaryKeyViolation",
-            SetErrorType::ValidationFailed => "validationFailed",
-        }
-    }
+    // Stalwart scheduling errors
+    #[serde(rename = "invitationLimit")]
+    InvitationLimit,
+    #[serde(rename = "pollNotOpen")]
+    PollNotOpen,
+    #[serde(rename = "pollReminderTooSoon")]
+    PollReminderTooSoon,
+    #[serde(rename = "pollAllAnswered")]
+    PollAllAnswered,
+    #[serde(rename = "pollMailDisabled")]
+    PollMailDisabled,
+    #[serde(rename = "pollFinalizing")]
+    PollFinalizing,
+    #[serde(rename = "pollOutcomeChanged")]
+    PollOutcomeChanged,
+    #[serde(rename = "pollDeadlinePassed")]
+    PollDeadlinePassed,
+    #[serde(rename = "pollChoicePassed")]
+    PollChoicePassed,
 }
 
 impl<T: Property> SetError<T> {
@@ -171,12 +156,30 @@ impl<T: Property> SetError<T> {
             object_id: None,
             linked_objects: Vec::new(),
             validation_errors: Vec::new(),
+            not_found: Vec::new(),
         }))
+    }
+
+    pub fn with_not_found(mut self, not_found: Vec<MaybeInvalid<BlobId>>) -> Self {
+        self.0.not_found = not_found;
+        self
     }
 
     pub fn with_description(mut self, description: impl Into<Cow<'static, str>>) -> Self {
         self.0.description = description.into().into();
         self
+    }
+
+    pub fn error_type(&self) -> &SetErrorType {
+        &self.0.type_
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        self.0.description.as_deref()
+    }
+
+    pub fn validation_errors(&self) -> &[ValidationError] {
+        &self.0.validation_errors
     }
 
     pub fn with_property(mut self, property: impl Into<InvalidProperty<T>>) -> Self {
@@ -225,6 +228,19 @@ impl<T: Property> SetError<T> {
         Self::new(SetErrorType::InvalidProperties)
     }
 
+    pub fn invalid_property(
+        property: impl Into<InvalidProperty<T>>,
+        description: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self::invalid_properties()
+            .with_property(property)
+            .with_description(description)
+    }
+
+    pub fn not_an_object() -> Self {
+        Self::invalid_properties().with_description("Expected an object.")
+    }
+
     pub fn invalid_patch() -> Self {
         Self::new(SetErrorType::InvalidPatch)
     }
@@ -237,6 +253,12 @@ impl<T: Property> SetError<T> {
         Self::new(SetErrorType::NotFound)
     }
 
+    pub fn missing_blob(blob_id: MaybeInvalid<BlobId>) -> Self {
+        Self::blob_not_found()
+            .with_description("The blobId does not exist, or you do not have access to it.")
+            .with_not_found(vec![blob_id])
+    }
+
     pub fn blob_not_found() -> Self {
         Self::new(SetErrorType::BlobNotFound)
     }
@@ -247,6 +269,12 @@ impl<T: Property> SetError<T> {
 
     pub fn already_exists() -> Self {
         Self::new(SetErrorType::AlreadyExists)
+    }
+
+    pub fn no_supported_schedule_methods(calendar_address: &str) -> Self {
+        Self::new(SetErrorType::NoSupportedScheduleMethods).with_description(format!(
+            "No supported scheduling method for calendar address {calendar_address}."
+        ))
     }
 
     pub fn too_large() -> Self {
@@ -326,6 +354,7 @@ impl From<PatchError> for SetError<registry::schema::properties::Property> {
             object_id: None,
             linked_objects: Vec::new(),
             validation_errors: Vec::new(),
+            not_found: Vec::new(),
         }))
     }
 }

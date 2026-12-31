@@ -1,12 +1,13 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use jmap_tools::{Element, Key, Property};
+use serde::{Serialize, Serializer};
 use std::{borrow::Cow, str::FromStr};
-use types::id::Id;
+use types::{id::Id, text::Text};
 
 #[derive(Debug, Clone, Default)]
 pub struct SearchSnippet;
@@ -23,20 +24,11 @@ pub enum SearchSnippetValue {
     Id(Id),
 }
 
-impl Property for SearchSnippetProperty {
-    fn try_parse(_: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        SearchSnippetProperty::parse(value)
-    }
-
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            SearchSnippetProperty::Preview => "preview",
-            SearchSnippetProperty::Subject => "subject",
-            SearchSnippetProperty::EmailId => "emailId",
-        }
-        .into()
-    }
-}
+static_property!(SearchSnippetProperty {
+    "emailId" => EmailId,
+    "subject" => Subject,
+    "preview" => Preview,
+});
 
 impl Element for SearchSnippetValue {
     type Property = SearchSnippetProperty;
@@ -54,19 +46,13 @@ impl Element for SearchSnippetValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            SearchSnippetValue::Id(id) => id.to_string().into(),
-        }
-    }
+    value_text!();
 }
 
-impl SearchSnippetProperty {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"emailId" => SearchSnippetProperty::EmailId,
-            b"subject" => SearchSnippetProperty::Subject,
-            b"preview" => SearchSnippetProperty::Preview,
-        )
+impl SearchSnippetValue {
+    pub fn text(&self) -> Text<'_> {
+        match self {
+            SearchSnippetValue::Id(id) => Text::Id(*id),
+        }
     }
 }

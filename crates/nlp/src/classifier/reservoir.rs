@@ -1,10 +1,10 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use rand::{RngExt, seq::IndexedRandom};
+use rand::{Rng, RngExt, seq::IndexedRandom};
 
 #[derive(rkyv::Archive, rkyv::Deserialize, rkyv::Serialize, Debug)]
 pub struct SampleReservoir<T> {
@@ -19,7 +19,13 @@ pub struct SampleReservoirClass<T> {
 }
 
 impl<T: Clone + Eq> SampleReservoir<T> {
-    pub fn update_reservoir(&mut self, item: &T, is_spam: bool, capacity: usize) {
+    pub fn update_reservoir(
+        &mut self,
+        item: &T,
+        is_spam: bool,
+        capacity: usize,
+        rng: &mut impl Rng,
+    ) {
         let class = if is_spam {
             &mut self.spam
         } else {
@@ -32,7 +38,7 @@ impl<T: Clone + Eq> SampleReservoir<T> {
             class.buffer.push(item.clone());
         } else if let Some(buf) = class
             .buffer
-            .get_mut(rand::rng().random_range(0..class.total_seen as usize))
+            .get_mut(rng.random_range(0..class.total_seen as usize))
         {
             *buf = item.clone();
         }
@@ -52,6 +58,7 @@ impl<T: Clone + Eq> SampleReservoir<T> {
         &mut self,
         count_needed: usize,
         is_spam: bool,
+        rng: &mut impl Rng,
     ) -> impl Iterator<Item = &T> {
         (if is_spam {
             &mut self.spam
@@ -59,7 +66,7 @@ impl<T: Clone + Eq> SampleReservoir<T> {
             &mut self.ham
         })
         .buffer
-        .sample(&mut rand::rng(), count_needed)
+        .sample(rng, count_needed)
     }
 
     pub fn remove_sample(&mut self, item: &T, is_spam: bool) {
@@ -72,6 +79,11 @@ impl<T: Clone + Eq> SampleReservoir<T> {
         if let Some(pos) = class.buffer.iter().position(|x| x == item) {
             class.buffer.swap_remove(pos);
         }
+    }
+
+    pub fn retain_samples(&mut self, mut keep: impl FnMut(&T, bool) -> bool) {
+        self.spam.buffer.retain(|item| keep(item, true));
+        self.ham.buffer.retain(|item| keep(item, false));
     }
 }
 

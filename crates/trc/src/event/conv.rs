@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -7,9 +7,10 @@
 use std::{borrow::Cow, fmt::Debug, str::FromStr, time::Duration};
 
 use compact_str::{CompactString, ToCompactString, format_compact};
-use mail_auth::common::verify::VerifySignature;
 
 use crate::*;
+use mail_auth::{arc::ArcError, dkim::DkimError, dkim2::Dkim2Error};
+use serde_json::error::Category;
 
 impl AsRef<EventType> for Error {
     fn as_ref(&self) -> &EventType {
@@ -203,8 +204,23 @@ impl EventType {
         self.reason(err).details("JSON deserialization failed")
     }
 
-    pub fn from_base64_error(self, err: base64::DecodeError) -> Error {
-        self.reason(err).details("Base64 decoding failed")
+    pub fn from_json_error_redacted(self, err: serde_json::Error) -> Error {
+        let category = match err.classify() {
+            Category::Io => "I/O",
+            Category::Syntax => "Syntax",
+            Category::Data => "Data",
+            Category::Eof => "EOF",
+        };
+        self.into_err()
+            .ctx(
+                Key::Reason,
+                format_compact!(
+                    "{category} error at line {}, column {}",
+                    err.line(),
+                    err.column()
+                ),
+            )
+            .details("JSON deserialization failed")
     }
 
     pub fn from_http_error(self, err: reqwest::Error) -> Error {
@@ -226,14 +242,17 @@ impl EventType {
 impl From<mail_auth::Error> for Error {
     fn from(err: mail_auth::Error) -> Self {
         match err {
-            mail_auth::Error::ParseError => {
-                EventType::MailAuth(MailAuthEvent::ParseError).into_err()
-            }
+            mail_auth::Error::Parse => EventType::MailAuth(MailAuthEvent::ParseError).into_err(),
             mail_auth::Error::MissingParameters => {
                 EventType::MailAuth(MailAuthEvent::MissingParameters).into_err()
             }
             mail_auth::Error::NoHeadersFound => {
                 EventType::MailAuth(MailAuthEvent::NoHeadersFound).into_err()
+            }
+            mail_auth::Error::BodyNotAvailable => {
+                EventType::MailAuth(MailAuthEvent::MissingParameters)
+                    .into_err()
+                    .details(err.to_compact_string())
             }
             mail_auth::Error::Io(details) => EventType::MailAuth(MailAuthEvent::Io)
                 .into_err()
@@ -243,16 +262,21 @@ impl From<mail_auth::Error> for Error {
                 EventType::MailAuth(MailAuthEvent::PolicyNotAligned).into_err()
             }
             mail_auth::Error::Crypto(err) => match err {
-                mail_auth::common::crypto::CryptoError::Library(details) => {
+                mail_auth::crypto::CryptoError::Library(details) => {
                     EventType::MailAuth(MailAuthEvent::Crypto)
                         .into_err()
                         .details(CompactString::from(details))
                 }
-                mail_auth::common::crypto::CryptoError::FailedVerification => {
-                    EventType::Dkim(DkimEvent::FailedVerification).into_err()
+                mail_auth::crypto::CryptoError::FailedVerification => {
+                    EventType::Dkim(DkimEvent::VerificationFailed)
+                        .into_err()
+                        .details(err.to_compact_string())
                 }
-                mail_auth::common::crypto::CryptoError::IncompatibleAlgorithms => {
-                    EventType::Dkim(DkimEvent::IncompatibleAlgorithms).into_err()
+                mail_auth::crypto::CryptoError::IncompatibleAlgorithms
+                | mail_auth::crypto::CryptoError::MalformedPublicKey => {
+                    EventType::Dkim(DkimEvent::PublicKeyError)
+                        .into_err()
+                        .details(err.to_compact_string())
                 }
             },
             mail_auth::Error::Dns(err) => match err {
@@ -269,154 +293,101 @@ impl From<mail_auth::Error> for Error {
                 mail_auth::DnsError::InvalidRecordType => {
                     EventType::MailAuth(MailAuthEvent::DnsInvalidRecordType).into_err()
                 }
-            },
-            mail_auth::Error::Dkim(err) => match err {
-                mail_auth::dkim::DkimError::UnsupportedVersion => {
-                    EventType::Dkim(DkimEvent::UnsupportedVersion).into_err()
-                }
-                mail_auth::dkim::DkimError::UnsupportedAlgorithm => {
-                    EventType::Dkim(DkimEvent::UnsupportedAlgorithm).into_err()
-                }
-                mail_auth::dkim::DkimError::UnsupportedCanonicalization => {
-                    EventType::Dkim(DkimEvent::UnsupportedCanonicalization).into_err()
-                }
-                mail_auth::dkim::DkimError::UnsupportedKeyType => {
-                    EventType::Dkim(DkimEvent::UnsupportedKeyType).into_err()
-                }
-                mail_auth::dkim::DkimError::FailedBodyHashMatch => {
-                    EventType::Dkim(DkimEvent::FailedBodyHashMatch).into_err()
-                }
-                mail_auth::dkim::DkimError::FailedAuidMatch => {
-                    EventType::Dkim(DkimEvent::FailedAuidMatch).into_err()
-                }
-                mail_auth::dkim::DkimError::RevokedPublicKey => {
-                    EventType::Dkim(DkimEvent::RevokedPublicKey).into_err()
-                }
-                mail_auth::dkim::DkimError::SignatureExpired => {
-                    EventType::Dkim(DkimEvent::SignatureExpired).into_err()
-                }
-                mail_auth::dkim::DkimError::SignatureLength => {
-                    EventType::Dkim(DkimEvent::SignatureLength).into_err()
+                mail_auth::DnsError::MultipleRecords => {
+                    EventType::MailAuth(MailAuthEvent::DnsInvalidRecordType)
+                        .into_err()
+                        .details(err.to_compact_string())
                 }
             },
-            mail_auth::Error::Arc(err) => match err {
-                mail_auth::arc::ArcError::ChainTooLong => {
-                    EventType::Arc(ArcEvent::ChainTooLong).into_err()
+            mail_auth::Error::Dkim(err) => EventType::Dkim(match err {
+                DkimError::UnsupportedVersion
+                | DkimError::UnsupportedAlgorithm
+                | DkimError::UnsupportedCanonicalization
+                | DkimError::AuidMismatch
+                | DkimError::SignatureExpired
+                | DkimError::BodyLengthTag
+                | DkimError::FromNotSigned => DkimEvent::SignatureInvalid,
+                DkimError::UnsupportedKeyType | DkimError::PublicKeyRevoked => {
+                    DkimEvent::PublicKeyError
                 }
-                mail_auth::arc::ArcError::InvalidInstance(instance) => {
-                    EventType::Arc(ArcEvent::InvalidInstance).ctx(Key::Id, instance)
+                DkimError::BodyHashMismatch => DkimEvent::HashMismatch,
+            })
+            .into_err()
+            .details(err.to_compact_string()),
+            mail_auth::Error::Arc(err) => EventType::Arc(match err {
+                ArcError::ChainTooLong
+                | ArcError::InvalidInstance(_)
+                | ArcError::InvalidChainValidation
+                | ArcError::BrokenChain => ArcEvent::ChainInvalid,
+                ArcError::HasHeaderTag | ArcError::SignatureExpired | ArcError::BodyLengthTag => {
+                    ArcEvent::SignatureInvalid
                 }
-                mail_auth::arc::ArcError::InvalidCV => {
-                    EventType::Arc(ArcEvent::InvalidCv).into_err()
+                ArcError::BodyHashMismatch => ArcEvent::HashMismatch,
+            })
+            .into_err()
+            .details(err.to_compact_string()),
+            mail_auth::Error::Dkim2(err) => EventType::Dkim2(match &err {
+                Dkim2Error::InstanceMissing(_)
+                | Dkim2Error::InstanceSyntax(_)
+                | Dkim2Error::InstanceTagMissing { .. }
+                | Dkim2Error::InstanceNotSigned(_)
+                | Dkim2Error::InstanceDuplicateHash(_)
+                | Dkim2Error::InstanceDuplicated(_)
+                | Dkim2Error::UnknownHash { .. } => Dkim2Event::InstanceInvalid,
+                Dkim2Error::SignatureMissing(_)
+                | Dkim2Error::SignatureSyntax(_)
+                | Dkim2Error::SignatureTagMissing { .. }
+                | Dkim2Error::SignatureTagUnexpected { .. }
+                | Dkim2Error::DuplicateSelector(_)
+                | Dkim2Error::TooManySelectors(_)
+                | Dkim2Error::SignatureDuplicated(_)
+                | Dkim2Error::ExplodedFirstSignature
+                | Dkim2Error::UnexpectedNextDomain(_)
+                | Dkim2Error::UnknownAlgorithm { .. } => Dkim2Event::SignatureInvalid,
+                Dkim2Error::SequenceGap(_)
+                | Dkim2Error::SequenceOverflow
+                | Dkim2Error::ChainTooLong
+                | Dkim2Error::NotFullyVerified => Dkim2Event::ChainInvalid,
+                Dkim2Error::SignatureExpired(_) | Dkim2Error::SignatureFromFuture(_) => {
+                    Dkim2Event::TimestampInvalid
                 }
-                mail_auth::arc::ArcError::HasHeaderTag => {
-                    EventType::Arc(ArcEvent::HasHeaderTag).into_err()
+                Dkim2Error::MailFromMismatch { .. } | Dkim2Error::RcptToMismatch { .. } => {
+                    Dkim2Event::EnvelopeMismatch
                 }
-                mail_auth::arc::ArcError::BrokenChain => {
-                    EventType::Arc(ArcEvent::BrokenChain).into_err()
+                Dkim2Error::MailFromDomainMismatch(_)
+                | Dkim2Error::NextDomainMismatch(_)
+                | Dkim2Error::CustodyMailFromMismatch { .. }
+                | Dkim2Error::CustodyDomainMismatch { .. }
+                | Dkim2Error::FromNotAuthentic(_)
+                | Dkim2Error::FromSubdomainForbidden { .. }
+                | Dkim2Error::FromMultipleAddresses(_)
+                | Dkim2Error::FromDomainLiteral(_)
+                | Dkim2Error::PolicyFetch { .. }
+                | Dkim2Error::PolicyMultiple { .. } => Dkim2Event::CustodyBroken,
+                Dkim2Error::PublicKeyFetch { .. }
+                | Dkim2Error::PublicKeyMissing { .. }
+                | Dkim2Error::PublicKeyMultiple { .. }
+                | Dkim2Error::PublicKeySyntax { .. }
+                | Dkim2Error::PublicKeyMalformed { .. }
+                | Dkim2Error::PublicKeyTooShort { .. }
+                | Dkim2Error::PublicKeyAlgorithmMismatch { .. }
+                | Dkim2Error::PublicKeyRevoked { .. } => Dkim2Event::PublicKeyError,
+                Dkim2Error::IncorrectSignature { .. } | Dkim2Error::NoSignatureGroupPassed(_) => {
+                    Dkim2Event::VerificationFailed
                 }
-                mail_auth::arc::ArcError::FailedBodyHashMatch => {
-                    EventType::Dkim(DkimEvent::FailedBodyHashMatch).into_err()
-                }
-                mail_auth::arc::ArcError::SignatureExpired => {
-                    EventType::Dkim(DkimEvent::SignatureExpired).into_err()
-                }
-                mail_auth::arc::ArcError::SignatureLength => {
-                    EventType::Dkim(DkimEvent::SignatureLength).into_err()
-                }
-            },
-            mail_auth::Error::Dkim2(err) => match err {
-                mail_auth::dkim2::Dkim2Error::InstanceMissing(m) => {
-                    EventType::Dkim(DkimEvent::InstanceMissing).ctx(Key::Id, m)
-                }
-                mail_auth::dkim2::Dkim2Error::InstanceSyntax(m) => {
-                    EventType::Dkim(DkimEvent::InstanceSyntax).ctx(Key::Id, m)
-                }
-                mail_auth::dkim2::Dkim2Error::InstanceTagMissing { m, tag } => {
-                    EventType::Dkim(DkimEvent::InstanceTagMissing)
-                        .ctx(Key::Id, m)
-                        .details(tag)
-                }
-                mail_auth::dkim2::Dkim2Error::InstanceNotSigned(m) => {
-                    EventType::Dkim(DkimEvent::InstanceNotSigned).ctx(Key::Id, m)
-                }
-                mail_auth::dkim2::Dkim2Error::InstanceAboveSignature(m) => {
-                    EventType::Dkim(DkimEvent::InstanceAboveSignature).ctx(Key::Id, m)
-                }
-                mail_auth::dkim2::Dkim2Error::SignatureMissing(i) => {
-                    EventType::Dkim(DkimEvent::SignatureMissing).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::SignatureSyntax(i) => {
-                    EventType::Dkim(DkimEvent::SignatureSyntax).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::SignatureTagMissing { i, tag } => {
-                    EventType::Dkim(DkimEvent::SignatureTagMissing)
-                        .ctx(Key::Id, i)
-                        .details(tag)
-                }
-                mail_auth::dkim2::Dkim2Error::SignatureTagUnexpected { i, tag } => {
-                    EventType::Dkim(DkimEvent::SignatureTagUnexpected)
-                        .ctx(Key::Id, i)
-                        .details(tag)
-                }
-                mail_auth::dkim2::Dkim2Error::SequenceGap => {
-                    EventType::Dkim(DkimEvent::SequenceGap).into_err()
-                }
-                mail_auth::dkim2::Dkim2Error::SequenceOverflow => {
-                    EventType::Dkim(DkimEvent::SequenceOverflow).into_err()
-                }
-                mail_auth::dkim2::Dkim2Error::SignatureExpired(i) => {
-                    EventType::Dkim(DkimEvent::SignatureExpired).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::MailFromMismatch(i) => {
-                    EventType::Dkim(DkimEvent::MailFromMismatch).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::RcptToMismatch(i) => {
-                    EventType::Dkim(DkimEvent::RcptToMismatch).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::MailFromDomainMismatch(i) => {
-                    EventType::Dkim(DkimEvent::MailFromDomainMismatch).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::NextDomainMismatch(i) => {
-                    EventType::Dkim(DkimEvent::NextDomainMismatch).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::PublicKeyFetch(i) => {
-                    EventType::Dkim(DkimEvent::PublicKeyFetch).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::PublicKeyMissing(i) => {
-                    EventType::Dkim(DkimEvent::PublicKeyMissing).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::PublicKeyMultiple(i) => {
-                    EventType::Dkim(DkimEvent::PublicKeyMultiple).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::PublicKeySyntax(i) => {
-                    EventType::Dkim(DkimEvent::PublicKeySyntax).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::PublicKeyAlgorithmMismatch(i) => {
-                    EventType::Dkim(DkimEvent::PublicKeyAlgorithmMismatch).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::PublicKeyRevoked(i) => {
-                    EventType::Dkim(DkimEvent::RevokedPublicKey).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::IncorrectSignature(i) => {
-                    EventType::Dkim(DkimEvent::FailedVerification).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::NoValidAlgorithm(i) => {
-                    EventType::Dkim(DkimEvent::NoValidAlgorithm).ctx(Key::Id, i)
-                }
-                mail_auth::dkim2::Dkim2Error::HeaderHashMismatch(m) => {
-                    EventType::Dkim(DkimEvent::HeaderHashMismatch).ctx(Key::Id, m)
-                }
-                mail_auth::dkim2::Dkim2Error::BodyHashMismatch(m) => {
-                    EventType::Dkim(DkimEvent::FailedBodyHashMatch).ctx(Key::Id, m)
-                }
-                mail_auth::dkim2::Dkim2Error::Modified => {
-                    EventType::Dkim(DkimEvent::Modified).into_err()
-                }
-                mail_auth::dkim2::Dkim2Error::Exploded => {
-                    EventType::Dkim(DkimEvent::Exploded).into_err()
-                }
-            },
+                Dkim2Error::HeaderHashMismatch { .. }
+                | Dkim2Error::BodyHashMismatch { .. }
+                | Dkim2Error::NoHashGroupPassed(_) => Dkim2Event::HashMismatch,
+                Dkim2Error::InvalidJson(_)
+                | Dkim2Error::InvalidRecipe { .. }
+                | Dkim2Error::NullBodyRecipe(_)
+                | Dkim2Error::BodyNotAvailable(_)
+                | Dkim2Error::RecipeSyntax
+                | Dkim2Error::HeaderNotRepresentable
+                | Dkim2Error::BodyUnreconstructable => Dkim2Event::RecipeError,
+            })
+            .into_err()
+            .details(err.to_compact_string()),
         }
     }
 }
@@ -494,7 +465,7 @@ impl From<&mail_auth::DkimOutput<'_>> for Error {
     fn from(value: &mail_auth::DkimOutput<'_>) -> Self {
         Error::from(value.result()).ctx_opt(
             Key::Domain,
-            value.signature().map(|s| s.domain().to_compact_string()),
+            value.signature().map(|s| s.d.to_compact_string()),
         )
     }
 }
@@ -590,3 +561,8 @@ impl FromStr for Key {
         Key::parse(s).ok_or(())
     }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/trc/src/event/conv/tests.rs"]
+mod tests;

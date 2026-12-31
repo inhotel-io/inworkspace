@@ -1,34 +1,11 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use serde::Serialize;
 use serde::ser::SerializeMap;
-use std::fmt::Display;
-
-#[derive(Debug)]
-pub enum MethodError {
-    InvalidArguments(String),
-    RequestTooLarge,
-    StateMismatch,
-    AnchorNotFound,
-    UnsupportedFilter(String),
-    UnsupportedSort(String),
-    ServerFail(String),
-    UnknownMethod(String),
-    ServerUnavailable,
-    ServerPartialFail,
-    InvalidResultReference(String),
-    Forbidden(String),
-    AccountNotFound,
-    AccountNotSupportedByMethod,
-    AccountReadOnly,
-    NotFound,
-    CannotCalculateChanges,
-    UnknownDataType,
-}
 
 #[derive(Debug)]
 pub struct MethodErrorWrapper(trc::Error);
@@ -36,35 +13,6 @@ pub struct MethodErrorWrapper(trc::Error);
 impl From<trc::Error> for MethodErrorWrapper {
     fn from(value: trc::Error) -> Self {
         MethodErrorWrapper(value)
-    }
-}
-
-impl Display for MethodError {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            MethodError::InvalidArguments(err) => write!(f, "Invalid arguments: {}", err),
-            MethodError::RequestTooLarge => write!(f, "Request too large"),
-            MethodError::StateMismatch => write!(f, "State mismatch"),
-            MethodError::AnchorNotFound => write!(f, "Anchor not found"),
-            MethodError::UnsupportedFilter(err) => write!(f, "Unsupported filter: {}", err),
-            MethodError::UnsupportedSort(err) => write!(f, "Unsupported sort: {}", err),
-            MethodError::ServerFail(err) => write!(f, "Server error: {}", err),
-            MethodError::UnknownMethod(err) => write!(f, "Unknown method: {}", err),
-            MethodError::ServerUnavailable => write!(f, "Server unavailable"),
-            MethodError::ServerPartialFail => write!(f, "Server partial fail"),
-            MethodError::InvalidResultReference(err) => {
-                write!(f, "Invalid result reference: {}", err)
-            }
-            MethodError::Forbidden(err) => write!(f, "Forbidden: {}", err),
-            MethodError::AccountNotFound => write!(f, "Account not found"),
-            MethodError::AccountNotSupportedByMethod => {
-                write!(f, "Account not supported by method")
-            }
-            MethodError::AccountReadOnly => write!(f, "Account read only"),
-            MethodError::NotFound => write!(f, "Not found"),
-            MethodError::UnknownDataType => write!(f, "Unknown data type"),
-            MethodError::CannotCalculateChanges => write!(f, "Cannot calculate changes"),
-        }
     }
 }
 
@@ -111,8 +59,8 @@ impl Serialize for MethodErrorWrapper {
                 }
                 trc::JmapEvent::NotFound => ("serverPartialFail", {
                     concat!(
-                        "One or more items are no longer available on the ",
-                        "server, please try again."
+                        "Some of the changes were made before an error occurred, ",
+                        "please synchronize again."
                     )
                 }),
                 trc::JmapEvent::UnknownMethod => ("unknownMethod", description.unwrap_or_default()),
@@ -120,6 +68,16 @@ impl Serialize for MethodErrorWrapper {
                     ("invalidResultReference", description.unwrap_or_default())
                 }
                 trc::JmapEvent::Forbidden => ("forbidden", description.unwrap_or_default()),
+                trc::JmapEvent::ObjectNotFound => ("notFound", description.unwrap_or_default()),
+                trc::JmapEvent::ExpandDurationTooLarge => {
+                    ("expandDurationTooLarge", description.unwrap_or_default())
+                }
+                trc::JmapEvent::CannotCalculateOccurrences => (
+                    "cannotCalculateOccurrences",
+                    description.unwrap_or_default(),
+                ),
+                trc::JmapEvent::TooLarge => ("tooLarge", description.unwrap_or_default()),
+                trc::JmapEvent::RateLimit => ("rateLimit", description.unwrap_or_default()),
                 trc::JmapEvent::AccountNotFound => (
                     "accountNotFound",
                     "The accountId does not correspond to a valid account",
@@ -134,6 +92,17 @@ impl Serialize for MethodErrorWrapper {
                 trc::JmapEvent::AccountReadOnly => (
                     "accountReadOnly",
                     "This method modifies state, but the account is read-only.",
+                ),
+                trc::JmapEvent::FromAccountNotFound => (
+                    "fromAccountNotFound",
+                    "The fromAccountId does not correspond to a valid account.",
+                ),
+                trc::JmapEvent::FromAccountNotSupportedByMethod => (
+                    "fromAccountNotSupportedByMethod",
+                    concat!(
+                        "The fromAccountId given corresponds to a valid account, ",
+                        "but the account does not support this data type."
+                    ),
                 ),
                 trc::JmapEvent::UnknownDataType => (
                     "unknownDataType",
@@ -150,6 +119,10 @@ impl Serialize for MethodErrorWrapper {
                         "between the old and new states."
                     ),
                 ),
+                trc::JmapEvent::TooManyChanges => (
+                    "tooManyChanges",
+                    "There are more changes than the maxChanges argument allows.",
+                ),
                 trc::JmapEvent::UnknownCapability
                 | trc::JmapEvent::NotJson
                 | trc::JmapEvent::NotRequest => (
@@ -164,6 +137,16 @@ impl Serialize for MethodErrorWrapper {
                     "This server is temporarily unavailable.",
                 ),
             },
+            trc::EventType::Store(_) if self.0.is_partial_write() => (
+                "serverPartialFail",
+                concat!(
+                    "Some of the changes were made before an error occurred, ",
+                    "please synchronize again."
+                ),
+            ),
+            trc::EventType::Limit(trc::LimitEvent::SizeRequest) => {
+                ("unsupportedFilter", description.unwrap_or_default())
+            }
             _ => (
                 "serverUnavailable",
                 concat!(

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -10,8 +10,8 @@ use common::{
 };
 pub use mail_auth::DnssecStatus;
 use mail_auth::{
-    MX, RecordSet,
-    common::resolver::ToFqdn,
+    Mx, Negative, RecordSet,
+    dns::ToFqdn,
     hickory_resolver::{
         net::{DnsError, NetError},
         proto::{
@@ -26,6 +26,7 @@ use mail_auth::{
 };
 use std::{
     future::Future,
+    net::{Ipv4Addr, Ipv6Addr},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -34,12 +35,22 @@ pub trait TlsaLookup: Sync + Send {
     fn mx_lookup(
         &self,
         key: impl ToFqdn + Sync + Send,
-    ) -> impl Future<Output = mail_auth::Result<RecordSet<MX>>> + Send;
+    ) -> impl Future<Output = mail_auth::Result<RecordSet<Mx>>> + Send;
 
     fn tlsa_lookup(
         &self,
         key: impl ToFqdn + Sync + Send,
     ) -> impl Future<Output = mail_auth::Result<TlsaResult>> + Send;
+
+    fn ipv4_lookup_dnssec(
+        &self,
+        key: impl ToFqdn + Sync + Send,
+    ) -> impl Future<Output = mail_auth::Result<RecordSet<Ipv4Addr>>> + Send;
+
+    fn ipv6_lookup_dnssec(
+        &self,
+        key: impl ToFqdn + Sync + Send,
+    ) -> impl Future<Output = mail_auth::Result<RecordSet<Ipv6Addr>>> + Send;
 }
 
 pub enum TlsaResult {
@@ -49,7 +60,7 @@ pub enum TlsaResult {
 }
 
 impl TlsaLookup for Server {
-    async fn mx_lookup(&self, key: impl ToFqdn + Sync + Send) -> mail_auth::Result<RecordSet<MX>> {
+    async fn mx_lookup(&self, key: impl ToFqdn + Sync + Send) -> mail_auth::Result<RecordSet<Mx>> {
         if !self.core.smtp.resolvers.dnssec_available {
             return self
                 .core
@@ -61,15 +72,13 @@ impl TlsaLookup for Server {
         }
 
         let key = key.to_fqdn();
-        if let Some(value) = self.inner.cache.dns_mx.get::<str>(key.as_ref())
-            && value.dnssec_status != DnssecStatus::Indeterminate
-        {
+        if let Some(value) = validated_entry(self.inner.cache.dns_mx.get::<str>(key.as_ref())) {
             return Ok(value);
         }
 
-        #[cfg(any(test, feature = "test_mode"))]
+        #[cfg(any(test, stalwart_tests))]
         if true {
-            return mail_auth::common::resolver::mock_resolve(key.as_ref());
+            return mail_auth::dns::mock_resolve(key.as_ref());
         }
 
         let mx_lookup = match self
@@ -87,13 +96,13 @@ impl TlsaLookup for Server {
                     && denial.response_code == ResponseCode::NoError
                 {
                     let records = RecordSet {
-                        rrset: Arc::new([]),
+                        records: Arc::new([]),
                         dnssec_status: denial.dnssec_status,
                     };
                     if let Some(valid_until) = denial.valid_until {
                         self.inner.cache.dns_mx.insert_with_expiry(
-                            key,
-                            records.clone(),
+                            key.into_owned().into_boxed_str(),
+                            Ok(records.clone()),
                             valid_until,
                         );
                     }
@@ -113,7 +122,7 @@ impl TlsaLookup for Server {
                 });
 
                 let preference = mx.preference;
-                let exchange = mx.exchange.to_lowercase().to_string().into_boxed_str();
+                let exchange = mx.exchange.to_lowercase().to_ascii().into_boxed_str();
 
                 if let Some(record) = records.iter_mut().find(|r| r.0 == preference) {
                     record.1.push(exchange);
@@ -124,22 +133,23 @@ impl TlsaLookup for Server {
         }
 
         records.sort_unstable_by_key(|a| a.0);
-        let rrset: Arc<[MX]> = records
+        let rrset: Arc<[Mx]> = records
             .into_iter()
-            .map(|(preference, exchanges)| MX {
+            .map(|(preference, exchanges)| Mx {
                 preference,
                 exchanges: exchanges.into_boxed_slice(),
             })
-            .collect::<Arc<[MX]>>();
+            .collect::<Arc<[Mx]>>();
         let records = RecordSet {
-            rrset,
+            records: rrset,
             dnssec_status: dnssec_status.unwrap_or(DnssecStatus::Indeterminate),
         };
 
-        self.inner
-            .cache
-            .dns_mx
-            .insert_with_expiry(key, records.clone(), mx_lookup.valid_until());
+        self.inner.cache.dns_mx.insert_with_expiry(
+            key.into_owned().into_boxed_str(),
+            Ok(records.clone()),
+            mx_lookup.valid_until(),
+        );
 
         Ok(records)
     }
@@ -147,15 +157,18 @@ impl TlsaLookup for Server {
     async fn tlsa_lookup(&self, key: impl ToFqdn + Sync + Send) -> mail_auth::Result<TlsaResult> {
         let key = key.to_fqdn();
         if let Some(value) = self.inner.cache.dns_tlsa.get(key.as_ref()) {
-            return Ok(TlsaResult::Secure(value));
+            return Ok(match value {
+                Some(tlsa) => TlsaResult::Secure(tlsa),
+                None => TlsaResult::Missing,
+            });
         }
 
-        #[cfg(any(test, feature = "test_mode"))]
+        #[cfg(any(test, stalwart_tests))]
         if true {
             if key.as_ref().contains("_dnssec_bogus.") {
                 return Ok(TlsaResult::Bogus);
             }
-            return mail_auth::common::resolver::mock_resolve(key.as_ref());
+            return mail_auth::dns::mock_resolve(key.as_ref());
         }
 
         let tlsa_lookup = match self
@@ -170,11 +183,11 @@ impl TlsaLookup for Server {
             Ok(tlsa_lookup) => tlsa_lookup,
             Err(err) => {
                 if let Some(denial) = NegativeAnswer::from_error(&err) {
-                    return Ok(if denial.dnssec_status == DnssecStatus::Bogus {
-                        TlsaResult::Bogus
-                    } else {
-                        TlsaResult::Missing
-                    });
+                    if denial.dnssec_status == DnssecStatus::Bogus {
+                        return Ok(TlsaResult::Bogus);
+                    }
+                    self.cache_missing_tlsa(key.into_owned().into_boxed_str(), denial.valid_until);
+                    return Ok(TlsaResult::Missing);
                 }
                 return Err(err.into());
             }
@@ -236,15 +249,189 @@ impl TlsaLookup for Server {
                 });
 
                 self.inner.cache.dns_tlsa.insert_with_expiry(
-                    key,
-                    tlsa.clone(),
+                    key.into_owned().into_boxed_str(),
+                    Some(tlsa.clone()),
                     tlsa_lookup.valid_until(),
                 );
 
                 Ok(TlsaResult::Secure(tlsa))
             }
-            _ => Ok(TlsaResult::Missing),
+            _ => {
+                self.cache_missing_tlsa(
+                    key.into_owned().into_boxed_str(),
+                    Some(tlsa_lookup.valid_until()),
+                );
+                Ok(TlsaResult::Missing)
+            }
         }
+    }
+
+    async fn ipv4_lookup_dnssec(
+        &self,
+        key: impl ToFqdn + Sync + Send,
+    ) -> mail_auth::Result<RecordSet<Ipv4Addr>> {
+        if !self.core.smtp.resolvers.dnssec_available {
+            return self
+                .core
+                .smtp
+                .resolvers
+                .dns
+                .ipv4_lookup(key, Some(&self.inner.cache.dns_ipv4))
+                .await;
+        }
+
+        let key = key.to_fqdn();
+        if let Some(value) = validated_entry(self.inner.cache.dns_ipv4.get::<str>(key.as_ref())) {
+            return Ok(value);
+        }
+
+        #[cfg(any(test, stalwart_tests))]
+        if true {
+            return mail_auth::dns::mock_resolve(key.as_ref());
+        }
+
+        let name = Name::from_str_relaxed::<&str>(key.as_ref())?;
+        let lookup = match self
+            .core
+            .smtp
+            .resolvers
+            .dnssec
+            .resolver
+            .ipv4_lookup(name.clone())
+            .await
+        {
+            Ok(lookup) => lookup,
+            Err(err) => {
+                if let Some(denial) = NegativeAnswer::from_error(&err)
+                    && denial.response_code == ResponseCode::NoError
+                {
+                    let records = RecordSet {
+                        records: Arc::new([]),
+                        dnssec_status: denial.dnssec_status,
+                    };
+                    if let Some(valid_until) = denial.valid_until {
+                        self.inner.cache.dns_ipv4.insert_with_expiry(
+                            key.into_owned().into_boxed_str(),
+                            Ok(records.clone()),
+                            valid_until,
+                        );
+                    }
+                    return Ok(records);
+                }
+                return Err(err.into());
+            }
+        };
+
+        let answers = lookup.answers();
+        let records = RecordSet {
+            records: answers
+                .iter()
+                .filter_map(|record| match &record.data {
+                    RData::A(addr) => Some(addr.0),
+                    _ => None,
+                })
+                .collect::<Arc<[Ipv4Addr]>>(),
+            dnssec_status: tlsa_base_status(&name, answers, RecordType::A),
+        };
+
+        self.inner.cache.dns_ipv4.insert_with_expiry(
+            key.into_owned().into_boxed_str(),
+            Ok(records.clone()),
+            lookup.valid_until(),
+        );
+
+        Ok(records)
+    }
+
+    async fn ipv6_lookup_dnssec(
+        &self,
+        key: impl ToFqdn + Sync + Send,
+    ) -> mail_auth::Result<RecordSet<Ipv6Addr>> {
+        if !self.core.smtp.resolvers.dnssec_available {
+            return self
+                .core
+                .smtp
+                .resolvers
+                .dns
+                .ipv6_lookup(key, Some(&self.inner.cache.dns_ipv6))
+                .await;
+        }
+
+        let key = key.to_fqdn();
+        if let Some(value) = validated_entry(self.inner.cache.dns_ipv6.get::<str>(key.as_ref())) {
+            return Ok(value);
+        }
+
+        #[cfg(any(test, stalwart_tests))]
+        if true {
+            return mail_auth::dns::mock_resolve(key.as_ref());
+        }
+
+        let name = Name::from_str_relaxed::<&str>(key.as_ref())?;
+        let lookup = match self
+            .core
+            .smtp
+            .resolvers
+            .dnssec
+            .resolver
+            .ipv6_lookup(name.clone())
+            .await
+        {
+            Ok(lookup) => lookup,
+            Err(err) => {
+                if let Some(denial) = NegativeAnswer::from_error(&err)
+                    && denial.response_code == ResponseCode::NoError
+                {
+                    let records = RecordSet {
+                        records: Arc::new([]),
+                        dnssec_status: denial.dnssec_status,
+                    };
+                    if let Some(valid_until) = denial.valid_until {
+                        self.inner.cache.dns_ipv6.insert_with_expiry(
+                            key.into_owned().into_boxed_str(),
+                            Ok(records.clone()),
+                            valid_until,
+                        );
+                    }
+                    return Ok(records);
+                }
+                return Err(err.into());
+            }
+        };
+
+        let answers = lookup.answers();
+        let records = RecordSet {
+            records: answers
+                .iter()
+                .filter_map(|record| match &record.data {
+                    RData::AAAA(addr) => Some(addr.0),
+                    _ => None,
+                })
+                .collect::<Arc<[Ipv6Addr]>>(),
+            dnssec_status: tlsa_base_status(&name, answers, RecordType::AAAA),
+        };
+
+        self.inner.cache.dns_ipv6.insert_with_expiry(
+            key.into_owned().into_boxed_str(),
+            Ok(records.clone()),
+            lookup.valid_until(),
+        );
+
+        Ok(records)
+    }
+}
+
+trait TlsaNegativeCache {
+    fn cache_missing_tlsa(&self, key: Box<str>, valid_until: Option<Instant>);
+}
+
+impl TlsaNegativeCache for Server {
+    fn cache_missing_tlsa(&self, key: Box<str>, valid_until: Option<Instant>) {
+        self.inner.cache.dns_tlsa.insert_with_expiry(
+            key,
+            None,
+            valid_until.unwrap_or_else(|| Instant::now() + self.inner.cache.negative_cache_ttl),
+        );
     }
 }
 
@@ -284,6 +471,13 @@ impl NegativeAnswer {
     }
 }
 
+fn validated_entry<T>(entry: Option<Result<RecordSet<T>, Negative>>) -> Option<RecordSet<T>> {
+    match entry {
+        Some(Ok(records)) if records.dnssec_status != DnssecStatus::Indeterminate => Some(records),
+        _ => None,
+    }
+}
+
 fn denial_dnssec_status(authorities: &[Record]) -> DnssecStatus {
     authorities
         .iter()
@@ -302,7 +496,33 @@ fn proof_to_dnssec_status(proof: Proof) -> DnssecStatus {
     }
 }
 
-fn least_secure(a: DnssecStatus, b: DnssecStatus) -> DnssecStatus {
+fn tlsa_base_status(query: &Name, answers: &[Record], address_type: RecordType) -> DnssecStatus {
+    let mut addresses: Option<DnssecStatus> = None;
+    let mut alias: Option<DnssecStatus> = None;
+
+    for record in answers {
+        let status = proof_to_dnssec_status(record.proof);
+        if record.record_type() == address_type {
+            addresses = Some(match addresses {
+                Some(current) => least_secure(current, status),
+                None => status,
+            });
+        } else if record.record_type() == RecordType::CNAME && &record.name == query {
+            alias = Some(match alias {
+                Some(current) => least_secure(current, status),
+                None => status,
+            });
+        }
+    }
+
+    match (addresses, alias) {
+        (Some(DnssecStatus::Insecure), Some(DnssecStatus::Secure)) => DnssecStatus::Secure,
+        (Some(status), _) => status,
+        (None, _) => DnssecStatus::Indeterminate,
+    }
+}
+
+pub(crate) fn least_secure(a: DnssecStatus, b: DnssecStatus) -> DnssecStatus {
     fn rank(status: DnssecStatus) -> u8 {
         match status {
             DnssecStatus::Bogus => 0,
@@ -314,3 +534,8 @@ fn least_secure(a: DnssecStatus, b: DnssecStatus) -> DnssecStatus {
 
     if rank(a) <= rank(b) { a } else { b }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../../stalwart-tests/unit/smtp/src/outbound/dane/dnssec/tests.rs"]
+mod tests;

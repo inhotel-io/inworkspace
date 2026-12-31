@@ -174,7 +174,8 @@ secret. Its only redirect URI is `<SERVER_URL>/console/oauth/callback`.
 The server's webhooks ignore their `level` setting and send exactly the events they list. So
 the tracing webhook lists its events: those at `info` level and above, plus the debug-level
 events that make a delivery trace readable. `scripts/generate-trace-events.mjs` makes that list
-from the server's event table.
+from the server's event table. It reads the server source in the same checkout, and `main` follows
+upstream, so run it in a checkout of the server version the console reads.
 
 **Reload.** Finally, the script asks the server to reload its settings. Some server versions
 refuse the reload because of an unrelated setting. The script says so, and the webhook then

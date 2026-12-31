@@ -1,234 +1,172 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use super::{XmlCdataEscape, XmlEscape};
-use crate::{
-    responses::DeadPropertyFormat,
-    schema::{
-        Namespace, Namespaces,
-        property::{
-            ActiveLock, CalDavProperty, CardDavProperty, Comp, DavProperty, DavValue,
-            LockDiscovery, LockEntry, PrincipalProperty, Privilege, ReportSet, ResourceType,
-            Rfc1123DateTime, SupportedCollation, SupportedLock, WebDavProperty,
-        },
-        request::DavPropertyValue,
-        response::{Ace, AclRestrictions, Href, List, PropResponse, SupportedPrivilege},
+use super::{
+    WriteXml, XmlCdataEscape, XmlEscape, date::Rfc3339DateTime, escape::WriteCdata,
+    tag::PropertyTag,
+};
+use crate::schema::{
+    Namespace, Namespaces,
+    property::{
+        ActiveLock, AvailabilityNamespace, CalDavProperty, CardDavProperty, Comp, DavProperty,
+        DavValue, LockDiscovery, LockEntry, PrincipalProperty, Privilege, ReportSet, ResourceType,
+        SupportedCollation, SupportedLock, WebDavProperty,
+    },
+    request::DavPropertyValue,
+    response::{
+        Ace, AclRestrictions, CalendarUserAddresses, EmailAddress, Href, List, PropResponse,
+        SupportedPrivilege,
     },
 };
-use calcard::icalendar::ICalendarComponentType;
-use mail_parser::{
-    DateTime,
-    parsers::fields::date::{DOW, MONTH},
-};
-use std::fmt::Display;
-use types::dead_property::DeadProperty;
+use mail_parser::DateTime;
+use types::metadata::{EncodedDavValue, XmlName, XmlValue};
 
-impl Display for PropResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><D:prop {}>{}</D:prop>",
-            self.namespaces, self.properties
-        )
+impl WriteXml for PropResponse {
+    fn write_xml(&self, out: &mut String) {
+        out.push_str("<D:prop ");
+        self.namespaces.write_xml(out);
+        out.push('>');
+        self.properties.write_xml(out);
+        out.push_str("</D:prop>");
     }
 }
 
-impl Display for DavPropertyValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (name, attrs) = self.property.tag_name();
-
-        write!(f, "<{}", name)?;
-
-        if let Some(attrs) = attrs {
-            write!(f, " {attrs}")?;
-        }
-
-        if !matches!(self.value, DavValue::Null) {
-            write!(f, ">{}</{}>", self.value, name)
-        } else {
-            write!(f, "/>")
-        }
+impl WriteXml for DavPropertyValue {
+    fn write_xml(&self, out: &mut String) {
+        self.property.write_value(&self.value, out);
     }
 }
 
-impl Display for Rfc1123DateTime {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let dt = DateTime::from_timestamp(self.0);
-        write!(
-            f,
-            "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
-            DOW[dt.day_of_week() as usize],
-            dt.day,
-            MONTH
-                .get(dt.month.saturating_sub(1) as usize)
-                .copied()
-                .unwrap_or_default(),
-            dt.year,
-            dt.hour,
-            dt.minute,
-            dt.second,
-        )
-    }
-}
-
-impl Display for DavValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl WriteXml for DavValue {
+    fn write_xml(&self, out: &mut String) {
         match self {
-            DavValue::Timestamp(v) => {
-                let dt = DateTime::from_timestamp(*v);
-                write!(
-                    f,
-                    "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-                    dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second,
-                )
+            DavValue::Timestamp(v) => Rfc3339DateTime(*v).write_xml(out),
+            DavValue::Rfc1123Date(v) => v.write_xml(out),
+            DavValue::Uint64(v) => v.write_xml(out),
+            DavValue::ETag(v) => {
+                out.push_str("&quot;");
+                v.write_xml(out);
+                out.push_str("&quot;");
             }
-            DavValue::Rfc1123Date(v) => v.fmt(f),
-            DavValue::Uint64(v) => v.fmt(f),
-            DavValue::String(v) => v.write_escaped_to(f),
-            DavValue::ResourceTypes(v) => v.fmt(f),
-            DavValue::ActiveLocks(v) => v.fmt(f),
-            DavValue::LockEntries(v) => v.fmt(f),
-            DavValue::ReportSets(v) => v.fmt(f),
-            DavValue::CData(v) => v.write_cdata_escaped_to(f),
-            DavValue::Components(v) => v.fmt(f),
-            DavValue::Collations(v) => v.fmt(f),
-            DavValue::Href(v) => v.fmt(f),
-            DavValue::PrivilegeSet(v) => v.fmt(f),
-            DavValue::Privileges(v) => v.fmt(f),
-            DavValue::Acl(v) => v.fmt(f),
-            DavValue::AclRestrictions(v) => v.fmt(f),
-            DavValue::DeadProperty(v) => v.fmt(f),
+            DavValue::String(v) => v.write_escaped_to(out),
+            DavValue::ResourceTypes(v) => v.write_xml(out),
+            DavValue::ActiveLocks(v) => v.write_xml(out),
+            DavValue::LockEntries(v) => v.write_xml(out),
+            DavValue::ReportSets(v) => v.write_xml(out),
+            DavValue::CData(v) => v.write_cdata_escaped_to(out),
+            DavValue::Components(v) => v.write_xml(out),
+            DavValue::Collations(v) => v.write_xml(out),
+            DavValue::Href(v) => v.write_xml(out),
+            DavValue::CalendarUserAddresses(v) => v.write_xml(out),
+            DavValue::EmailAddresses(v) => v.write_xml(out),
+            DavValue::PrivilegeSet(v) => v.write_xml(out),
+            DavValue::Privileges(v) => v.write_xml(out),
+            DavValue::Acl(v) => v.write_xml(out),
+            DavValue::AclRestrictions(v) => v.write_xml(out),
+            DavValue::Opaque => out.push_str("<A:opaque/>"),
+            DavValue::Transparent => out.push_str("<A:transparent/>"),
             DavValue::SupportedAddressData => {
-                write!(
-                    f,
-                    concat!(
-                        "<B:address-data-type content-type=\"text/vcard\" version=\"4.0\"/>",
-                        "<B:address-data-type content-type=\"text/vcard\" version=\"3.0\"/>",
-                        "<B:address-data-type content-type=\"text/vcard\" version=\"2.1\"/>",
-                    )
-                )
+                out.push_str(concat!(
+                    "<B:address-data-type content-type=\"text/vcard\" version=\"4.0\"/>",
+                    "<B:address-data-type content-type=\"text/vcard\" version=\"3.0\"/>",
+                    "<B:address-data-type content-type=\"text/vcard\" version=\"2.1\"/>",
+                ));
             }
             DavValue::SupportedCalendarData => {
-                write!(
-                    f,
-                    concat!(
-                        "<A:calendar-data-type content-type=\"text/calendar\" version=\"2.0\"/>",
-                        "<A:calendar-data-type content-type=\"text/calendar\" version=\"1.0\"/>",
-                    )
-                )
+                out.push_str(concat!(
+                    "<A:calendar-data-type content-type=\"text/calendar\" version=\"2.0\"/>",
+                    "<A:calendar-data-type content-type=\"text/calendar\" version=\"1.0\"/>",
+                ));
             }
-            DavValue::Response(v) => v.fmt(f),
-            DavValue::VCard(_) | DavValue::ICalendar(_) | DavValue::Null => Ok(()),
+            DavValue::Response(v) => v.write_xml(out),
+            DavValue::VCard(_)
+            | DavValue::ICalendar(_)
+            | DavValue::Dead(_)
+            | DavValue::DeadEncoded(_)
+            | DavValue::Null => {}
         }
     }
 }
 
 impl DavValue {
-    pub fn all_calendar_components() -> Self {
-        DavValue::Components(List(vec![
-            Comp(ICalendarComponentType::VEvent),
-            Comp(ICalendarComponentType::VTodo),
-            Comp(ICalendarComponentType::VJournal),
-            Comp(ICalendarComponentType::VFreebusy),
-            Comp(ICalendarComponentType::VTimezone),
-            Comp(ICalendarComponentType::VAlarm),
-            Comp(ICalendarComponentType::Standard),
-            Comp(ICalendarComponentType::Daylight),
-            Comp(ICalendarComponentType::VAvailability),
-            Comp(ICalendarComponentType::Available),
-            Comp(ICalendarComponentType::Participant),
-            Comp(ICalendarComponentType::VLocation),
-            Comp(ICalendarComponentType::VResource),
-        ]))
+    fn write_dead(&self, name: &XmlName<'_>, out: &mut String) {
+        let start = out.len();
+        let written = match self {
+            DavValue::DeadEncoded(value) => value.view().write_property(name, out).is_ok(),
+            DavValue::Dead(value) => value
+                .to_encoded()
+                .is_ok_and(|value| value.view().write_property(name, out).is_ok()),
+            _ => false,
+        };
+        if !written {
+            out.truncate(start);
+            let _ = name.write_empty(out);
+        }
     }
 }
 
 impl DavProperty {
-    fn tag_name(&self) -> (&str, Option<&str>) {
-        (
-            match self {
-                DavProperty::WebDav(prop) => match prop {
-                    WebDavProperty::CreationDate => "D:creationdate",
-                    WebDavProperty::DisplayName => "D:displayname",
-                    WebDavProperty::GetContentLanguage => "D:getcontentlanguage",
-                    WebDavProperty::GetContentLength => "D:getcontentlength",
-                    WebDavProperty::GetContentType => "D:getcontenttype",
-                    WebDavProperty::GetETag => "D:getetag",
-                    WebDavProperty::GetLastModified => "D:getlastmodified",
-                    WebDavProperty::ResourceType => "D:resourcetype",
-                    WebDavProperty::LockDiscovery => "D:lockdiscovery",
-                    WebDavProperty::SupportedLock => "D:supportedlock",
-                    WebDavProperty::CurrentUserPrincipal => "D:current-user-principal",
-                    WebDavProperty::QuotaAvailableBytes => "D:quota-available-bytes",
-                    WebDavProperty::QuotaUsedBytes => "D:quota-used-bytes",
-                    WebDavProperty::SupportedReportSet => "D:supported-report-set",
-                    WebDavProperty::SyncToken => "D:sync-token",
-                    WebDavProperty::Owner => "D:owner",
-                    WebDavProperty::Group => "D:group",
-                    WebDavProperty::SupportedPrivilegeSet => "D:supported-privilege-set",
-                    WebDavProperty::CurrentUserPrivilegeSet => "D:current-user-privilege-set",
-                    WebDavProperty::Acl => "D:acl",
-                    WebDavProperty::AclRestrictions => "D:acl-restrictions",
-                    WebDavProperty::InheritedAclSet => "D:inherited-acl-set",
-                    WebDavProperty::PrincipalCollectionSet => "D:principal-collection-set",
-                    WebDavProperty::GetCTag => "C:getctag",
-                },
-                DavProperty::CardDav(prop) => match prop {
-                    CardDavProperty::AddressbookDescription => "B:addressbook-description",
-                    CardDavProperty::SupportedAddressData => "B:supported-address-data",
-                    CardDavProperty::SupportedCollationSet => "B:supported-collation-set",
-                    CardDavProperty::MaxResourceSize => "B:max-resource-size",
-                    CardDavProperty::AddressData { .. } => "B:address-data",
-                },
-                DavProperty::CalDav(prop) => match prop {
-                    CalDavProperty::CalendarDescription => "A:calendar-description",
-                    CalDavProperty::CalendarTimezone => "A:calendar-timezone",
-                    CalDavProperty::SupportedCalendarComponentSet => {
-                        "A:supported-calendar-component-set"
-                    }
-                    CalDavProperty::SupportedCalendarData => "A:supported-calendar-data",
-                    CalDavProperty::SupportedCollationSet => "A:supported-collation-set",
-                    CalDavProperty::MaxResourceSize => "A:max-resource-size",
-                    CalDavProperty::MinDateTime => "A:min-date-time",
-                    CalDavProperty::MaxDateTime => "A:max-date-time",
-                    CalDavProperty::MaxInstances => "A:max-instances",
-                    CalDavProperty::MaxAttendeesPerInstance => "A:max-attendees-per-instance",
-                    CalDavProperty::CalendarData(_) => "A:calendar-data",
-                    CalDavProperty::TimezoneServiceSet => "A:timezone-service-set",
-                    CalDavProperty::TimezoneId => "A:calendar-timezone-id",
-                    CalDavProperty::ScheduleDefaultCalendarURL => "A:schedule-default-calendar-URL",
-                    CalDavProperty::ScheduleTag => "A:schedule-tag",
-                    CalDavProperty::ScheduleCalendarTransp => "A:schedule-calendar-transp",
-                },
-                DavProperty::Principal(prop) => match prop {
-                    PrincipalProperty::AlternateURISet => "D:alternate-URI-set",
-                    PrincipalProperty::PrincipalURL => "D:principal-URL",
-                    PrincipalProperty::GroupMemberSet => "D:group-member-set",
-                    PrincipalProperty::GroupMembership => "D:group-membership",
-                    PrincipalProperty::CalendarHomeSet => "A:calendar-home-set",
-                    PrincipalProperty::AddressbookHomeSet => "B:addressbook-home-set",
-                    PrincipalProperty::PrincipalAddress => "B:principal-address",
-                    PrincipalProperty::CalendarUserAddressSet => "A:calendar-user-address-set",
-                    PrincipalProperty::CalendarUserType => "A:calendar-user-type",
-                    PrincipalProperty::ScheduleInboxURL => "A:schedule-inbox-URL",
-                    PrincipalProperty::ScheduleOutboxURL => "A:schedule-outbox-URL",
-                },
-                DavProperty::DeadProperty(dead) => {
-                    return (dead.name.as_str(), dead.attrs.as_deref());
-                }
-            },
-            None,
-        )
+    pub(super) fn write_value(&self, value: &DavValue, out: &mut String) {
+        match self.tag() {
+            PropertyTag::Live(tag) if matches!(value, DavValue::Null) => out.push_str(tag.empty),
+            PropertyTag::Live(tag) => {
+                out.push_str(tag.open);
+                value.write_xml(out);
+                out.push_str(tag.close);
+            }
+            PropertyTag::Dead(name) => value.write_dead(name, out),
+        }
+    }
+
+    pub(super) fn write_live(&self, out: &mut String, write: impl FnOnce(&mut String)) {
+        match self.tag() {
+            PropertyTag::Live(tag) => {
+                out.push_str(tag.open);
+                write(out);
+                out.push_str(tag.close);
+            }
+            PropertyTag::Dead(name) => {
+                let _ = name.write_empty(out);
+            }
+        }
+    }
+
+    pub(super) fn write_cdata(
+        &self,
+        out: &mut String,
+        write: impl FnOnce(&mut String) -> bool,
+    ) -> bool {
+        match self.tag() {
+            PropertyTag::Live(tag) => {
+                out.push_str(tag.open);
+                let is_written = out.write_cdata_with(write);
+                out.push_str(tag.close);
+                is_written
+            }
+            PropertyTag::Dead(name) => {
+                let _ = name.write_empty(out);
+                true
+            }
+        }
     }
 
     pub fn namespace(&self) -> Namespace {
         match self {
-            DavProperty::WebDav(WebDavProperty::GetCTag) => Namespace::CalendarServer,
+            DavProperty::WebDav(WebDavProperty::GetCTag)
+            | DavProperty::Principal(PrincipalProperty::EmailAddressSet)
+            | DavProperty::CalDav(CalDavProperty::CalendarAvailability(
+                AvailabilityNamespace::CalendarServer,
+            )) => Namespace::CalendarServer,
+            DavProperty::CalDav(CalDavProperty::CalendarColor | CalDavProperty::CalendarOrder) => {
+                Namespace::AppleICal
+            }
             DavProperty::CardDav(_)
-            | DavProperty::Principal(PrincipalProperty::AddressbookHomeSet) => Namespace::CardDav,
+            | DavProperty::Principal(
+                PrincipalProperty::AddressbookHomeSet | PrincipalProperty::PrincipalAddress,
+            ) => Namespace::CardDav,
             DavProperty::CalDav(_)
             | DavProperty::Principal(
                 PrincipalProperty::CalendarHomeSet
@@ -244,44 +182,51 @@ impl DavProperty {
 
 impl AsRef<str> for DavProperty {
     fn as_ref(&self) -> &str {
-        self.tag_name().0
+        match self.tag() {
+            PropertyTag::Live(tag) => tag.name,
+            PropertyTag::Dead(name) => name.name(),
+        }
     }
 }
 
-impl Display for ReportSet {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("<D:supported-report><D:report>")?;
+impl WriteXml for ReportSet {
+    fn write_xml(&self, out: &mut String) {
+        out.push_str("<D:supported-report><D:report>");
         match self {
-            ReportSet::SyncCollection => write!(f, "<D:sync-collection/>"),
-            ReportSet::ExpandProperty => write!(f, "<D:expand-property/>"),
-            ReportSet::AddressbookQuery => write!(f, "<B:addressbook-query/>"),
-            ReportSet::AddressbookMultiGet => write!(f, "<B:addressbook-multiget/>"),
-            ReportSet::CalendarQuery => write!(f, "<A:calendar-query/>"),
-            ReportSet::CalendarMultiGet => write!(f, "<A:calendar-multiget/>"),
-            ReportSet::FreeBusyQuery => write!(f, "<A:free-busy-query/>"),
-            ReportSet::AclPrincipalPropSet => write!(f, "<D:acl-principal-prop-set/>"),
-            ReportSet::PrincipalMatch => write!(f, "<D:principal-match/>"),
-            ReportSet::PrincipalPropertySearch => write!(f, "<D:principal-property-search/>"),
+            ReportSet::SyncCollection => out.push_str("<D:sync-collection/>"),
+            ReportSet::ExpandProperty => out.push_str("<D:expand-property/>"),
+            ReportSet::AddressbookQuery => out.push_str("<B:addressbook-query/>"),
+            ReportSet::AddressbookMultiGet => out.push_str("<B:addressbook-multiget/>"),
+            ReportSet::CalendarQuery => out.push_str("<A:calendar-query/>"),
+            ReportSet::CalendarMultiGet => out.push_str("<A:calendar-multiget/>"),
+            ReportSet::FreeBusyQuery => out.push_str("<A:free-busy-query/>"),
+            ReportSet::AclPrincipalPropSet => out.push_str("<D:acl-principal-prop-set/>"),
+            ReportSet::PrincipalMatch => out.push_str("<D:principal-match/>"),
+            ReportSet::PrincipalPropertySearch => out.push_str("<D:principal-property-search/>"),
             ReportSet::PrincipalSearchPropertySet => {
-                write!(f, "<D:principal-search-property-set/>")
+                out.push_str("<D:principal-search-property-set/>")
             }
-        }?;
-        f.write_str("</D:report></D:supported-report>")
+        }
+        out.push_str("</D:report></D:supported-report>");
     }
 }
 
-impl Display for DavProperty {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (name, attrs) = self.tag_name();
-        if let Some(attrs) = attrs {
-            write!(f, "<{name} {attrs}/>")
-        } else {
-            write!(f, "<{name}/>")
+impl WriteXml for DavProperty {
+    fn write_xml(&self, out: &mut String) {
+        match self.tag() {
+            PropertyTag::Live(tag) => out.push_str(tag.empty),
+            PropertyTag::Dead(name) => {
+                let _ = name.write_empty(out);
+            }
         }
     }
 }
 
 impl PropResponse {
+    pub fn to_xml(&self) -> String {
+        self.to_document()
+    }
+
     pub fn new(properties: Vec<DavPropertyValue>) -> Self {
         PropResponse {
             namespaces: Namespaces::default(),
@@ -397,9 +342,21 @@ impl From<Vec<Privilege>> for DavValue {
     }
 }
 
+impl From<Vec<EmailAddress>> for DavValue {
+    fn from(v: Vec<EmailAddress>) -> Self {
+        DavValue::EmailAddresses(List(v))
+    }
+}
+
 impl From<Vec<Href>> for DavValue {
     fn from(v: Vec<Href>) -> Self {
         DavValue::Href(List(v))
+    }
+}
+
+impl From<CalendarUserAddresses> for DavValue {
+    fn from(v: CalendarUserAddresses) -> Self {
+        DavValue::CalendarUserAddresses(v)
     }
 }
 
@@ -415,9 +372,15 @@ impl From<AclRestrictions> for DavValue {
     }
 }
 
-impl From<DeadProperty> for DavValue {
-    fn from(v: DeadProperty) -> Self {
-        DavValue::DeadProperty(v)
+impl From<EncodedDavValue> for DavValue {
+    fn from(v: EncodedDavValue) -> Self {
+        DavValue::DeadEncoded(v)
+    }
+}
+
+impl From<XmlValue<'static>> for DavValue {
+    fn from(v: XmlValue<'static>) -> Self {
+        DavValue::Dead(Box::new(v))
     }
 }
 

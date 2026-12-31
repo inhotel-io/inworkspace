@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -7,42 +7,57 @@
 use crate::{
     Server,
     auth::{
-        ACCOUNT_FLAG_ENCRYPT_ALGO_AES128, ACCOUNT_FLAG_ENCRYPT_ALGO_AES256,
-        ACCOUNT_FLAG_ENCRYPT_ALGO_AES256_GCM, ACCOUNT_FLAG_ENCRYPT_ALGO_CHACHA20_POLY1305,
-        ACCOUNT_FLAG_ENCRYPT_APPEND, ACCOUNT_FLAG_ENCRYPT_METHOD_PGP,
-        ACCOUNT_FLAG_ENCRYPT_METHOD_SMIME, ACCOUNT_FLAG_ENCRYPT_TRAIN_SPAM_FILTER, ACCOUNT_IS_USER,
-        AccountCache, AccountInfo, AccountTenantIds, DOMAIN_FLAG_RELAY, DOMAIN_FLAG_SUB_ADDRESSING,
-        DomainCache, EmailAddress, EmailAddressRef, EmailCache, MailingListCache, PermissionsGroup,
-        RECOVERY_ADMIN_ID, RoleCache, TenantCache, permissions::BuildPermissions,
+        ACCOUNT_IS_EQUIPMENT, ACCOUNT_IS_ROOM, ACCOUNT_IS_USER, ACCOUNT_TYPE_MASK, AccountCache,
+        AccountInfo, AccountStorage, ChangedBy, DOMAIN_FLAG_DISABLED, DOMAIN_FLAG_DKIM2_STRICT,
+        DOMAIN_FLAG_DNS_MANAGED, DOMAIN_FLAG_RELAY, DOMAIN_FLAG_SUB_ADDRESSING,
+        DOMAIN_FLAG_SUB_ADDRESSING_LOCAL_LOOKUP, DOMAIN_FLAG_WEB_KEY_DIRECTORY, DomainCache,
+        EmailAddress, EmailAddressRef, EmailCache, MailingListCache, PermissionsGroup,
+        RECOVERY_ADMIN_ID, RoleCache, permissions::BuildPermissions,
     },
     config::smtp::auth::DkimSigners,
-    expr::if_block::BootstrapExprExt,
-    network::mta::AddressResolver,
+    expr::{
+        ExpressionItem,
+        functions::{F_IS_LOCAL_ADDRESS, FUNCTIONS},
+        if_block::BootstrapExprExt,
+    },
+    network::masked::MaskedAddress,
     storage::{
-        ObjectQuota, TenantQuota,
-        encryption::{EncryptionMethod, parse_public_key},
+        ObjectQuota,
+        encryption::{AccountEncryption, EncryptionKeys},
     },
 };
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
+use crate::{auth::TenantCache, storage::TenantQuota};
+#[cfg(feature = "enterprise")]
+use registry::schema::{
+    enums::TenantStorageQuota,
+    structs::{Permissions, Tenant},
+};
+// SPDX-SnippetEnd
+use compact_str::{CompactString, ToCompactString};
 use registry::{
     schema::{
-        enums::{DkimRotationStage, Locale, StorageQuota, TenantStorageQuota},
+        enums::{DkimRotationStage, Locale, ResourceKind, StorageQuota},
         prelude::{ObjectType, Property},
         structs::{
-            Account, DkimSignature, Domain, EncryptionAtRest, MailingList, MaskedEmail,
-            Permissions, PublicKey, Role, SubAddressing, Tenant,
+            Account, DkimSignature, DnsManagement, Domain, EmailAlias, EncryptionAtRest,
+            EncryptionSettings, MailingList, MaskedEmail, PublicKey, Role, SubAddressing,
         },
     },
-    types::id::ObjectId,
+    types::{id::ObjectId, list::List},
 };
 use std::{borrow::Cow, sync::Arc};
 use store::{
-    U64_LEN,
+    U32_LEN,
     registry::{RegistryQuery, bootstrap::Bootstrap},
     write::{key::KeySerializer, now},
 };
-use trc::{AddContext, StoreEvent};
+use trc::{AddContext, CacheEvent};
 use types::id::Id;
-use utils::DomainPart;
+use utils::{DomainPart, map::vec_map::VecMap};
 
 impl Server {
     pub async fn domain(&self, domain: &str) -> trc::Result<Option<Arc<DomainCache>>> {
@@ -54,9 +69,9 @@ impl Server {
 
         if let Some(domain_id) = domain_names.get(domain) {
             trc::event!(
-                Store(StoreEvent::CacheHit),
-                Key = domain.to_string(),
-                Collection = "domainName",
+                Cache(CacheEvent::Hit),
+                Key = CompactString::from(domain),
+                Name = "domainName",
             );
 
             let result = self.domain_by_id(domain_id).await?;
@@ -64,30 +79,34 @@ impl Server {
                 // Domain no longer exists, remove from name cache
                 domain_names.remove(domain);
             }
-            Ok(result)
+            Ok(result.filter(|domain| domain.is_enabled()))
         } else {
             let domain_names_negative = &self.inner.cache.domain_names_negative;
             if domain_names_negative.get(domain).is_none() {
-                if let Some(domain) = self
+                let object = self
                     .registry()
-                    .primary_key(
+                    .first_primary_key(
                         ObjectType::Domain.into(),
-                        Property::Name,
-                        domain.as_bytes().to_vec(),
+                        &[
+                            (Property::Name, domain.as_bytes()),
+                            (Property::Aliases, domain.as_bytes()),
+                        ],
                     )
                     .await
                     .caused_by(trc::location!())?
-                {
+                    .map(|(_, object)| object);
+
+                if let Some(domain) = object {
                     // Cache positive result
                     let domain_id = domain.id().document_id();
                     let domain = self.domain_by_id(domain_id).await?;
                     if let Some(domain) = &domain {
                         for name in domain.names.iter() {
-                            domain_names.insert(name.clone(), domain_id);
+                            domain_names.insert(CompactString::from(name.as_ref()), domain_id);
                         }
                     }
 
-                    Ok(domain)
+                    Ok(domain.filter(|domain| domain.is_enabled()))
                 } else {
                     // Cache negative result
                     domain_names_negative.insert(
@@ -97,18 +116,18 @@ impl Server {
                     );
 
                     trc::event!(
-                        Store(StoreEvent::CacheMiss),
-                        Key = domain.to_string(),
-                        Collection = "domainName",
+                        Cache(CacheEvent::Miss),
+                        Key = CompactString::from(domain),
+                        Name = "domainName",
                     );
 
                     Ok(None)
                 }
             } else {
                 trc::event!(
-                    Store(StoreEvent::CacheHit),
-                    Key = domain.to_string(),
-                    Collection = "domainNameNegative",
+                    Cache(CacheEvent::Hit),
+                    Key = CompactString::from(domain),
+                    Name = "domainNameNegative",
                 );
 
                 Ok(None)
@@ -125,27 +144,41 @@ impl Server {
             .await
         {
             Ok(domain) => {
-                trc::event!(
-                    Store(StoreEvent::CacheHit),
-                    Key = domain_id,
-                    Collection = "domainId",
-                );
+                trc::event!(Cache(CacheEvent::Hit), Key = domain_id, Name = "domainId",);
 
                 Ok(Some(domain))
             }
             Err(guard) => {
-                trc::event!(
-                    Store(StoreEvent::CacheMiss),
-                    Key = domain_id,
-                    Collection = "domainId",
-                );
+                trc::event!(Cache(CacheEvent::Miss), Key = domain_id, Name = "domainId",);
                 let Some(domain) = self.registry().object::<Domain>(domain_id.into()).await? else {
                     return Ok(None);
                 };
                 let mut flags = 0;
+                if !domain.enable {
+                    flags |= DOMAIN_FLAG_DISABLED;
+                }
                 if domain.allow_relaying {
                     flags |= DOMAIN_FLAG_RELAY;
                 }
+                if !domain.dns_management.allows_subdomain_signing() {
+                    flags |= DOMAIN_FLAG_DKIM2_STRICT;
+                }
+                if matches!(domain.dns_management, DnsManagement::Automatic(_)) {
+                    flags |= DOMAIN_FLAG_DNS_MANAGED;
+                }
+                if domain.web_key_directory {
+                    flags |= DOMAIN_FLAG_WEB_KEY_DIRECTORY;
+                }
+
+                // SPDX-SnippetBegin
+                // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                // SPDX-License-Identifier: LicenseRef-SEL
+                #[cfg(feature = "enterprise")]
+                if domain.allow_scim_provisioning {
+                    flags |= crate::auth::DOMAIN_FLAG_SCIM_PROVISIONING;
+                }
+                // SPDX-SnippetEnd
+
                 let sub_addressing_custom = match domain.sub_addressing {
                     SubAddressing::Enabled => {
                         flags |= DOMAIN_FLAG_SUB_ADDRESSING;
@@ -159,6 +192,12 @@ impl Server {
                             &custom.ctx_custom_rule(),
                         );
                         if bp.errors.is_empty() {
+                            if custom.all_items().any(|item| {
+                                matches!(item, ExpressionItem::Function { id, .. }
+                                    if *id == FUNCTIONS.len() as u32 + F_IS_LOCAL_ADDRESS)
+                            }) {
+                                flags |= DOMAIN_FLAG_SUB_ADDRESSING_LOCAL_LOOKUP;
+                            }
                             Some(Box::new(custom))
                         } else {
                             bp.log_errors();
@@ -179,8 +218,14 @@ impl Server {
                         )
                         .collect(),
                     id: domain_id,
+                    // SPDX-SnippetBegin
+                    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                    // SPDX-License-Identifier: LicenseRef-SEL
+                    #[cfg(feature = "enterprise")]
                     id_directory: domain.directory_id.map(|id| id.document_id()),
+                    #[cfg(feature = "enterprise")]
                     id_tenant: domain.member_tenant_id.map(|id| id.document_id()),
+                    // SPDX-SnippetEnd
                     catch_all: domain.catch_all_address.map(|s| s.into_boxed_str()),
                     sub_addressing_custom,
                     flags,
@@ -201,10 +246,10 @@ impl Server {
 
         if let Some(email) = emails.get(&EmailAddressRef::new(local_part, domain_id)) {
             trc::event!(
-                Store(StoreEvent::CacheHit),
-                Key = local_part.to_string(),
+                Cache(CacheEvent::Hit),
+                Key = CompactString::from(local_part),
                 Domain = domain_id,
-                Collection = "email",
+                Name = "email",
             );
 
             Ok(Some(email))
@@ -215,10 +260,10 @@ impl Server {
                 .is_none()
             {
                 trc::event!(
-                    Store(StoreEvent::CacheMiss),
-                    Key = local_part.to_string(),
+                    Cache(CacheEvent::Miss),
+                    Key = CompactString::from(local_part),
                     Domain = domain_id,
-                    Collection = "email",
+                    Name = "email",
                 );
 
                 if let Some(object) = self
@@ -226,9 +271,9 @@ impl Server {
                     .primary_key(
                         None,
                         Property::Email,
-                        KeySerializer::new(local_part.len() + U64_LEN)
+                        KeySerializer::new(local_part.len() + U32_LEN)
                             .write(local_part.as_bytes())
-                            .write(domain_id as u64)
+                            .write(domain_id)
                             .finalize(),
                     )
                     .await
@@ -245,7 +290,7 @@ impl Server {
                                 .iter()
                                 .any(|address| {
                                     address.domain_id == domain_id
-                                        && address.local_part.as_ref() == local_part
+                                        && address.local_part == local_part
                                 })
                             {
                                 EmailCache::Account(item_id)
@@ -257,7 +302,7 @@ impl Server {
                             if let Some(list) = self.try_list(item_id).await?
                                 && !list.addresses.iter().any(|address| {
                                     address.domain_id == domain_id
-                                        && address.local_part.as_ref() == local_part
+                                        && address.local_part == local_part
                                 })
                             {
                                 EmailCache::DisabledListAddress(item_id)
@@ -271,7 +316,7 @@ impl Server {
                                 .details(
                                     "Object with email property is not an account or mailing list.",
                                 )
-                                .ctx(trc::Key::Id, object.to_string())
+                                .ctx(trc::Key::Id, object.to_compact_string())
                                 .caused_by(trc::location!()));
                         }
                     };
@@ -289,10 +334,10 @@ impl Server {
                 }
             } else {
                 trc::event!(
-                    Store(StoreEvent::CacheHit),
-                    Key = local_part.to_string(),
+                    Cache(CacheEvent::Hit),
+                    Key = CompactString::from(local_part),
                     Domain = domain_id,
-                    Collection = "emailNegative",
+                    Name = "emailNegative",
                 );
                 Ok(None)
             }
@@ -300,9 +345,15 @@ impl Server {
     }
 
     pub async fn rcpt_id_from_email(&self, address: &str) -> trc::Result<Option<EmailCache>> {
+        let address = address.to_canonical_address();
         if let Some((local_part, domain)) = address.split_once('@') {
             if let Some(domain) = self.domain(domain).await? {
-                self.rcpt_id_from_parts(local_part, domain.id).await
+                let local_part = if domain.flags & DOMAIN_FLAG_SUB_ADDRESSING_LOCAL_LOOKUP == 0 {
+                    self.resolve_sub_address(&domain, local_part, 0).await
+                } else {
+                    Cow::Borrowed(local_part)
+                };
+                self.rcpt_id_from_parts(&local_part, domain.id).await
             } else {
                 Ok(None)
             }
@@ -324,14 +375,19 @@ impl Server {
                     .into(),
                 id: RECOVERY_ADMIN_ID,
                 addresses: Default::default(),
+                // SPDX-SnippetBegin
+                // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                // SPDX-License-Identifier: LicenseRef-SEL
+                #[cfg(feature = "enterprise")]
                 id_tenant: Default::default(),
+                // SPDX-SnippetEnd
                 id_member_of: Default::default(),
                 quota_disk: Default::default(),
-                quota_objects: Default::default(),
                 description: Some("Recovery admin account".into()),
-                encryption_key: Default::default(),
+                storage: Default::default(),
                 locale: Default::default(),
                 flags: Default::default(),
+                active_script: Default::default(),
             }))
         } else {
             Err(trc::AuthEvent::Error
@@ -340,6 +396,28 @@ impl Server {
                 .ctx(trc::Key::AccountId, account_id)
                 .caused_by(trc::location!()))
         }
+    }
+
+    pub async fn charged_to(
+        &self,
+        changed_by: ChangedBy,
+        account_id: u32,
+    ) -> trc::Result<ChangedBy> {
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        if changed_by.account_id != account_id {
+            return self
+                .account(account_id)
+                .await
+                .caused_by(trc::location!())
+                .map(|account| changed_by.charged_to(&account));
+        }
+        // SPDX-SnippetEnd
+        #[cfg(not(feature = "enterprise"))]
+        let _ = account_id;
+        Ok(changed_by)
     }
 
     pub async fn try_account(&self, account_id: u32) -> trc::Result<Option<Arc<AccountCache>>> {
@@ -351,20 +429,12 @@ impl Server {
             .await
         {
             Ok(account) => {
-                trc::event!(
-                    Store(StoreEvent::CacheHit),
-                    Key = account_id,
-                    Collection = "account",
-                );
+                trc::event!(Cache(CacheEvent::Hit), Key = account_id, Name = "account",);
 
                 Ok(Some(account))
             }
             Err(guard) => {
-                trc::event!(
-                    Store(StoreEvent::CacheMiss),
-                    Key = account_id,
-                    Collection = "account",
-                );
+                trc::event!(Cache(CacheEvent::Miss), Key = account_id, Name = "account",);
 
                 let Some(account) = self.registry().object::<Account>(account_id.into()).await?
                 else {
@@ -402,57 +472,13 @@ impl Server {
                             }
                         }
 
-                        let mut flags = ACCOUNT_IS_USER;
-                        let encryption_settings = match account.encryption_at_rest {
+                        let encryption = match account.encryption_at_rest {
                             EncryptionAtRest::Disabled => None,
-                            EncryptionAtRest::Aes256(settings) => {
-                                flags |= ACCOUNT_FLAG_ENCRYPT_ALGO_AES256;
-                                settings.into()
-                            }
-                            EncryptionAtRest::Aes128(settings) => {
-                                flags |= ACCOUNT_FLAG_ENCRYPT_ALGO_AES128;
-                                settings.into()
-                            }
-                            EncryptionAtRest::Aes256Gcm(settings) => {
-                                flags |= ACCOUNT_FLAG_ENCRYPT_ALGO_AES256_GCM;
-                                settings.into()
-                            }
-                            EncryptionAtRest::ChaCha20Poly1305(settings) => {
-                                flags |= ACCOUNT_FLAG_ENCRYPT_ALGO_CHACHA20_POLY1305;
-                                settings.into()
-                            }
-                        };
-                        let encryption_key = if let Some(settings) = encryption_settings {
-                            if settings.allow_spam_training {
-                                flags |= ACCOUNT_FLAG_ENCRYPT_TRAIN_SPAM_FILTER;
-                            }
-                            if settings.encrypt_on_append {
-                                flags |= ACCOUNT_FLAG_ENCRYPT_APPEND;
-                            }
-                            if let Some(public_key) = self
-                                .registry()
-                                .object::<PublicKey>(settings.public_key)
-                                .await
-                                .caused_by(trc::location!())?
-                            {
-                                parse_public_key(&public_key)
-                                    .unwrap_or_default()
-                                    .map(|params| {
-                                        match params.method {
-                                            EncryptionMethod::PGP => {
-                                                flags |= ACCOUNT_FLAG_ENCRYPT_METHOD_PGP
-                                            }
-                                            EncryptionMethod::SMIME => {
-                                                flags |= ACCOUNT_FLAG_ENCRYPT_METHOD_SMIME
-                                            }
-                                        }
-                                        params.certs
-                                    })
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
+                            EncryptionAtRest::Enabled(settings) => Some(Arc::new(
+                                self.build_account_encryption(account_id, settings)
+                                    .await
+                                    .caused_by(trc::location!())?,
+                            )),
                         };
 
                         AccountCache {
@@ -467,85 +493,73 @@ impl Server {
                                 account
                                     .aliases
                                     .into_iter()
-                                    .filter(|alias| alias.enabled)
+                                    .filter(|alias| alias.enable)
                                     .map(|alias| EmailAddress {
                                         local_part: alias.name.into(),
                                         domain_id: alias.domain_id.document_id(),
                                     }),
                             )
                             .collect(),
+                            // SPDX-SnippetBegin
+                            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                            // SPDX-License-Identifier: LicenseRef-SEL
+                            #[cfg(feature = "enterprise")]
                             id_tenant: account.member_tenant_id.map(|id| id.document_id()),
+                            // SPDX-SnippetEnd
                             id_member_of: account
                                 .member_group_ids
                                 .into_iter()
                                 .map(|id| id.document_id())
                                 .collect(),
                             quota_disk,
-                            quota_objects: quota_objects.map(Box::new),
                             description: account.description.map(Into::into),
+                            storage: AccountStorage::boxed(quota_objects, encryption),
                             locale: account.locale,
-                            encryption_key,
-                            flags,
+                            flags: ACCOUNT_IS_USER,
+                            active_script: Default::default(),
                         }
                     }
                     Account::Group(account) => {
-                        let domain = self
-                            .domain_by_id(account.domain_id.document_id())
-                            .await?
-                            .ok_or_else(|| {
-                                trc::AuthEvent::Error
-                                    .into_err()
-                                    .details("Domain not found for group account.")
-                                    .ctx(trc::Key::AccountId, account_id)
-                                    .ctx(trc::Key::Id, account.domain_id.document_id())
-                                    .caused_by(trc::location!())
-                            })?;
-                        let mut name =
-                            String::with_capacity(domain.names[0].len() + account.name.len() + 1);
-                        name.push_str(account.name.as_ref());
-                        name.push('@');
-                        name.push_str(domain.names[0].as_ref());
-
-                        let mut quota_objects: Option<ObjectQuota> = None;
-                        let mut quota_disk = 0;
-                        for (resource, limit) in account.quotas {
-                            if resource == StorageQuota::MaxDiskQuota {
-                                quota_disk = limit;
-                            } else {
-                                quota_objects
-                                    .get_or_insert_with(|| self.core.email.max_objects.clone())
-                                    .set(resource, limit as u32);
-                            }
-                        }
-
-                        AccountCache {
-                            id: account_id,
-                            name: name.into_boxed_str(),
-                            addresses: [EmailAddress {
-                                local_part: account.name.into(),
-                                domain_id: account.domain_id.document_id(),
-                            }]
-                            .into_iter()
-                            .chain(
-                                account
-                                    .aliases
-                                    .into_iter()
-                                    .filter(|alias| alias.enabled)
-                                    .map(|alias| EmailAddress {
-                                        local_part: alias.name.into(),
-                                        domain_id: alias.domain_id.document_id(),
-                                    }),
-                            )
-                            .collect(),
-                            id_tenant: account.member_tenant_id.map(|id| id.document_id()),
-                            id_member_of: Default::default(),
-                            quota_disk,
-                            quota_objects: quota_objects.map(Box::new),
-                            description: account.description.map(Into::into),
-                            encryption_key: None,
-                            locale: account.locale,
-                            flags: 0,
-                        }
+                        self.build_shared_account_cache(
+                            account_id,
+                            SharedAccount {
+                                name: account.name,
+                                domain_id: account.domain_id,
+                                aliases: account.aliases,
+                                quotas: account.quotas,
+                                description: account.description,
+                                locale: account.locale,
+                                // SPDX-SnippetBegin
+                                // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                                // SPDX-License-Identifier: LicenseRef-SEL
+                                #[cfg(feature = "enterprise")]
+                                member_tenant_id: account.member_tenant_id,
+                                // SPDX-SnippetEnd
+                                flags: 0,
+                            },
+                        )
+                        .await?
+                    }
+                    Account::Resource(account) => {
+                        self.build_shared_account_cache(
+                            account_id,
+                            SharedAccount {
+                                name: account.name,
+                                domain_id: account.domain_id,
+                                aliases: account.aliases,
+                                quotas: account.quotas,
+                                description: account.description,
+                                locale: account.locale,
+                                // SPDX-SnippetBegin
+                                // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                                // SPDX-License-Identifier: LicenseRef-SEL
+                                #[cfg(feature = "enterprise")]
+                                member_tenant_id: account.member_tenant_id,
+                                // SPDX-SnippetEnd
+                                flags: AccountCache::resource_flags(account.kind),
+                            },
+                        )
+                        .await?
                     }
                 });
 
@@ -576,50 +590,29 @@ impl Server {
         address: &str,
         resolve: bool,
     ) -> trc::Result<Option<u32>> {
+        let address = address.to_canonical_address();
         if let Some((local_part, domain)) = address.split_once('@') {
             if let Some(domain) = self.domain(domain).await? {
-                let mut local_part = Cow::Borrowed(local_part);
-                if resolve {
-                    if domain.flags & DOMAIN_FLAG_SUB_ADDRESSING != 0 {
-                        if let Some(sub_addressing) = &domain.sub_addressing_custom {
-                            // Custom sub-addressing resolution
-                            if let Some(result) = self
-                                .eval_if::<String, _>(
-                                    sub_addressing,
-                                    &AddressResolver(local_part.as_ref()),
-                                    0,
-                                )
-                                .await
-                            {
-                                local_part = Cow::Owned(result);
-                            }
-                        } else if let Some((new_local_part, _)) = address.split_once('+') {
-                            local_part = Cow::Borrowed(new_local_part);
-                        }
-                    }
-                    // SPDX-SnippetBegin
-                    // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
-                    // SPDX-License-Identifier: LicenseRef-SEL
-
-                    #[cfg(feature = "enterprise")]
-                    if self.is_enterprise_edition()
-                        && let Cow::Borrowed(addr) = &local_part
-                        && let Some(masked_id) =
-                            crate::enterprise::masked::MaskedAddress::parse(addr)
+                let local_part = if resolve {
+                    let local_part = self.resolve_sub_address(&domain, local_part, 0).await;
+                    if let Some(masked_id) = MaskedAddress::parse(local_part.as_ref())
                         && let Some(masked_entry) = self
                             .registry()
                             .object::<MaskedEmail>(Id::new(masked_id))
                             .await
                             .caused_by(trc::location!())?
-                        && masked_entry.enabled
-                        && masked_entry
-                            .expires_at
-                            .is_none_or(|at| at.timestamp() > now() as i64)
+                        && MaskedAddress::is_deliverable(
+                            &masked_entry,
+                            local_part.as_ref(),
+                            &domain,
+                        )
                     {
                         return Ok(Some(masked_entry.account_id.document_id()));
                     }
-                    // SPDX-SnippetEnd
-                }
+                    local_part
+                } else {
+                    Cow::Borrowed(local_part)
+                };
 
                 let mut result = self
                     .rcpt_id_from_parts(local_part.as_ref(), domain.id)
@@ -651,57 +644,16 @@ impl Server {
         self.build_account_info(account).await
     }
 
-    pub async fn scheduling_account_info(
-        &self,
-        authenticated_account_id: u32,
-        owner_account_id: u32,
-    ) -> trc::Result<AccountInfo> {
-        let account = self.account(authenticated_account_id).await?;
-        let mut account_info = self.build_account_info(account).await?;
-
-        if owner_account_id != authenticated_account_id {
-            let owner_account = self.account(owner_account_id).await?;
-            let owner_account_info = self.build_account_info(owner_account).await?;
-
-            for address in owner_account_info.addresses {
-                if !account_info.addresses.contains(&address) {
-                    account_info.addresses.push(address);
-                }
-            }
-        }
-
-        Ok(account_info)
-    }
-
     pub async fn build_account_info(&self, account: Arc<AccountCache>) -> trc::Result<AccountInfo> {
         let mut addresses =
             Vec::with_capacity(account.id_member_of.len() + account.addresses.len());
-        for address in account.addresses.iter() {
-            if let Some(domain) = self.domain_by_id(address.domain_id).await? {
-                for name in domain.names.iter() {
-                    let mut addr = String::with_capacity(name.len() + address.local_part.len() + 1);
-                    addr.push_str(address.local_part.as_ref());
-                    addr.push('@');
-                    addr.push_str(name.as_ref());
-                    addresses.push(addr);
-                }
-            }
-        }
+        self.push_email_addresses(&account.addresses, &mut addresses)
+            .await?;
 
         for &group_id in &account.id_member_of {
             if let Some(group) = self.try_account(group_id).await? {
-                for address in group.addresses.iter() {
-                    if let Some(domain) = self.domain_by_id(address.domain_id).await? {
-                        for name in domain.names.iter() {
-                            let mut addr =
-                                String::with_capacity(name.len() + address.local_part.len() + 1);
-                            addr.push_str(address.local_part.as_ref());
-                            addr.push('@');
-                            addr.push_str(name.as_ref());
-                            addresses.push(addr);
-                        }
-                    }
-                }
+                self.push_email_addresses(&group.addresses, &mut addresses)
+                    .await?;
             }
         }
 
@@ -712,16 +664,35 @@ impl Server {
         })
     }
 
+    pub async fn push_email_addresses(
+        &self,
+        addresses: &[EmailAddress],
+        out: &mut Vec<String>,
+    ) -> trc::Result<()> {
+        for address in addresses {
+            if let Some(domain) = self.domain_by_id(address.domain_id).await? {
+                for name in domain.names.iter() {
+                    let mut addr = String::with_capacity(name.len() + address.local_part.len() + 1);
+                    addr.push_str(&address.local_part);
+                    addr.push('@');
+                    addr.push_str(name.as_ref());
+                    out.push(addr);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub async fn role(&self, id: u32) -> trc::Result<Arc<RoleCache>> {
         let cache = &self.inner.cache.roles;
         match cache.get_value_or_guard_async(&id).await {
             Ok(role) => {
-                trc::event!(Store(StoreEvent::CacheHit), Key = id, Collection = "role");
+                trc::event!(Cache(CacheEvent::Hit), Key = id, Name = "role");
 
                 Ok(role)
             }
             Err(guard) => {
-                trc::event!(Store(StoreEvent::CacheMiss), Key = id, Collection = "role");
+                trc::event!(Cache(CacheEvent::Miss), Key = id, Name = "role");
 
                 let Some(role) = self.registry().object::<Role>(id.into()).await? else {
                     return Err(trc::AuthEvent::Error
@@ -754,20 +725,20 @@ impl Server {
         }
     }
 
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     pub async fn tenant(&self, id: u32) -> trc::Result<Arc<TenantCache>> {
         let cache = &self.inner.cache.tenants;
         match cache.get_value_or_guard_async(&id).await {
             Ok(tenant) => {
-                trc::event!(Store(StoreEvent::CacheHit), Key = id, Collection = "tenant");
+                trc::event!(Cache(CacheEvent::Hit), Key = id, Name = "tenant");
 
                 Ok(tenant)
             }
             Err(guard) => {
-                trc::event!(
-                    Store(StoreEvent::CacheMiss),
-                    Key = id,
-                    Collection = "tenant"
-                );
+                trc::event!(Cache(CacheEvent::Miss), Key = id, Name = "tenant");
 
                 let Some(tenant) = self.registry().object::<Tenant>(id.into()).await? else {
                     return Err(trc::AuthEvent::Error
@@ -824,37 +795,40 @@ impl Server {
             }
         }
     }
+    // SPDX-SnippetEnd
 
     pub async fn try_list(&self, id: u32) -> trc::Result<Option<Arc<MailingListCache>>> {
         let cache = &self.inner.cache.lists;
         match cache.get_value_or_guard_async(&id).await {
             Ok(list) => {
-                trc::event!(Store(StoreEvent::CacheHit), Key = id, Collection = "list");
+                trc::event!(Cache(CacheEvent::Hit), Key = id, Name = "list");
 
                 Ok(Some(list))
             }
             Err(guard) => {
-                trc::event!(Store(StoreEvent::CacheMiss), Key = id, Collection = "list");
+                trc::event!(Cache(CacheEvent::Miss), Key = id, Name = "list");
 
                 let Some(list) = self.registry().object::<MailingList>(id.into()).await? else {
                     return Ok(None);
                 };
-                let cache =
-                    Arc::new(MailingListCache {
-                        addresses: [EmailAddress {
-                            local_part: list.name.into(),
-                            domain_id: list.domain_id.document_id(),
-                        }]
-                        .into_iter()
-                        .chain(list.aliases.into_iter().filter(|alias| alias.enabled).map(
-                            |alias| EmailAddress {
+                let cache = Arc::new(MailingListCache {
+                    addresses: [EmailAddress {
+                        local_part: list.name.into(),
+                        domain_id: list.domain_id.document_id(),
+                    }]
+                    .into_iter()
+                    .chain(
+                        list.aliases
+                            .into_iter()
+                            .filter(|alias| alias.enable)
+                            .map(|alias| EmailAddress {
                                 local_part: alias.name.into(),
                                 domain_id: alias.domain_id.document_id(),
-                            },
-                        ))
-                        .collect(),
-                        recipients: list.recipients.into_iter().map(Into::into).collect(),
-                    });
+                            }),
+                    )
+                    .collect(),
+                    recipients: list.recipients.into_iter().map(Into::into).collect(),
+                });
                 let _ = guard.insert(cache.clone());
                 Ok(Some(cache))
             }
@@ -869,18 +843,18 @@ impl Server {
         match cache.get_value_or_guard_async(&domain.id).await {
             Ok(signers) => {
                 trc::event!(
-                    Store(StoreEvent::CacheHit),
+                    Cache(CacheEvent::Hit),
                     Key = domain.id,
-                    Collection = "dkimSigners",
+                    Name = "dkimSigners",
                 );
 
-                Ok(Some(signers))
+                Ok(has_dkim_signers(&signers).then_some(signers))
             }
             Err(guard) => {
                 trc::event!(
-                    Store(StoreEvent::CacheMiss),
+                    Cache(CacheEvent::Miss),
                     Key = domain.id,
-                    Collection = "dkimSigners",
+                    Name = "dkimSigners",
                 );
 
                 let ids = self
@@ -893,7 +867,7 @@ impl Server {
                 let domain_name = &domain.names[0];
                 let mut signers = DkimSigners {
                     dkim1: Vec::with_capacity(ids.len()),
-                    dkim2: None,
+                    ..Default::default()
                 };
                 for id in ids {
                     if let Some(signature) = self.registry().object::<DkimSignature>(id).await?
@@ -904,16 +878,16 @@ impl Server {
                     }
                 }
 
-                if !signers.dkim1.is_empty() || signers.dkim2.is_some() {
-                    let signers = Arc::new(signers);
-                    let _ = guard.insert(signers.clone());
-                    Ok(Some(signers))
-                } else {
-                    Ok(None)
-                }
+                let signers = Arc::new(signers);
+                let _ = guard.insert(signers.clone());
+                Ok(has_dkim_signers(&signers).then_some(signers))
             }
         }
     }
+}
+
+fn has_dkim_signers(signers: &DkimSigners) -> bool {
+    !signers.dkim1.is_empty() || signers.dkim2.is_some()
 }
 
 impl AccountInfo {
@@ -931,16 +905,26 @@ impl AccountInfo {
         self.account.description.as_deref()
     }
 
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     #[inline(always)]
     pub fn tenant_id(&self) -> Option<u32> {
         self.account.id_tenant
     }
+    // SPDX-SnippetEnd
 
     #[inline(always)]
-    pub fn account_tenant_ids(&self) -> AccountTenantIds {
-        AccountTenantIds {
+    pub fn changed_by(&self) -> ChangedBy {
+        ChangedBy {
             account_id: self.account_id,
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             tenant_id: self.account.id_tenant,
+            // SPDX-SnippetEnd
         }
     }
 
@@ -960,12 +944,20 @@ impl AccountInfo {
 
     #[inline(always)]
     pub fn object_quotas(&self) -> Option<&ObjectQuota> {
-        self.account.quota_objects.as_deref()
+        self.account.object_quotas()
     }
 
     #[inline(always)]
     pub fn account(&self) -> &AccountCache {
         &self.account
+    }
+}
+
+impl ChangedBy {
+    pub fn charged_to(self, account: &AccountCache) -> ChangedBy {
+        let mut changed_by = account.changed_by();
+        changed_by.account_id = self.account_id;
+        changed_by
     }
 }
 
@@ -985,14 +977,42 @@ impl AccountCache {
         self.description.as_deref()
     }
 
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     #[inline(always)]
     pub fn tenant_id(&self) -> Option<u32> {
         self.id_tenant
     }
+    // SPDX-SnippetEnd
 
     #[inline(always)]
     pub fn is_user_account(&self) -> bool {
         self.flags & ACCOUNT_IS_USER != 0
+    }
+
+    #[inline(always)]
+    pub fn is_group_account(&self) -> bool {
+        self.flags & ACCOUNT_TYPE_MASK == 0
+    }
+
+    #[inline(always)]
+    pub fn resource_kind(&self) -> Option<ResourceKind> {
+        if self.flags & ACCOUNT_IS_ROOM != 0 {
+            Some(ResourceKind::Room)
+        } else if self.flags & ACCOUNT_IS_EQUIPMENT != 0 {
+            Some(ResourceKind::Equipment)
+        } else {
+            None
+        }
+    }
+
+    pub fn resource_flags(kind: ResourceKind) -> u64 {
+        match kind {
+            ResourceKind::Room => ACCOUNT_IS_ROOM,
+            ResourceKind::Equipment => ACCOUNT_IS_EQUIPMENT,
+        }
     }
 
     #[inline(always)]
@@ -1002,14 +1022,138 @@ impl AccountCache {
 
     #[inline(always)]
     pub fn object_quotas(&self) -> Option<&ObjectQuota> {
-        self.quota_objects.as_deref()
+        self.storage
+            .as_ref()
+            .and_then(|storage| storage.quota_objects.as_ref())
     }
 
     #[inline(always)]
-    pub fn account_tenant_ids(&self) -> AccountTenantIds {
-        AccountTenantIds {
+    pub fn encryption(&self) -> Option<&AccountEncryption> {
+        self.storage
+            .as_ref()
+            .and_then(|storage| storage.encryption.as_deref())
+    }
+
+    #[inline(always)]
+    pub fn changed_by(&self) -> ChangedBy {
+        ChangedBy {
             account_id: self.id,
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             tenant_id: self.id_tenant,
+            // SPDX-SnippetEnd
         }
+    }
+}
+
+impl Server {
+    async fn build_account_encryption(
+        &self,
+        account_id: u32,
+        settings: EncryptionSettings,
+    ) -> trc::Result<AccountEncryption> {
+        let public_key = self
+            .registry()
+            .object::<PublicKey>(settings.public_key)
+            .await
+            .caused_by(trc::location!())?;
+        let encryption = AccountEncryption::build(&settings, public_key.as_ref(), now());
+        if let EncryptionKeys::Unusable(reason) = &encryption.keys {
+            trc::event!(
+                Encryption(trc::EncryptionEvent::KeyUnusable),
+                AccountId = account_id,
+                Id = settings.public_key.id(),
+                Reason = reason.as_str(),
+            );
+        }
+        Ok(encryption)
+    }
+}
+
+struct SharedAccount {
+    name: String,
+    domain_id: Id,
+    aliases: List<EmailAlias>,
+    quotas: VecMap<StorageQuota, u64>,
+    description: Option<String>,
+    locale: Locale,
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
+    member_tenant_id: Option<Id>,
+    // SPDX-SnippetEnd
+    flags: u64,
+}
+
+impl Server {
+    async fn build_shared_account_cache(
+        &self,
+        account_id: u32,
+        account: SharedAccount,
+    ) -> trc::Result<AccountCache> {
+        let domain = self
+            .domain_by_id(account.domain_id.document_id())
+            .await?
+            .ok_or_else(|| {
+                trc::AuthEvent::Error
+                    .into_err()
+                    .details("Domain not found for account.")
+                    .ctx(trc::Key::AccountId, account_id)
+                    .ctx(trc::Key::Id, account.domain_id.document_id())
+                    .caused_by(trc::location!())
+            })?;
+        let mut name = String::with_capacity(domain.names[0].len() + account.name.len() + 1);
+        name.push_str(account.name.as_ref());
+        name.push('@');
+        name.push_str(domain.names[0].as_ref());
+
+        let mut quota_objects: Option<ObjectQuota> = None;
+        let mut quota_disk = 0;
+        for (resource, limit) in account.quotas {
+            if resource == StorageQuota::MaxDiskQuota {
+                quota_disk = limit;
+            } else {
+                quota_objects
+                    .get_or_insert_with(|| self.core.email.max_objects.clone())
+                    .set(resource, limit as u32);
+            }
+        }
+
+        Ok(AccountCache {
+            id: account_id,
+            name: name.into_boxed_str(),
+            addresses: [EmailAddress {
+                local_part: account.name.into(),
+                domain_id: account.domain_id.document_id(),
+            }]
+            .into_iter()
+            .chain(
+                account
+                    .aliases
+                    .into_iter()
+                    .filter(|alias| alias.enable)
+                    .map(|alias| EmailAddress {
+                        local_part: alias.name.into(),
+                        domain_id: alias.domain_id.document_id(),
+                    }),
+            )
+            .collect(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            id_tenant: account.member_tenant_id.map(|id| id.document_id()),
+            // SPDX-SnippetEnd
+            id_member_of: Default::default(),
+            quota_disk,
+            description: account.description.map(Into::into),
+            storage: AccountStorage::boxed(quota_objects, None),
+            locale: account.locale,
+            flags: account.flags,
+            active_script: Default::default(),
+        })
     }
 }

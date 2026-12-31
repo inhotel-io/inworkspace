@@ -1,27 +1,29 @@
 [package]
 name = "dav-proto"
-version = "0.16.16"
+version = "1.4.0"
 edition = "2024"
 
 [dependencies]
 trc = { path = "../trc" }
 types = { path = "../types" }
-hashify = "0.2.9"
-quick-xml = "0.41"
-calcard = { version = "0.3", features = ["rkyv"] }
-mail-parser = { version = "0.11", features = ["full_encoding", "rkyv"] }
-hyper = "1.11.0"
-rkyv = { version = "0.8.17", features = ["little_endian"] }
-chrono = { version = "0.4.45", features = ["serde"], optional = true }
+http_proto = { path = "../http-proto" }
+hashify = "0.3"
+quick-xml = "0.43"
+calcard = { path = "../calcard", features = ["rkyv"] }
+mail-parser = { version = "1.1.2", features = ["full_encoding"] }
+hyper = "1.13.1"
 compact_str = "0.10.0"
+memchr = "2.8.4"
+itoa = "1"
 
 [dev-dependencies]
-calcard = { version = "0.3", features = ["serde", "rkyv"] }
-types = { path = "../types", features = ["test_mode"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-chrono = { version = "0.4.45", features = ["serde"] }
+calcard = { path = "../calcard", features = ["serde", "rkyv"] }
+types = { path = "../types" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 [features]
-test_mode = ["chrono"]
-enterprise = []
+enterprise = ["trc/enterprise", "http_proto/enterprise"]
+
+[lints]
+workspace = true

@@ -1,12 +1,14 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
     Server,
-    auth::{DOMAIN_FLAG_RELAY, DOMAIN_FLAG_SUB_ADDRESSING, EmailAddressRef, EmailCache},
+    auth::{
+        DOMAIN_FLAG_RELAY, DOMAIN_FLAG_SUB_ADDRESSING, DomainCache, EmailAddressRef, EmailCache,
+    },
     config::{
         mailstore::spamfilter::SpamClassifier,
         smtp::{
@@ -17,10 +19,12 @@ use crate::{
             },
         },
     },
-    expr::{Variable, functions::ResolveVariable},
+    expr::{Bump, Variable, functions::ResolveVariable},
     manager::SPAM_CLASSIFIER_KEY,
-    network::RcptResolution,
+    network::{RcptResolution, masked::MaskedAddress},
 };
+use ahash::AHashSet;
+use compact_str::{CompactString, ToCompactString};
 use directory::Recipient;
 use mail_auth::IpLookupStrategy;
 use registry::schema::{enums::ExpressionVariable, structs::MaskedEmail};
@@ -32,13 +36,63 @@ use std::{
 };
 use store::{
     Deserialize, IterateParams, ValueKey,
-    write::{AlignedBytes, Archive, QueueClass, ValueClass, now},
+    write::{Archive, ArchiveBytes, QueueClass, ValueClass},
 };
 use trc::{AddContext, SpamEvent};
 use types::id::Id;
+use utils::DomainPart;
 
 impl Server {
-    pub async fn rcpt_resolve(&self, rcpt: &str, session_id: u64) -> trc::Result<RcptResolution> {
+    pub(crate) async fn resolve_sub_address<'x>(
+        &self,
+        domain: &DomainCache,
+        local_part: &'x str,
+        session_id: u64,
+    ) -> Cow<'x, str> {
+        if domain.flags & DOMAIN_FLAG_SUB_ADDRESSING == 0 {
+            Cow::Borrowed(local_part)
+        } else if let Some(sub_addressing) = &domain.sub_addressing_custom {
+            let mut arena = Bump::new();
+            Box::pin(self.eval_if::<String, _>(
+                sub_addressing,
+                &AddressResolver(local_part),
+                &mut arena,
+                session_id,
+            ))
+            .await
+            .map_or(Cow::Borrowed(local_part), Cow::Owned)
+        } else {
+            Cow::Borrowed(
+                local_part
+                    .split_once('+')
+                    .map_or(local_part, |(base, _)| base),
+            )
+        }
+    }
+
+    pub async fn sub_address_base(
+        &self,
+        address: &str,
+        session_id: u64,
+    ) -> trc::Result<Option<String>> {
+        let Some((local_part, domain_part)) = address.rsplit_once('@') else {
+            return Ok(None);
+        };
+        let Some(domain) = self.domain(domain_part).await? else {
+            return Ok(None);
+        };
+        let base = self
+            .resolve_sub_address(&domain, local_part, session_id)
+            .await;
+        Ok((base != local_part).then(|| format!("{base}@{domain_part}")))
+    }
+
+    pub async fn rcpt_resolve(
+        &self,
+        rcpt: &str,
+        allow_catch_all: bool,
+        session_id: u64,
+    ) -> trc::Result<RcptResolution> {
         // Obtain domain settings
         let Some((local_part, domain_part)) = rcpt.rsplit_once('@') else {
             return Ok(RcptResolution::UnknownDomain);
@@ -49,33 +103,11 @@ impl Server {
 
         // Sub-addressing resolution
         let local_part_orig = local_part;
-        let mut local_part = Cow::Borrowed(local_part);
-        if domain.flags & DOMAIN_FLAG_SUB_ADDRESSING != 0 {
-            if let Some(sub_addressing) = &domain.sub_addressing_custom {
-                // Custom sub-addressing resolution
-                if let Some(result) = self
-                    .eval_if::<String, _>(
-                        sub_addressing,
-                        &AddressResolver(local_part.as_ref()),
-                        session_id,
-                    )
-                    .await
-                {
-                    local_part = Cow::Owned(result);
-                }
-            } else if let Some((new_local_part, _)) = rcpt.split_once('+') {
-                local_part = Cow::Borrowed(new_local_part);
-            }
-        }
+        let local_part = self
+            .resolve_sub_address(&domain, local_part, session_id)
+            .await;
 
-        // SPDX-SnippetBegin
-        // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
-        // SPDX-License-Identifier: LicenseRef-SEL
-
-        #[cfg(feature = "enterprise")]
-        if self.is_enterprise_edition()
-            && let Cow::Borrowed(addr) = &local_part
-            && let Some(masked_id) = crate::enterprise::masked::MaskedAddress::parse(addr)
+        if let Some(masked_id) = MaskedAddress::parse(local_part.as_ref())
             && let Some(masked_entry) = self
                 .registry()
                 .object::<MaskedEmail>(Id::new(masked_id))
@@ -83,10 +115,7 @@ impl Server {
                 .caused_by(trc::location!())?
         {
             // Masked email resolution
-            return if masked_entry.enabled
-                && masked_entry
-                    .expires_at
-                    .is_none_or(|at| at.timestamp() > now() as i64)
+            return if MaskedAddress::is_deliverable(&masked_entry, local_part.as_ref(), &domain)
                 && let Some(account) = self
                     .try_account(masked_entry.account_id.document_id())
                     .await
@@ -101,7 +130,6 @@ impl Server {
                 Ok(RcptResolution::UnknownRecipient)
             };
         }
-        // SPDX-SnippetEnd
 
         // Obtain external directory, if configured
         let directory = self
@@ -114,22 +142,34 @@ impl Server {
             } else {
                 Cow::Borrowed(rcpt)
             };
+            let accept = |address: Cow<'_, str>| {
+                if is_subaddressed {
+                    RcptResolution::Rewrite(address.into_owned())
+                } else {
+                    RcptResolution::Accept
+                }
+            };
+
+            if self
+                .inner
+                .cache
+                .directory_recipients
+                .get(address.as_ref())
+                .is_some()
+            {
+                return Ok(accept(address));
+            }
+
             match directory.recipient(address.as_ref()).await? {
                 Recipient::Account(account) => {
-                    Box::pin(self.synchronize_account(account)).await?;
-                    return Ok(if is_subaddressed {
-                        RcptResolution::Rewrite(address.into_owned())
-                    } else {
-                        RcptResolution::Accept
-                    });
+                    self.synchronize_account(account).await?;
+                    self.cache_directory_recipient(address.as_ref());
+                    return Ok(accept(address));
                 }
                 Recipient::Group(group) => {
-                    Box::pin(self.synchronize_group(group)).await?;
-                    return Ok(if is_subaddressed {
-                        RcptResolution::Rewrite(address.into_owned())
-                    } else {
-                        RcptResolution::Accept
-                    });
+                    self.synchronize_group(group).await?;
+                    self.cache_directory_recipient(address.as_ref());
+                    return Ok(accept(address));
                 }
                 Recipient::Invalid => {}
             }
@@ -159,7 +199,12 @@ impl Server {
                 }
                 EmailCache::MailingList(id) => {
                     if let Some(list) = self.try_list(id).await? {
-                        return Ok(RcptResolution::Expand(list.recipients.clone()));
+                        let members = self
+                            .expand_nested_lists(id, list.recipients.clone())
+                            .await?;
+                        if !members.is_empty() {
+                            return Ok(RcptResolution::Expand(members));
+                        }
                     } else {
                         self.inner
                             .cache
@@ -172,8 +217,15 @@ impl Server {
         }
 
         // Catch-all resolution
-        if let Some(catch_all) = &domain.catch_all {
-            return Ok(RcptResolution::Rewrite(catch_all.to_string()));
+        if allow_catch_all && let Some(catch_all) = &domain.catch_all {
+            return Ok(
+                match Box::pin(self.rcpt_resolve(catch_all, false, session_id)).await? {
+                    resolution @ (RcptResolution::Expand(_) | RcptResolution::Rewrite(_)) => {
+                        resolution
+                    }
+                    _ => RcptResolution::Rewrite(catch_all.to_string()),
+                },
+            );
         }
 
         // Verify whether domain relaying is enabled
@@ -182,6 +234,71 @@ impl Server {
         } else {
             Ok(RcptResolution::UnknownRecipient)
         }
+    }
+
+    async fn expand_nested_lists(
+        &self,
+        list_id: u32,
+        recipients: Arc<[Box<str>]>,
+    ) -> trc::Result<Arc<[Box<str>]>> {
+        let mut first_nested = None;
+        for (index, member) in recipients.iter().enumerate() {
+            if let Some(EmailCache::MailingList(nested_id)) =
+                self.rcpt_id_from_email(member).await?
+            {
+                first_nested = Some((index, nested_id));
+                break;
+            }
+        }
+        let Some((mut start, nested_id)) = first_nested else {
+            return Ok(recipients);
+        };
+
+        let mut expanded = Vec::with_capacity(recipients.len());
+        let mut seen: AHashSet<Box<str>> = AHashSet::with_capacity(recipients.len());
+        let mut visited = AHashSet::from_iter([list_id]);
+        let mut pending: Vec<Arc<[Box<str>]>> = Vec::new();
+        let mut resolved = Some(nested_id);
+
+        for member in recipients.get(..start).unwrap_or_default() {
+            if seen.insert(member.to_canonical_address().into()) {
+                expanded.push(member.clone());
+            }
+        }
+
+        let mut members = recipients;
+        loop {
+            for member in members.get(start..).unwrap_or_default() {
+                let nested_id = match resolved.take() {
+                    Some(nested_id) => Some(nested_id),
+                    None => match self.rcpt_id_from_email(member).await? {
+                        Some(EmailCache::MailingList(nested_id)) => Some(nested_id),
+                        _ => None,
+                    },
+                };
+                if let Some(nested_id) = nested_id {
+                    if !visited.insert(nested_id) {
+                        continue;
+                    }
+                    if let Some(nested) = self.try_list(nested_id).await? {
+                        pending.push(nested.recipients.clone());
+                        continue;
+                    }
+                }
+
+                if seen.insert(member.to_canonical_address().into()) {
+                    expanded.push(member.clone());
+                }
+            }
+
+            let Some(next) = pending.pop() else {
+                break;
+            };
+            members = next;
+            start = 0;
+        }
+
+        Ok(expanded.into())
     }
 
     pub async fn get_dkim_signers(
@@ -194,7 +311,7 @@ impl Server {
         } else {
             trc::event!(
                 Dkim(trc::DkimEvent::SignerNotFound),
-                Id = domain.to_string(),
+                Id = CompactString::from(domain),
                 SpanId = session_id,
             );
 
@@ -202,11 +319,11 @@ impl Server {
         }
     }
 
-    pub fn get_trusted_sieve_script(&self, name: &str, session_id: u64) -> Option<&Arc<Sieve>> {
-        self.core.sieve.trusted_scripts.get(name).or_else(|| {
+    pub fn get_trusted_sieve_script(&self, name: &str, session_id: u64) -> Option<&Sieve<'static>> {
+        self.core.sieve.trusted_script(name).or_else(|| {
             trc::event!(
                 Sieve(trc::SieveEvent::ScriptNotFound),
-                Id = name.to_string(),
+                Script = CompactString::from(name),
                 SpanId = session_id,
             );
 
@@ -214,11 +331,15 @@ impl Server {
         })
     }
 
-    pub fn get_untrusted_sieve_script(&self, name: &str, session_id: u64) -> Option<&Arc<Sieve>> {
-        self.core.sieve.untrusted_scripts.get(name).or_else(|| {
+    pub fn get_untrusted_sieve_script(
+        &self,
+        name: &str,
+        session_id: u64,
+    ) -> Option<&Sieve<'static>> {
+        self.core.sieve.untrusted_script(name).or_else(|| {
             trc::event!(
                 Sieve(trc::SieveEvent::ScriptNotFound),
-                Id = name.to_string(),
+                Script = CompactString::from(name),
                 SpanId = session_id,
             );
 
@@ -244,7 +365,7 @@ impl Server {
                 _ => {
                     trc::event!(
                         Smtp(trc::SmtpEvent::IdNotFound),
-                        Id = name.to_string(),
+                        Name = CompactString::from(name),
                         Details = "Gateway not found",
                         SpanId = session_id,
                     );
@@ -264,7 +385,7 @@ impl Server {
                 if name != &DEFAULT_QUEUE_NAME {
                     trc::event!(
                         Smtp(trc::SmtpEvent::IdNotFound),
-                        Id = name.to_string(),
+                        Name = name.to_compact_string(),
                         Details = "Virtual queue not found",
                     );
                 }
@@ -300,7 +421,7 @@ impl Server {
                 if name != "default" {
                     trc::event!(
                         Smtp(trc::SmtpEvent::IdNotFound),
-                        Id = name.to_string(),
+                        Name = CompactString::from(name),
                         Details = "Queue strategy not found",
                         SpanId = session_id,
                     );
@@ -328,7 +449,7 @@ impl Server {
                 if name != "default" {
                     trc::event!(
                         Smtp(trc::SmtpEvent::IdNotFound),
-                        Id = name.to_string(),
+                        Name = CompactString::from(name),
                         Details = "TLS strategy not found",
                         SpanId = session_id,
                     );
@@ -360,7 +481,7 @@ impl Server {
                 if name != "default" {
                     trc::event!(
                         Smtp(trc::SmtpEvent::IdNotFound),
-                        Id = name.to_string(),
+                        Name = CompactString::from(name),
                         Details = "Connection strategy not found",
                         SpanId = session_id,
                     );
@@ -373,11 +494,10 @@ impl Server {
     pub async fn spam_model_reload(&self) -> trc::Result<()> {
         if self.core.spam.classifier.is_some() {
             if let Some(model) = self
-                .blob_store()
                 .get_blob(SPAM_CLASSIFIER_KEY, 0..usize::MAX)
                 .await
                 .and_then(|archive| match archive {
-                    Some(archive) => <Archive<AlignedBytes> as Deserialize>::deserialize(&archive)
+                    Some(archive) => <Archive<ArchiveBytes> as Deserialize>::deserialize(&archive)
                         .and_then(|archive| archive.deserialize_untrusted::<SpamClassifier>())
                         .map(Some),
                     None => Ok(None),
@@ -426,16 +546,20 @@ impl Server {
             .caused_by(trc::location!())
             .map(|_| total)
     }
+
+    fn cache_directory_recipient(&self, address: &str) {
+        self.inner.cache.directory_recipients.insert(
+            address.into(),
+            (),
+            self.inner.cache.directory_recipients_ttl,
+        );
+    }
 }
 
 pub struct AddressResolver<'x>(pub &'x str);
 
 impl ResolveVariable for AddressResolver<'_> {
-    fn resolve_variable(&'_ self, _: ExpressionVariable) -> crate::expr::Variable<'_> {
+    fn resolve_variable<'a>(&'a self, _: ExpressionVariable, _: &'a Bump) -> Variable<'a> {
         Variable::from(self.0)
-    }
-
-    fn resolve_global(&self, _: &str) -> Variable<'_> {
-        Variable::Integer(0)
     }
 }

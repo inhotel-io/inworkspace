@@ -1,10 +1,12 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use ::store::query::log::Query;
+use common::config::mailstore::limits::EmailLimitError;
+use compact_str::CompactString;
 use imap_proto::ResponseCode;
 
 pub mod acl;
@@ -12,6 +14,7 @@ pub mod append;
 pub mod authenticate;
 pub mod capability;
 pub mod close;
+pub mod compress;
 pub mod copy_move;
 pub mod create;
 pub mod delete;
@@ -22,6 +25,7 @@ pub mod idle;
 pub mod list;
 pub mod login;
 pub mod logout;
+pub mod metadata;
 pub mod namespace;
 pub mod noop;
 pub mod quota;
@@ -32,6 +36,7 @@ pub mod status;
 pub mod store;
 pub mod subscribe;
 pub mod thread;
+pub mod uidbatches;
 
 trait FromModSeq {
     fn from_modseq(modseq: u64) -> Self;
@@ -39,6 +44,19 @@ trait FromModSeq {
 
 trait ToModSeq {
     fn to_modseq(&self) -> u64;
+}
+
+trait IntoImapError {
+    fn into_imap_error(self) -> trc::Error;
+}
+
+impl IntoImapError for EmailLimitError {
+    fn into_imap_error(self) -> trc::Error {
+        trc::ImapEvent::Error
+            .into_err()
+            .details(self.to_string())
+            .code(ResponseCode::Limit)
+    }
 }
 
 impl FromModSeq for Query {
@@ -59,10 +77,11 @@ impl ToModSeq for u64 {
 
 #[macro_export]
 macro_rules! spawn_op {
-    ($data:expr, $($code:tt)*) => {
+    ($permit:expr, $data:expr, $($code:tt)*) => {
         {
 
-        tokio::spawn(async move {
+        let permit = $permit;
+        let op = async move {
             let data = &($data);
 
             if let Err(err) = (async {
@@ -72,7 +91,17 @@ macro_rules! spawn_op {
             {
                 let _ = data.write_error(err).await;
             }
-        });
+        };
+
+        match permit {
+            Some(permit) => {
+                tokio::spawn(async move {
+                    let _permit: tokio::sync::OwnedSemaphorePermit = permit;
+                    op.await;
+                });
+            }
+            None => op.await,
+        }
 
         Ok(())}
     };
@@ -87,12 +116,12 @@ impl<T> ImapContext<T> for trc::Result<T> {
             Ok(value) => Ok(value),
             Err(err) => Err(
                 if !err.matches(trc::EventType::Imap(trc::ImapEvent::Error)) {
-                    err.ctx(trc::Key::Id, tag.to_string())
+                    err.ctx(trc::Key::Id, CompactString::from(tag))
                         .ctx(trc::Key::Details, "Internal Server Error")
                         .ctx(trc::Key::Code, ResponseCode::ContactAdmin)
                         .ctx(trc::Key::CausedBy, location)
                 } else {
-                    err.ctx(trc::Key::Id, tag.to_string())
+                    err.ctx(trc::Key::Id, CompactString::from(tag))
                 },
             ),
         }

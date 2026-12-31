@@ -1,63 +1,62 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::core::Session;
 use ahash::AHashMap;
-use common::{USER_AGENT, config::smtp::report::AddressMatch};
-use mail_auth::report::{
-    ActionDisposition, AuthFailureType, DeliveryResult, DmarcResult, Feedback, FeedbackType,
-    Report, tlsrpt::TlsReport,
+use common::USER_AGENT;
+use compact_str::{CompactString, format_compact};
+use smtp_report::{
+    arf::{AuthFailureType, DeliveryResult, FeedbackReport, FeedbackType},
+    dmarc::{AggregateReport, Disposition, DmarcStatus},
+    tlsrpt::TlsReport,
 };
 use std::{collections::hash_map::Entry, time::SystemTime};
 use store::write::now;
 use tokio::io::{AsyncRead, AsyncWrite};
 use trc::IncomingReportEvent;
 
+const MAX_LOGGED_ENTRIES: usize = 5;
+const MAX_LOGGED_LEN: usize = 255;
+
+fn truncated(value: &str) -> CompactString {
+    CompactString::from(
+        value
+            .get(..value.floor_char_boundary(MAX_LOGGED_LEN))
+            .unwrap_or_default(),
+    )
+}
+
 impl<T: AsyncWrite + AsyncRead + Unpin> Session<T> {
-    pub fn new_auth_failure(&self, ft: AuthFailureType, rejected: bool) -> Feedback<'_> {
-        Feedback::new(FeedbackType::AuthFailure)
-            .with_auth_failure(ft)
-            .with_arrival_date(
+    pub fn new_auth_failure(&self, ft: AuthFailureType, rejected: bool) -> FeedbackReport<'_> {
+        FeedbackReport {
+            auth_failure: ft,
+            arrival_date: Some(
                 SystemTime::now()
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs()) as i64,
-            )
-            .with_source_ip(self.data.remote_ip)
-            .with_reporting_mta(&self.hostname)
-            .with_user_agent(USER_AGENT)
-            .with_delivery_result(if rejected {
+            ),
+            source_ip: Some(self.data.remote_ip),
+            reporting_mta: Some(self.hostname.as_str().into()),
+            user_agent: Some(USER_AGENT.into()),
+            delivery_result: if rejected {
                 DeliveryResult::Reject
             } else {
                 DeliveryResult::Unspecified
-            })
+            },
+            ..FeedbackReport::new(FeedbackType::AuthFailure)
+        }
     }
 
     pub fn is_report(&self) -> bool {
-        for addr_match in &self.server.core.smtp.report.analysis.addresses {
-            for addr in &self.data.rcpt_to {
-                let rcpt_addr = addr
-                    .dsn_info
-                    .as_ref()
-                    .and_then(|v| v.strip_prefix("rfc822;"))
-                    .unwrap_or(&addr.address_lcase);
+        let analysis = &self.server.core.smtp.report.analysis;
 
-                match addr_match {
-                    AddressMatch::StartsWith(prefix) if rcpt_addr.starts_with(prefix) => {
-                        return true;
-                    }
-                    AddressMatch::EndsWith(suffix) if rcpt_addr.ends_with(suffix) => {
-                        return true;
-                    }
-                    AddressMatch::Equals(value) if rcpt_addr.eq(value) => return true,
-                    _ => (),
-                }
-            }
-        }
-
-        false
+        self.data
+            .rcpt_to
+            .iter()
+            .any(|addr| analysis.is_report_address(addr.orig_address()))
     }
 }
 
@@ -65,7 +64,7 @@ pub(crate) trait LogReport {
     fn log(&self);
 }
 
-impl LogReport for Report {
+impl LogReport for AggregateReport {
     fn log(&self) {
         let mut dmarc_pass = 0;
         let mut dmarc_quarantine = 0;
@@ -78,42 +77,43 @@ impl LogReport for Report {
         let mut spf_fail = 0;
         let mut spf_none = 0;
 
-        for record in self.records() {
-            let count = std::cmp::min(record.count(), 1);
+        for record in &self.records {
+            let count = std::cmp::min(record.row.count, 1);
+            let evaluated = &record.row.policy_evaluated;
 
-            match record.action_disposition() {
-                ActionDisposition::Pass => {
+            match evaluated.disposition {
+                Disposition::Pass => {
                     dmarc_pass += count;
                 }
-                ActionDisposition::Quarantine => {
+                Disposition::Quarantine => {
                     dmarc_quarantine += count;
                 }
-                ActionDisposition::Reject => {
+                Disposition::Reject => {
                     dmarc_reject += count;
                 }
-                ActionDisposition::None | ActionDisposition::Unspecified => {
+                Disposition::None | Disposition::Unspecified => {
                     dmarc_none += count;
                 }
             }
-            match record.dmarc_dkim_result() {
-                DmarcResult::Pass => {
+            match evaluated.dkim {
+                DmarcStatus::Pass => {
                     dkim_pass += count;
                 }
-                DmarcResult::Fail => {
+                DmarcStatus::Fail => {
                     dkim_fail += count;
                 }
-                DmarcResult::Unspecified => {
+                DmarcStatus::Unspecified => {
                     dkim_none += count;
                 }
             }
-            match record.dmarc_spf_result() {
-                DmarcResult::Pass => {
+            match evaluated.spf {
+                DmarcStatus::Pass => {
                     spf_pass += count;
                 }
-                DmarcResult::Fail => {
+                DmarcStatus::Fail => {
                     spf_fail += count;
                 }
-                DmarcResult::Unspecified => {
+                DmarcStatus::Unspecified => {
                     spf_none += count;
                 }
             }
@@ -127,11 +127,11 @@ impl LogReport for Report {
                     IncomingReportEvent::DmarcReport
                 }
             ),
-            RangeFrom = trc::Value::Timestamp(self.date_range_begin()),
-            RangeTo = trc::Value::Timestamp(self.date_range_end()),
-            Domain = self.domain().to_string(),
-            From = self.email().to_string(),
-            Id = self.report_id().to_string(),
+            RangeFrom = trc::Value::Timestamp(self.report_metadata.date_range.begin),
+            RangeTo = trc::Value::Timestamp(self.report_metadata.date_range.end),
+            Domain = truncated(&self.policy_published.domain),
+            From = truncated(&self.report_metadata.email),
+            Id = truncated(&self.report_metadata.report_id),
             DmarcPass = dmarc_pass,
             DmarcQuarantine = dmarc_quarantine,
             DmarcReject = dmarc_reject,
@@ -148,7 +148,7 @@ impl LogReport for Report {
 
 impl LogReport for TlsReport {
     fn log(&self) {
-        for policy in self.policies.iter().take(5) {
+        for policy in self.policies.iter().take(MAX_LOGGED_ENTRIES) {
             let mut details = AHashMap::with_capacity(policy.failure_details.len());
             for failure in &policy.failure_details {
                 let num_failures = std::cmp::min(1, failure.failed_session_count);
@@ -163,7 +163,7 @@ impl LogReport for TlsReport {
             }
 
             trc::event!(
-                IncomingReport(if policy.summary.total_failure > 0 {
+                IncomingReport(if policy.summary.failed_sessions > 0 {
                     IncomingReportEvent::TlsReportWithWarnings
                 } else {
                     IncomingReportEvent::TlsReport
@@ -171,53 +171,58 @@ impl LogReport for TlsReport {
                 RangeFrom =
                     trc::Value::Timestamp(self.date_range.start_datetime.to_timestamp() as u64),
                 RangeTo = trc::Value::Timestamp(self.date_range.end_datetime.to_timestamp() as u64),
-                Domain = policy.policy.policy_domain.clone(),
-                From = self.contact_info.as_deref().unwrap_or_default().to_string(),
-                Id = self.report_id.clone(),
-                Policy = format!("{:?}", policy.policy.policy_type),
-                TotalSuccesses = policy.summary.total_success,
-                TotalFailures = policy.summary.total_failure,
-                Details = format!("{details:?}"),
+                Domain = truncated(&policy.policy.policy_domain),
+                From = truncated(self.contact_info.as_deref().unwrap_or_default()),
+                Id = truncated(&self.report_id),
+                Policy = format_compact!("{:?}", policy.policy.policy_type),
+                TotalSuccesses = policy.summary.successful_sessions,
+                TotalFailures = policy.summary.failed_sessions,
+                Details = format_compact!("{details:?}"),
             );
         }
     }
 }
 
-impl LogReport for Feedback<'_> {
+impl LogReport for FeedbackReport<'_> {
     fn log(&self) {
         trc::event!(
-            IncomingReport(match self.feedback_type() {
-                mail_auth::report::FeedbackType::Abuse => IncomingReportEvent::AbuseReport,
-                mail_auth::report::FeedbackType::AuthFailure =>
-                    IncomingReportEvent::AuthFailureReport,
-                mail_auth::report::FeedbackType::Fraud => IncomingReportEvent::FraudReport,
-                mail_auth::report::FeedbackType::NotSpam => IncomingReportEvent::NotSpamReport,
-                mail_auth::report::FeedbackType::Other => IncomingReportEvent::OtherReport,
-                mail_auth::report::FeedbackType::Virus => IncomingReportEvent::VirusReport,
+            IncomingReport(match self.feedback_type {
+                FeedbackType::Abuse => IncomingReportEvent::AbuseReport,
+                FeedbackType::AuthFailure => IncomingReportEvent::AuthFailureReport,
+                FeedbackType::Fraud => IncomingReportEvent::FraudReport,
+                FeedbackType::NotSpam => IncomingReportEvent::NotSpamReport,
+                FeedbackType::Other => IncomingReportEvent::OtherReport,
+                FeedbackType::Virus => IncomingReportEvent::VirusReport,
             }),
             RangeFrom = trc::Value::Timestamp(
-                self.arrival_date()
+                self.arrival_date
                     .map(|d| d as u64)
                     .unwrap_or_else(|| { now() })
             ),
             Domain = self
-                .reported_domain()
+                .reported_domains
                 .iter()
-                .map(|d| trc::Value::String(d.as_ref().into()))
+                .take(MAX_LOGGED_ENTRIES)
+                .map(|d| trc::Value::String(truncated(d)))
                 .collect::<Vec<_>>(),
-            Hostname = self.reporting_mta().map(|d| trc::Value::String(d.into())),
+            Hostname = self
+                .reporting_mta
+                .as_deref()
+                .map(|d| trc::Value::String(truncated(d))),
             Url = self
-                .reported_uri()
+                .reported_uris
                 .iter()
-                .map(|d| trc::Value::String(d.as_ref().into()))
+                .take(MAX_LOGGED_ENTRIES)
+                .map(|d| trc::Value::String(truncated(d)))
                 .collect::<Vec<_>>(),
-            RemoteIp = self.source_ip(),
-            Total = self.incidents(),
-            Result = format!("{:?}", self.delivery_result()),
+            RemoteIp = self.source_ip,
+            Total = self.incidents,
+            Result = format_compact!("{:?}", self.delivery_result),
             Details = self
-                .authentication_results()
+                .authentication_results
                 .iter()
-                .map(|d| trc::Value::String(d.as_ref().into()))
+                .take(MAX_LOGGED_ENTRIES)
+                .map(|d| trc::Value::String(truncated(d)))
                 .collect::<Vec<_>>(),
         );
     }

@@ -1,12 +1,12 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use super::ahash_is_empty;
+use super::{JmapObjects, ahash_is_empty};
 use crate::{
-    error::set::{InvalidProperty, SetError},
+    error::set::SetError,
     object::{JmapObject, JmapObjectId},
     request::{
         MaybeInvalid,
@@ -14,13 +14,15 @@ use crate::{
         reference::{MaybeResultReference, ResultReference},
     },
     response::Response,
-    types::state::State,
+    types::state::{ExpectedState, State},
 };
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use jmap_tools::{Key, Map, Value};
 use serde::{Deserialize, Deserializer};
 use types::id::Id;
 use utils::map::vec_map::VecMap;
+
+const MAX_SCANNED_IDS: usize = 16;
 
 #[derive(Debug, Clone)]
 #[allow(clippy::type_complexity)]
@@ -31,6 +33,17 @@ pub struct SetRequest<'x, T: JmapObject> {
     pub update: Option<VecMap<MaybeInvalid<Id>, Value<'x, T::Property, T::Element>>>,
     pub destroy: Option<MaybeResultReference<Vec<MaybeInvalid<Id>>>>,
     pub arguments: T::SetArguments<'x>,
+    pub not_created: VecMap<String, SetError<T::Property>>,
+    pub not_updated: VecMap<MaybeInvalid<Id>, SetError<T::Property>>,
+    pub refused_creates: Vec<Value<'x, T::Property, T::Element>>,
+    pub refused_updates: Vec<(MaybeInvalid<Id>, Value<'x, T::Property, T::Element>)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetOperations {
+    pub create: bool,
+    pub update: bool,
+    pub destroy: bool,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -83,13 +96,13 @@ impl<'de, T: JmapObject> DeserializeArguments<'de> for SetRequest<'de, T> {
                 self.account_id = crate::request::deserialize_account_id(map)?;
             },
             b"ifInState" => {
-                self.if_in_state = map.next_value()?;
+                self.if_in_state = map.next_value::<ExpectedState>()?.0;
             },
             b"create" => {
-                self.create = map.next_value()?;
+                self.create = map.next_value::<Option<JmapObjects<_, _, _>>>()?.map(|objects| objects.0);
             },
             b"update" => {
-                self.update = map.next_value()?;
+                self.update = map.next_value::<Option<JmapObjects<_, _, _>>>()?.map(|objects| objects.0);
             },
             b"destroy" => {
                 self.destroy = map.next_value::<Option<Vec<MaybeInvalid<Id>>>>()?.map(MaybeResultReference::Value);
@@ -124,11 +137,26 @@ impl<'x, T: JmapObject> Default for SetRequest<'x, T> {
             update: None,
             destroy: None,
             arguments: T::SetArguments::default(),
+            not_created: VecMap::new(),
+            not_updated: VecMap::new(),
+            refused_creates: Vec::new(),
+            refused_updates: Vec::new(),
         }
     }
 }
 
 impl<'x, T: JmapObject> SetRequest<'x, T> {
+    pub fn operations(&self) -> SetOperations {
+        SetOperations {
+            create: self.create.as_ref().is_some_and(|objs| !objs.is_empty()),
+            update: self.update.as_ref().is_some_and(|objs| !objs.is_empty()),
+            destroy: self.destroy.as_ref().is_some_and(|objs| match objs {
+                MaybeResultReference::Value(ids) => !ids.is_empty(),
+                MaybeResultReference::Reference(_) => true,
+            }),
+        }
+    }
+
     pub fn validate(&self, max_objects_in_set: usize) -> trc::Result<()> {
         if self.create.as_ref().map_or(0, |objs| objs.len())
             + self.update.as_ref().map_or(0, |objs| objs.len())
@@ -196,8 +224,8 @@ impl<T: JmapObject> SetResponse<T> {
                 created: AHashMap::with_capacity(n_create),
                 updated: VecMap::with_capacity(n_update),
                 destroyed: Vec::with_capacity(n_destroy),
-                not_created: VecMap::new(),
-                not_updated: VecMap::new(),
+                not_created: request.not_created.clone(),
+                not_updated: request.not_updated.clone(),
                 not_destroyed: VecMap::new(),
             })
         } else {
@@ -213,9 +241,18 @@ impl<T: JmapObject> SetResponse<T> {
 
     pub fn collect_will_destroy(&mut self, ids: Vec<MaybeInvalid<Id>>) -> Vec<Id> {
         let mut will_destroy = Vec::with_capacity(ids.len());
+        let mut seen = (ids.len() > MAX_SCANNED_IDS).then(|| AHashSet::with_capacity(ids.len()));
         for id in ids {
             match id {
-                MaybeInvalid::Value(id) => will_destroy.push(id),
+                MaybeInvalid::Value(id) => {
+                    let is_new = match &mut seen {
+                        Some(seen) => seen.insert(id),
+                        None => !will_destroy.contains(&id),
+                    };
+                    if is_new {
+                        will_destroy.push(id);
+                    }
+                }
                 invalid => self.not_destroyed.append(invalid, SetError::not_found()),
             }
         }
@@ -223,42 +260,30 @@ impl<T: JmapObject> SetResponse<T> {
     }
 
     pub fn created(&mut self, id: String, document_id: impl Into<T::Id>) {
-        self.created.insert(
-            id,
-            Value::Object(Map::from(vec![(
-                Key::Property(T::ID_PROPERTY),
-                Value::Element(document_id.into().into()),
-            )])),
-        );
+        self.created_with_properties(id, document_id, []);
     }
 
-    pub fn invalid_property_create(
+    pub fn created_with_properties(
         &mut self,
         id: String,
-        property: impl Into<InvalidProperty<T::Property>>,
+        document_id: impl Into<T::Id>,
+        properties: impl IntoIterator<Item = (T::Property, Value<'static, T::Property, T::Element>)>,
     ) {
-        self.not_created.append(
-            id,
-            SetError::invalid_properties()
-                .with_property(property)
-                .with_description("Invalid property or value.".to_string()),
+        let properties = properties.into_iter();
+        let (lower, upper) = properties.size_hint();
+        let mut object = Map::with_capacity(upper.unwrap_or(lower) + 1);
+        object.insert_unchecked(
+            Key::Property(T::ID_PROPERTY),
+            Value::Element(document_id.into().into()),
         );
-    }
-
-    pub fn invalid_property_update(
-        &mut self,
-        id: Id,
-        property: impl Into<InvalidProperty<T::Property>>,
-    ) {
-        self.not_updated.append(
-            id,
-            SetError::invalid_properties()
-                .with_property(property)
-                .with_description("Invalid property or value.".to_string()),
-        );
+        for (property, value) in properties {
+            object.insert(property, value);
+        }
+        self.created.insert(id, Value::Object(object));
     }
 
     pub fn update_created_ids(&self, response: &mut Response) {
+        response.created_ids.reserve(self.created.len());
         for (user_id, obj) in &self.created {
             if let Value::Object(obj) = obj
                 && let Some(Value::Element(id)) = obj.get(&Key::Property(T::ID_PROPERTY))
@@ -273,13 +298,12 @@ impl<T: JmapObject> SetResponse<T> {
         &mut self,
         id: Id,
     ) -> Option<&mut Value<'static, T::Property, T::Element>> {
-        if let Some(obj) = self.updated.get_mut(&id) {
-            if let Some(obj) = obj {
-                return Some(obj);
-            } else {
-                *obj = Some(Value::Object(Map::with_capacity(1)));
-                return obj.as_mut().unwrap().into();
-            }
+        if let Some(entry) = self.updated.inner.iter_mut().rev().find(|kv| kv.key == id) {
+            return Some(
+                entry
+                    .value
+                    .get_or_insert_with(|| Value::Object(Map::with_capacity(1))),
+            );
         }
 
         (&mut self.created)
@@ -296,4 +320,46 @@ impl<T: JmapObject> SetResponse<T> {
     pub fn has_changes(&self) -> bool {
         !self.created.is_empty() || !self.updated.is_empty() || !self.destroyed.is_empty()
     }
+
+    pub fn has_failures(&self) -> bool {
+        !self.not_created.is_empty()
+            || !self.not_updated.is_empty()
+            || !self.not_destroyed.is_empty()
+    }
+
+    pub fn add_server_set_property(
+        &mut self,
+        id: Id,
+        property: T::Property,
+        value: impl Into<Value<'static, T::Property, T::Element>>,
+    ) {
+        self.add_server_set_properties(id, [(property, value.into())]);
+    }
+
+    pub fn add_server_set_properties(
+        &mut self,
+        id: Id,
+        properties: impl IntoIterator<Item = (T::Property, Value<'static, T::Property, T::Element>)>,
+    ) {
+        let mut properties = properties.into_iter().peekable();
+        if properties.peek().is_none() {
+            return;
+        }
+        if let Some(Value::Object(object)) = self.get_object_by_id(id) {
+            for (property, value) in properties {
+                object.insert(property, value);
+            }
+        } else {
+            let mut object = Map::with_capacity(properties.size_hint().0);
+            for (property, value) in properties {
+                object.insert(property, value);
+            }
+            self.updated.append(id, Some(Value::Object(object)));
+        }
+    }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/jmap-proto/src/method/set/tests.rs"]
+mod tests;

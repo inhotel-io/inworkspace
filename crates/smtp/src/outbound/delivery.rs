@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -10,121 +10,169 @@ use crate::outbound::client::{
     SmtpClient, from_error_details, from_error_status, from_mail_send_error,
 };
 use crate::outbound::dane::dnssec::{DnssecStatus, TlsaLookup, TlsaResult};
-use crate::outbound::error::ClientError;
 use crate::outbound::lookup::{DnsLookup, SourceIp};
 use crate::outbound::mta_sts::lookup::MtaStsLookup;
 use crate::outbound::mta_sts::verify::VerifyPolicy;
 use crate::outbound::{client::StartTlsResult, dane::verify::TlsaVerify};
-use crate::queue::dsn::SendDsn;
-use crate::queue::spool::SmtpSpool;
+use crate::queue::dsn::{DsnStatus, SendDsn};
+use crate::queue::lease::{FinalWrite, QueueLease};
+use crate::queue::spool::{DSN_RETRY, EventLock, SmtpSpool};
 use crate::queue::throttle::IsAllowed;
 use crate::queue::{
-    Error, FROM_REPORT, HostResponse, MessageWrapper, Metadata, QueueEnvelope, QueuedMessage,
-    Status,
+    Error, FROM_REPORT, FROM_TLS_REPORT, HostResponse, Message, MessageWrapper, Metadata,
+    QueueEnvelope, QueuedMessage, RecipientBlob, Status, eval_strategy,
 };
 use crate::reporting::send::MtaReportSend;
 use crate::{queue::ErrorDetails, reporting::tls::TlsRptOptions};
 use ahash::AHashMap;
-use common::Server;
 use common::config::smtp::queue::RoutingStrategy;
+use common::config::smtp::resolver::MtaStsFailureKind;
 use common::config::{server::ServerProtocol, smtp::report::AggregateFrequency};
 use common::ipc::{PolicyType, QueueEvent, QueueEventStatus, TlsEvent};
-use compact_str::ToCompactString;
+use common::{Server, expr::Bump};
+use compact_str::{CompactString, ToCompactString, format_compact};
 use mail_auth::RecordSet;
-use mail_auth::{
-    mta_sts::TlsRpt,
-    report::tlsrpt::{FailureDetails, ResultType},
-};
+use mail_auth::mta_sts::TlsRptRecord;
 use smtp_proto::MAIL_REQUIRETLS;
+use smtp_report::tlsrpt::{FailureDetails, FailureType};
 use std::sync::Arc;
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Instant,
 };
 use store::write::{BatchBuilder, QueueClass, ValueClass, now};
+use tokio::sync::OnceCell;
 use trc::{DaneEvent, DeliveryEvent, MtaStsEvent, ServerEvent, TlsRptEvent};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum RcptCopy<'x> {
+    Headers(&'x [u8]),
+    Blob(&'x RecipientBlob),
+}
 
 impl QueuedMessage {
     pub fn try_deliver(self, server: Server) {
+        #[cfg(stalwart_tests)]
+        let probe_started = crate::queue::probe::DispatchProbe::dispatched();
+
         tokio::spawn(async move {
             // Lock queue event
             let queue_id = self.queue_id;
-            let status = if server.try_lock_event(queue_id, self.queue_name).await {
-                if let Some(mut message) = server.read_message(queue_id, self.queue_name).await {
-                    // Generate span id
-                    message.span_id = server.inner.data.span_id_gen.generate();
-                    let span_id = message.span_id;
-
-                    trc::event!(
-                        Delivery(DeliveryEvent::AttemptStart),
-                        SpanId = message.span_id,
-                        QueueId = message.queue_id,
-                        QueueName = message.queue_name.to_string(),
-                        From = if !message.message.return_path.is_empty() {
-                            trc::Value::String(message.message.return_path.as_ref().into())
-                        } else {
-                            trc::Value::String("<>".into())
-                        },
-                        To = message
-                            .message
-                            .recipients
-                            .iter()
-                            .filter_map(|r| {
-                                if matches!(
-                                    r.status,
-                                    Status::Scheduled | Status::TemporaryFailure(_)
-                                ) && r.queue == message.queue_name
-                                {
-                                    Some(trc::Value::String(r.address().into()))
-                                } else {
-                                    None
-                                }
+            let locked_at = Instant::now();
+            let status = match server.try_lock_event(queue_id, self.queue_name).await {
+                EventLock::Acquired => match server
+                    .read_message_archive_fresh(queue_id)
+                    .await
+                    .and_then(|archive| {
+                        archive
+                            .map(|archive| {
+                                archive.deserialize::<Message>().map(|message| {
+                                    (
+                                        MessageWrapper::new(message, queue_id, self.queue_name),
+                                        archive.version,
+                                    )
+                                })
                             })
-                            .collect::<Vec<_>>(),
-                        Size = message.message.size,
-                        Total = message.message.recipients.len(),
-                    );
+                            .transpose()
+                    }) {
+                    Ok(Some((mut message, version))) => {
+                        // Generate span id
+                        message.span_id = server.inner.data.span_id_gen.generate();
+                        let span_id = message.span_id;
 
-                    // Attempt delivery
-                    let start_time = Instant::now();
-                    let queue_event = Box::pin(self.deliver_task(server.clone(), message)).await;
+                        trc::event!(
+                            Delivery(DeliveryEvent::AttemptStart),
+                            SpanId = message.span_id,
+                            QueueId = message.queue_id,
+                            QueueName = message.queue_name.to_compact_string(),
+                            From = if !message.message.return_path.is_empty() {
+                                trc::Value::String(message.message.return_path.as_ref().into())
+                            } else {
+                                trc::Value::String("<>".into())
+                            },
+                            To = message
+                                .message
+                                .recipients
+                                .iter()
+                                .filter_map(|r| {
+                                    if matches!(
+                                        r.status,
+                                        Status::Scheduled | Status::TemporaryFailure(_)
+                                    ) && r.queue == message.queue_name
+                                    {
+                                        Some(trc::Value::String(r.address().into()))
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect::<Vec<_>>(),
+                            Size = message.message.size,
+                            Total = message.message.recipients.len(),
+                        );
 
-                    trc::event!(
-                        Delivery(DeliveryEvent::AttemptEnd),
-                        SpanId = span_id,
-                        Elapsed = start_time.elapsed(),
-                    );
+                        // Attempt delivery
+                        let start_time = Instant::now();
+                        let queue_event = self
+                            .deliver_task(
+                                server.clone(),
+                                message,
+                                QueueLease::new(locked_at, version),
+                            )
+                            .await;
 
-                    // Unlock event
-                    server.unlock_event(queue_id, self.queue_name).await;
+                        trc::event!(
+                            Delivery(DeliveryEvent::AttemptEnd),
+                            SpanId = span_id,
+                            Elapsed = start_time.elapsed(),
+                        );
 
-                    queue_event
-                } else {
-                    // Message no longer exists, delete queue event.
-                    let mut batch = BatchBuilder::new();
-                    batch.clear(ValueClass::Queue(QueueClass::MessageEvent(
-                        store::write::QueueEvent {
-                            due: self.due,
-                            queue_id: self.queue_id,
-                            queue_name: self.queue_name.into_inner(),
-                        },
-                    )));
+                        if !matches!(queue_event, QueueEventStatus::Locked) {
+                            server.unlock_event(queue_id, self.queue_name).await;
+                        }
 
-                    if let Err(err) = server.store().write(batch.build_all()).await {
+                        queue_event
+                    }
+                    Ok(None) => {
+                        // Message no longer exists, delete queue event.
+                        let mut batch = BatchBuilder::new();
+                        batch.clear(ValueClass::Queue(QueueClass::MessageEvent(
+                            store::write::QueueEvent {
+                                due: self.due,
+                                queue_id: self.queue_id,
+                                queue_name: self.queue_name.into_inner(),
+                            },
+                        )));
+
+                        if let Err(err) = server.store().write_batch(&mut batch).await {
+                            trc::error!(
+                                err.details("Failed to delete queue event.")
+                                    .caused_by(trc::location!())
+                            );
+                        }
+
+                        // Unlock event
+                        server.unlock_event(queue_id, self.queue_name).await;
+
+                        QueueEventStatus::Completed
+                    }
+                    Err(err) => {
                         trc::error!(
-                            err.details("Failed to delete queue event.")
+                            err.details("Failed to read message.")
+                                .ctx(trc::Key::QueueId, queue_id)
                                 .caused_by(trc::location!())
                         );
+
+                        server.unlock_event(queue_id, self.queue_name).await;
+
+                        QueueEventStatus::Failed
                     }
-
-                    // Unlock event
-                    server.unlock_event(queue_id, self.queue_name).await;
-
-                    QueueEventStatus::Completed
-                }
-            } else {
-                QueueEventStatus::Locked
+                },
+                EventLock::Held => QueueEventStatus::Locked,
+                EventLock::Failed => QueueEventStatus::Failed,
             };
+
+            #[cfg(stalwart_tests)]
+            crate::queue::probe::DispatchProbe::completed(probe_started);
 
             // Notify queue manager
             if server
@@ -149,13 +197,18 @@ impl QueuedMessage {
     }
 
     #[allow(clippy::type_complexity)]
-    async fn deliver_task(self, server: Server, mut message: MessageWrapper) -> QueueEventStatus {
+    async fn deliver_task(
+        self,
+        server: Server,
+        mut message: MessageWrapper,
+        lease: QueueLease,
+    ) -> QueueEventStatus {
         // Check that the message still has recipients to be delivered
         let has_pending_delivery = message.has_pending_delivery();
         let span_id = message.span_id;
 
         // Send any due Delivery Status Notifications
-        server.send_dsn(&mut message).await;
+        let dsn_status = server.send_dsn(&mut message).await;
 
         match has_pending_delivery {
             PendingDelivery::Yes(true)
@@ -163,21 +216,48 @@ impl QueuedMessage {
                     .message
                     .next_delivery_event(self.queue_name.into())
                     .is_some_and(|due| due <= now()) => {}
-            PendingDelivery::No => {
+            PendingDelivery::No if dsn_status == DsnStatus::Completed => {
                 trc::event!(
                     Delivery(DeliveryEvent::Completed),
                     SpanId = span_id,
                     Elapsed = trc::Value::Duration((now() - message.message.created) * 1000)
                 );
 
-                // All message recipients expired, do not re-queue. (DSN has been already sent)
-                message.remove(&server, self.due.into()).await;
+                // All message recipients expired, do not re-queue.
+                if message
+                    .remove_with_lease(&server, self.due.into(), &lease)
+                    .await
+                    == FinalWrite::Pending
+                {
+                    return QueueEventStatus::Locked;
+                }
 
                 return QueueEventStatus::Completed;
             }
+            PendingDelivery::No => {
+                if message
+                    .save_changes_with_lease(
+                        &server,
+                        self.due.into(),
+                        Some(now() + DSN_RETRY),
+                        &lease,
+                    )
+                    .await
+                    == FinalWrite::Pending
+                {
+                    return QueueEventStatus::Locked;
+                }
+                return QueueEventStatus::Deferred;
+            }
             _ => {
                 // Re-queue the message if its not yet due for delivery
-                message.save_changes(&server, self.due.into()).await;
+                if message
+                    .save_changes_with_lease(&server, self.due.into(), None, &lease)
+                    .await
+                    == FinalWrite::Pending
+                {
+                    return QueueEventStatus::Locked;
+                }
                 return QueueEventStatus::Deferred;
             }
         }
@@ -187,7 +267,7 @@ impl QueuedMessage {
             if let Err(retry_at) = server.is_allowed(throttle, &message, message.span_id).await {
                 trc::event!(
                     Delivery(DeliveryEvent::RateLimitExceeded),
-                    Id = throttle.id.to_string(),
+                    Name = throttle.id.to_compact_string(),
                     SpanId = span_id,
                     NextRetry = trc::Value::Timestamp(retry_at)
                 );
@@ -201,14 +281,20 @@ impl QueuedMessage {
                         && rcpt.queue == message.queue_name
                     {
                         rcpt.retry.due = retry_at;
-                        rcpt.status = Status::TemporaryFailure(ErrorDetails {
+                        rcpt.status = Status::TemporaryFailure(Box::new(ErrorDetails {
                             entity: "localhost".into(),
                             details: Error::RateLimited,
-                        });
+                        }));
                     }
                 }
 
-                message.save_changes(&server, self.due.into()).await;
+                if message
+                    .save_changes_with_lease(&server, self.due.into(), None, &lease)
+                    .await
+                    == FinalWrite::Pending
+                {
+                    return QueueEventStatus::Locked;
+                }
 
                 return QueueEventStatus::Deferred;
             }
@@ -217,17 +303,33 @@ impl QueuedMessage {
         // Group recipients by route
         let queue_config = &server.core.smtp.queue;
         let now_ = now();
-        let mut routes: AHashMap<(&str, &RoutingStrategy, Option<&[u8]>), Vec<usize>> =
+        let mut arena = Bump::new();
+        let mut routes: AHashMap<(&str, &RoutingStrategy, Option<RcptCopy>), Vec<usize>> =
             AHashMap::new();
-        let mut has_rcpt_headers = false;
-        let mut default_rcpt_header = None;
+        let mut default_copy = None;
+        let mut rcpt_copies: Vec<Option<RcptCopy>> = Vec::new();
         for metadata in message.message.metadata.iter() {
-            if let Metadata::Headers { value, id } = metadata {
-                has_rcpt_headers = true;
-                if *id == u64::MAX {
-                    default_rcpt_header = Some(value.as_ref());
-                    break;
+            let (rcpt_idx, copy) = match metadata {
+                Metadata::Blob(blob) => (blob.rcpt_idx, RcptCopy::Blob(blob)),
+                Metadata::Headers {
+                    value,
+                    id: u64::MAX,
+                } => {
+                    default_copy.get_or_insert(RcptCopy::Headers(value));
+                    continue;
                 }
+                Metadata::Headers { value, id } => (*id, RcptCopy::Headers(value)),
+                _ => continue,
+            };
+            if rcpt_copies.is_empty() {
+                rcpt_copies.resize(message.message.recipients.len(), None);
+            }
+            if let Some(slot) = usize::try_from(rcpt_idx)
+                .ok()
+                .and_then(|idx| rcpt_copies.get_mut(idx))
+                && (slot.is_none() || matches!(copy, RcptCopy::Blob(_)))
+            {
+                *slot = Some(copy);
             }
         }
         for (rcpt_idx, rcpt) in message.message.recipients.iter().enumerate() {
@@ -238,29 +340,24 @@ impl QueuedMessage {
                 && rcpt.queue == message.queue_name
             {
                 let envelope = QueueEnvelope::new(&message.message, rcpt);
-                let route = server.get_route_or_default(
-                    &server
-                        .eval_if::<String, _>(&queue_config.route, &envelope, message.span_id)
-                        .await
-                        .unwrap_or_else(|| "default".to_string()),
+                let route = eval_strategy(
+                    &server,
+                    &queue_config.route,
+                    &envelope,
+                    &mut arena,
                     message.span_id,
-                );
+                    Server::get_route_or_default,
+                )
+                .await;
 
-                // Map RCPT headers
-                let mut rcpt_headers = default_rcpt_header;
-                if has_rcpt_headers {
-                    for metadata in message.message.metadata.iter() {
-                        if let Metadata::Headers { value, id } = metadata
-                            && *id == rcpt_idx as u64
-                        {
-                            rcpt_headers = Some(value.as_ref());
-                            break;
-                        }
-                    }
-                }
+                let rcpt_copy = rcpt_copies
+                    .get(rcpt_idx)
+                    .copied()
+                    .flatten()
+                    .or(default_copy);
 
                 routes
-                    .entry((rcpt.domain_part(), route, rcpt_headers))
+                    .entry((rcpt.domain_part(), route, rcpt_copy))
                     .or_default()
                     .push(rcpt_idx);
             }
@@ -268,11 +365,18 @@ impl QueuedMessage {
 
         let no_ip = IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0));
         let mut delivery_results: Vec<DeliveryResult> = Vec::new();
-        'next_route: for ((domain, route, rcpt_headers), rcpt_idxs) in routes {
+        let message_blob = OnceCell::new();
+        'next_route: for ((domain, route, rcpt_copy), rcpt_idxs) in routes {
+            let (rcpt_headers, recipient_blob) = match rcpt_copy {
+                Some(RcptCopy::Headers(headers)) => (Some(headers), None),
+                Some(RcptCopy::Blob(blob)) => (None, Some(blob)),
+                None => (None, None),
+            };
+
             trc::event!(
                 Delivery(DeliveryEvent::DomainDeliveryStart),
                 SpanId = message.span_id,
-                Domain = domain.to_string(),
+                Domain = CompactString::from(domain),
             );
 
             // Build envelope
@@ -287,9 +391,9 @@ impl QueuedMessage {
                 {
                     trc::event!(
                         Delivery(DeliveryEvent::RateLimitExceeded),
-                        Id = throttle.id.to_string(),
+                        Name = throttle.id.to_compact_string(),
                         SpanId = span_id,
-                        Domain = domain.to_string(),
+                        Domain = CompactString::from(domain),
                     );
 
                     delivery_results.push(DeliveryResult::rate_limited(rcpt_idxs, retry_at));
@@ -315,13 +419,15 @@ impl QueuedMessage {
             };
 
             // Prepare TLS strategy
-            let mut tls_strategy = server.get_tls_or_default(
-                &server
-                    .eval_if::<String, _>(&queue_config.tls, &envelope, message.span_id)
-                    .await
-                    .unwrap_or_else(|| "default".to_string()),
+            let mut tls_strategy = eval_strategy(
+                &server,
+                &queue_config.tls,
+                &envelope,
+                &mut arena,
                 message.span_id,
-            );
+                Server::get_tls_or_default,
+            )
+            .await;
 
             // Obtain TLS reporting
             let tls_report = if is_smtp
@@ -332,6 +438,7 @@ impl QueuedMessage {
                     .eval_if(
                         &server.core.smtp.report.tls.send,
                         &envelope,
+                        &mut arena,
                         message.span_id,
                     )
                     .await
@@ -346,7 +453,7 @@ impl QueuedMessage {
                             .smtp
                             .resolvers
                             .dns
-                            .txt_lookup::<TlsRpt>(
+                            .txt_lookup::<TlsRptRecord>(
                                 format!("_smtp._tls.{domain}."),
                                 Some(&server.inner.cache.dns_txt),
                             )
@@ -356,14 +463,14 @@ impl QueuedMessage {
                                 trc::event!(
                                     TlsRpt(TlsRptEvent::RecordFetch),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
+                                    Domain = CompactString::from(domain),
                                     Details = record
                                         .rua
                                         .iter()
                                         .map(|uri| trc::Value::from(match uri {
                                             mail_auth::mta_sts::ReportUri::Mail(uri)
                                             | mail_auth::mta_sts::ReportUri::Http(uri) =>
-                                                uri.to_string(),
+                                                CompactString::from(uri),
                                         }))
                                         .collect::<Vec<_>>(),
                                     Elapsed = time.elapsed(),
@@ -375,7 +482,7 @@ impl QueuedMessage {
                                 trc::event!(
                                     TlsRpt(TlsRptEvent::RecordNotFound),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
+                                    Domain = CompactString::from(domain),
                                     Elapsed = time.elapsed(),
                                 );
                                 None
@@ -384,7 +491,7 @@ impl QueuedMessage {
                                 trc::event!(
                                     TlsRpt(TlsRptEvent::RecordFetchError),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
+                                    Domain = CompactString::from(domain),
                                     CausedBy = trc::Error::from(err),
                                     Elapsed = time.elapsed(),
                                 );
@@ -398,8 +505,20 @@ impl QueuedMessage {
                 None
             };
 
+            let ignore_tls_policy =
+                mx_config.is_some() && message.message.flags & FROM_TLS_REPORT != 0;
+            let is_tls_retry = ignore_tls_policy
+                && matches!(
+                    &envelope.rcpt.status,
+                    Status::TemporaryFailure(err) if matches!(err.details, Error::TlsError(_))
+                );
+
             // Obtain MTA-STS policy for domain
-            let mta_sts_policy = if mx_config.is_some() && tls_strategy.try_mta_sts() && is_smtp {
+            let mta_sts_policy = if mx_config.is_some()
+                && !ignore_tls_policy
+                && tls_strategy.try_mta_sts()
+                && is_smtp
+            {
                 let time = Instant::now();
                 match server
                     .lookup_mta_sts_policy(domain, tls_strategy.timeout_mta_sts)
@@ -409,9 +528,9 @@ impl QueuedMessage {
                         trc::event!(
                             MtaSts(MtaStsEvent::PolicyFetch),
                             SpanId = message.span_id,
-                            Domain = domain.to_string(),
+                            Domain = CompactString::from(domain),
                             Strict = mta_sts_policy.enforce(),
-                            Details = mta_sts_policy
+                            Hostname = mta_sts_policy
                                 .mx
                                 .iter()
                                 .map(|mx| trc::Value::String(mx.to_compact_string()))
@@ -433,11 +552,11 @@ impl QueuedMessage {
                                         server.schedule_report(TlsEvent {
                                             policy: PolicyType::Sts(None),
                                             domain: domain.to_string(),
-                                            failure: FailureDetails::new(ResultType::Other)
-                                                .with_failure_reason_code(
-                                                    "MTA-STS is required and no policy was found.",
-                                                )
-                                                .into(),
+                                            failure: FailureDetails {
+                                                failure_reason_code: Some("MTA-STS is required and no policy was found.".into()),
+                                                ..FailureDetails::new(FailureType::Other)
+                                            }
+                                            .into(),
                                             tls_record: tls_report.record.clone(),
                                             interval: tls_report.interval,
                                             span_id: message.span_id,
@@ -453,9 +572,11 @@ impl QueuedMessage {
                                         .schedule_report(TlsEvent {
                                             policy: PolicyType::Sts(None),
                                             domain: domain.to_string(),
-                                            failure: FailureDetails::new(&err)
-                                                .with_failure_reason_code(err.to_string())
-                                                .into(),
+                                            failure: FailureDetails {
+                                                failure_reason_code: Some(err.to_string()),
+                                                ..FailureDetails::new(&err)
+                                            }
+                                            .into(),
                                             tls_record: tls_report.record.clone(),
                                             interval: tls_report.interval,
                                             span_id: message.span_id,
@@ -472,7 +593,7 @@ impl QueuedMessage {
                                 trc::event!(
                                     MtaSts(MtaStsEvent::PolicyNotFound),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
+                                    Domain = CompactString::from(domain),
                                     Strict = strict,
                                     Elapsed = time.elapsed(),
                                 );
@@ -481,7 +602,7 @@ impl QueuedMessage {
                                 trc::event!(
                                     MtaSts(MtaStsEvent::PolicyFetchError),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
+                                    Domain = CompactString::from(domain),
                                     CausedBy = trc::Error::from(err.clone()),
                                     Strict = strict,
                                     Elapsed = time.elapsed(),
@@ -491,8 +612,18 @@ impl QueuedMessage {
                                 trc::event!(
                                     MtaSts(MtaStsEvent::PolicyFetchError),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
-                                    Reason = err.to_string(),
+                                    Domain = CompactString::from(domain),
+                                    Reason = err.to_compact_string(),
+                                    Strict = strict,
+                                    Elapsed = time.elapsed(),
+                                );
+                            }
+                            mta_sts::Error::Destination(err) => {
+                                trc::event!(
+                                    MtaSts(MtaStsEvent::PolicyFetchError),
+                                    SpanId = message.span_id,
+                                    Domain = CompactString::from(domain),
+                                    Reason = err.as_str(),
                                     Strict = strict,
                                     Elapsed = time.elapsed(),
                                 );
@@ -501,8 +632,23 @@ impl QueuedMessage {
                                 trc::event!(
                                     MtaSts(MtaStsEvent::InvalidPolicy),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
+                                    Domain = CompactString::from(domain),
                                     Reason = reason.clone(),
+                                    Strict = strict,
+                                    Elapsed = time.elapsed(),
+                                );
+                            }
+                            mta_sts::Error::Backoff(failure) => {
+                                trc::event!(
+                                    MtaSts(if failure.kind == MtaStsFailureKind::InvalidPolicy {
+                                        MtaStsEvent::InvalidPolicy
+                                    } else {
+                                        MtaStsEvent::PolicyFetchError
+                                    }),
+                                    SpanId = message.span_id,
+                                    Domain = CompactString::from(domain),
+                                    Reason = failure.reason.to_string(),
+                                    Details = "Policy fetch skipped during back-off",
                                     Strict = strict,
                                     Elapsed = time.elapsed(),
                                 );
@@ -525,23 +671,36 @@ impl QueuedMessage {
             };
 
             // Obtain remote hosts list
+            let mx_unvalidated =
+                mx_config.is_some() && (ignore_tls_policy || !tls_strategy.try_dane());
             let mx_list;
             if let Some(mx_config) = mx_config {
                 // Lookup MX
                 let time = Instant::now();
-                mx_list = match server.mx_lookup(domain).await {
+                let mx_lookup = if mx_unvalidated {
+                    server
+                        .core
+                        .smtp
+                        .resolvers
+                        .dns
+                        .mx_lookup(domain, Some(&server.inner.cache.dns_mx))
+                        .await
+                } else {
+                    server.mx_lookup(domain).await
+                };
+                mx_list = match mx_lookup {
                     Ok(mx) => mx,
                     Err(mail_auth::Error::Dns(mail_auth::DnsError::RecordNotFound(_))) => {
                         trc::event!(
                             Delivery(DeliveryEvent::MxLookupFailed),
                             SpanId = message.span_id,
-                            Domain = domain.to_string(),
+                            Domain = CompactString::from(domain),
                             Details = "No MX records were found, attempting implicit MX.",
                             Elapsed = time.elapsed(),
                         );
 
                         RecordSet {
-                            rrset: Arc::new([]),
+                            records: Arc::new([]),
                             dnssec_status: DnssecStatus::Indeterminate,
                         }
                     }
@@ -549,7 +708,7 @@ impl QueuedMessage {
                         trc::event!(
                             Delivery(DeliveryEvent::MxLookupFailed),
                             SpanId = message.span_id,
-                            Domain = domain.to_string(),
+                            Domain = CompactString::from(domain),
                             CausedBy = trc::Error::from(err.clone()),
                             Elapsed = time.elapsed(),
                         );
@@ -566,8 +725,8 @@ impl QueuedMessage {
                     trc::event!(
                         Delivery(DeliveryEvent::MxLookup),
                         SpanId = message.span_id,
-                        Domain = domain.to_string(),
-                        Details = remote_hosts_
+                        Domain = CompactString::from(domain),
+                        Hostname = remote_hosts_
                             .iter()
                             .map(|h| trc::Value::String(h.hostname().into()))
                             .collect::<Vec<_>>(),
@@ -578,17 +737,17 @@ impl QueuedMessage {
                     trc::event!(
                         Delivery(DeliveryEvent::NullMx),
                         SpanId = message.span_id,
-                        Domain = domain.to_string(),
+                        Domain = CompactString::from(domain),
                         Elapsed = time.elapsed(),
                     );
 
                     delivery_results.push(DeliveryResult::domain(
-                        Status::PermanentFailure(ErrorDetails {
+                        Status::PermanentFailure(Box::new(ErrorDetails {
                             entity: domain.into(),
                             details: Error::DnsError(
                                 "Domain does not accept messages (null MX)".into(),
                             ),
-                        }),
+                        })),
                         rcpt_idxs,
                     ));
                     continue 'next_route;
@@ -597,6 +756,7 @@ impl QueuedMessage {
 
             // Try delivering message
             let mut last_status: Status<HostResponse<Box<str>>, ErrorDetails> = Status::Scheduled;
+            let mut report_tls_failure = None;
             'next_host: for remote_host in &remote_hosts {
                 // Validate MTA-STS
                 envelope.mx = remote_host.hostname();
@@ -609,10 +769,14 @@ impl QueuedMessage {
                                 .schedule_report(TlsEvent {
                                     policy: mta_sts_policy.into(),
                                     domain: domain.to_string(),
-                                    failure: FailureDetails::new(ResultType::ValidationFailure)
-                                        .with_receiving_mx_hostname(envelope.mx)
-                                        .with_failure_reason_code("MX not authorized by policy.")
-                                        .into(),
+                                    failure: FailureDetails {
+                                        receiving_mx_hostname: Some(envelope.mx.into()),
+                                        failure_reason_code: Some(
+                                            "MX not authorized by policy.".into(),
+                                        ),
+                                        ..FailureDetails::new(FailureType::ValidationFailure)
+                                    }
+                                    .into(),
                                     tls_record: tls_report.record.clone(),
                                     interval: tls_report.interval,
                                     span_id: message.span_id,
@@ -623,8 +787,8 @@ impl QueuedMessage {
                         trc::event!(
                             MtaSts(MtaStsEvent::NotAuthorized),
                             SpanId = message.span_id,
-                            Domain = domain.to_string(),
-                            Hostname = envelope.mx.to_string(),
+                            Domain = CompactString::from(domain),
+                            Hostname = CompactString::from(envelope.mx),
                             Details = mta_sts_policy
                                 .mx
                                 .iter()
@@ -634,21 +798,21 @@ impl QueuedMessage {
                         );
 
                         if strict {
-                            last_status = Status::PermanentFailure(ErrorDetails {
+                            last_status = Status::PermanentFailure(Box::new(ErrorDetails {
                                 entity: envelope.mx.into(),
                                 details: Error::MtaStsError(
                                     format!("MX {:?} not authorized by policy.", envelope.mx)
                                         .into_boxed_str(),
                                 ),
-                            });
+                            }));
                             continue 'next_host;
                         }
                     } else {
                         trc::event!(
                             MtaSts(MtaStsEvent::Authorized),
                             SpanId = message.span_id,
-                            Domain = domain.to_string(),
-                            Hostname = envelope.mx.to_string(),
+                            Domain = CompactString::from(domain),
+                            Hostname = CompactString::from(envelope.mx),
                             Details = mta_sts_policy
                                 .mx
                                 .iter()
@@ -660,24 +824,62 @@ impl QueuedMessage {
                 }
 
                 // Update TLS strategy
-                tls_strategy = server.get_tls_or_default(
-                    &server
-                        .eval_if::<String, _>(&queue_config.tls, &envelope, message.span_id)
-                        .await
-                        .unwrap_or_else(|| "default".to_string()),
+                tls_strategy = eval_strategy(
+                    &server,
+                    &queue_config.tls,
+                    &envelope,
+                    &mut arena,
                     message.span_id,
-                );
+                    Server::get_tls_or_default,
+                )
+                .await;
+
+                let try_dane = !ignore_tls_policy && tls_strategy.try_dane();
+                let validated_host;
+                let remote_host = if mx_unvalidated && try_dane {
+                    let time = Instant::now();
+                    let dnssec_status = match server.mx_lookup(domain).await {
+                        Ok(mx) => mx.dnssec_status,
+                        Err(mail_auth::Error::Dns(mail_auth::DnsError::RecordNotFound(_))) => {
+                            DnssecStatus::Indeterminate
+                        }
+                        Err(err) => {
+                            trc::event!(
+                                Delivery(DeliveryEvent::MxLookupFailed),
+                                SpanId = message.span_id,
+                                Domain = domain.to_string(),
+                                CausedBy = trc::Error::from(err.clone()),
+                                Elapsed = time.elapsed(),
+                            );
+
+                            last_status = Status::from_mail_auth_error(domain, err);
+                            continue 'next_host;
+                        }
+                    };
+                    validated_host = remote_host.with_dnssec_status(dnssec_status);
+                    &validated_host
+                } else {
+                    remote_host
+                };
 
                 // Obtain source and remote IPs
                 let time = Instant::now();
-                let remote_ips = match server.resolve_host(remote_host, &envelope).await {
-                    Ok(remote_ips) => {
+                let validate_addresses = server.core.smtp.resolvers.dnssec_available
+                    && try_dane
+                    && is_smtp
+                    && remote_host.dnssec_status() == DnssecStatus::Secure;
+                let (remote_ips, addresses_dnssec_status) = match server
+                    .resolve_host(remote_host, &envelope, validate_addresses)
+                    .await
+                {
+                    Ok(resolved) => {
                         trc::event!(
                             Delivery(DeliveryEvent::IpLookup),
                             SpanId = message.span_id,
-                            Domain = domain.to_string(),
-                            Hostname = envelope.mx.to_string(),
-                            Details = remote_ips
+                            Domain = CompactString::from(domain),
+                            Hostname = CompactString::from(envelope.mx),
+                            Ip = resolved
+                                .ips
                                 .iter()
                                 .map(|ip| trc::Value::from(*ip))
                                 .collect::<Vec<_>>(),
@@ -685,15 +887,15 @@ impl QueuedMessage {
                             Elapsed = time.elapsed(),
                         );
 
-                        remote_ips
+                        (resolved.ips, resolved.dnssec_status)
                     }
                     Err(status) => {
                         trc::event!(
                             Delivery(DeliveryEvent::IpLookupFailed),
                             SpanId = message.span_id,
-                            Domain = domain.to_string(),
-                            Hostname = envelope.mx.to_string(),
-                            Details = status.to_string(),
+                            Domain = CompactString::from(domain),
+                            Hostname = CompactString::from(envelope.mx),
+                            Details = status.to_compact_string(),
                             Elapsed = time.elapsed(),
                         );
 
@@ -703,11 +905,19 @@ impl QueuedMessage {
                 };
 
                 // Lookup DANE policy
-                let dane_policy = if tls_strategy.try_dane() && is_smtp {
+                let mut dane_requires_encryption = false;
+                let dane_policy = if try_dane
+                    && is_smtp
+                    && (matches!(remote_host, NextHop::MX { .. })
+                        || tls_strategy.is_dane_required())
+                {
                     let time = Instant::now();
                     let strict = tls_strategy.is_dane_required();
 
-                    match remote_host.dnssec_status() {
+                    let (dnssec_status, dnssec_entity) =
+                        remote_host.dane_status(addresses_dnssec_status);
+
+                    match dnssec_status {
                         DnssecStatus::Secure => {
                             match server
                                 .tlsa_lookup(format!("_25._tcp.{}.", envelope.mx))
@@ -718,9 +928,9 @@ impl QueuedMessage {
                                         trc::event!(
                                             Dane(DaneEvent::TlsaRecordFetch),
                                             SpanId = message.span_id,
-                                            Domain = domain.to_string(),
-                                            Hostname = envelope.mx.to_string(),
-                                            Details = format!("{tlsa:?}"),
+                                            Domain = CompactString::from(domain),
+                                            Hostname = CompactString::from(envelope.mx),
+                                            Details = format_compact!("{tlsa:?}"),
                                             Strict = strict,
                                             Elapsed = time.elapsed(),
                                         );
@@ -730,9 +940,9 @@ impl QueuedMessage {
                                         trc::event!(
                                             Dane(DaneEvent::TlsaRecordInvalid),
                                             SpanId = message.span_id,
-                                            Domain = domain.to_string(),
-                                            Hostname = envelope.mx.to_string(),
-                                            Details = format!("{tlsa:?}"),
+                                            Domain = CompactString::from(domain),
+                                            Hostname = CompactString::from(envelope.mx),
+                                            Details = format_compact!("{tlsa:?}"),
                                             Strict = strict,
                                             Elapsed = time.elapsed(),
                                         );
@@ -743,13 +953,17 @@ impl QueuedMessage {
                                                 .schedule_report(TlsEvent {
                                                     policy: tlsa.into(),
                                                     domain: domain.to_string(),
-                                                    failure: FailureDetails::new(
-                                                        ResultType::TlsaInvalid,
-                                                    )
-                                                    .with_receiving_mx_hostname(envelope.mx)
-                                                    .with_failure_reason_code(
-                                                        "Invalid TLSA record.",
-                                                    )
+                                                    failure: FailureDetails {
+                                                        receiving_mx_hostname: Some(
+                                                            envelope.mx.into(),
+                                                        ),
+                                                        failure_reason_code: Some(
+                                                            "Invalid TLSA record.".into(),
+                                                        ),
+                                                        ..FailureDetails::new(
+                                                            FailureType::TlsaInvalid,
+                                                        )
+                                                    }
                                                     .into(),
                                                     tls_record: tls_report.record.clone(),
                                                     interval: tls_report.interval,
@@ -759,14 +973,17 @@ impl QueuedMessage {
                                         }
 
                                         if strict {
-                                            last_status = Status::PermanentFailure(ErrorDetails {
-                                                entity: envelope.mx.into(),
-                                                details: Error::DaneError(
-                                                    "No valid TLSA records were found".into(),
-                                                ),
-                                            });
+                                            last_status =
+                                                Status::TemporaryFailure(Box::new(ErrorDetails {
+                                                    entity: envelope.mx.into(),
+                                                    details: Error::DaneError(
+                                                        "No valid TLSA records were found".into(),
+                                                    ),
+                                                }));
                                             continue 'next_host;
                                         }
+
+                                        dane_requires_encryption = true;
                                         None
                                     }
                                 }
@@ -774,8 +991,8 @@ impl QueuedMessage {
                                     trc::event!(
                                         Dane(DaneEvent::BogusDnssecRecord),
                                         SpanId = message.span_id,
-                                        Domain = domain.to_string(),
-                                        Hostname = envelope.mx.to_string(),
+                                        Domain = CompactString::from(domain),
+                                        Hostname = CompactString::from(envelope.mx),
                                         Details = "TLSA",
                                         Strict = strict,
                                         Elapsed = time.elapsed(),
@@ -787,13 +1004,15 @@ impl QueuedMessage {
                                             .schedule_report(TlsEvent {
                                                 policy: PolicyType::Tlsa(None),
                                                 domain: domain.to_string(),
-                                                failure: FailureDetails::new(
-                                                    ResultType::DnssecInvalid,
-                                                )
-                                                .with_receiving_mx_hostname(envelope.mx)
-                                                .with_failure_reason_code(
-                                                    "Bogus TLSA records were found.",
-                                                )
+                                                failure: FailureDetails {
+                                                    receiving_mx_hostname: Some(envelope.mx.into()),
+                                                    failure_reason_code: Some(
+                                                        "Bogus TLSA records were found.".into(),
+                                                    ),
+                                                    ..FailureDetails::new(
+                                                        FailureType::DnssecInvalid,
+                                                    )
+                                                }
                                                 .into(),
                                                 tls_record: tls_report.record.clone(),
                                                 interval: tls_report.interval,
@@ -802,20 +1021,21 @@ impl QueuedMessage {
                                             .await;
                                     }
 
-                                    last_status = Status::TemporaryFailure(ErrorDetails {
-                                        entity: envelope.mx.into(),
-                                        details: Error::DaneError(
-                                            "Bogus TLSA records were found".into(),
-                                        ),
-                                    });
+                                    last_status =
+                                        Status::TemporaryFailure(Box::new(ErrorDetails {
+                                            entity: envelope.mx.into(),
+                                            details: Error::DaneError(
+                                                "Bogus TLSA records were found".into(),
+                                            ),
+                                        }));
                                     continue 'next_host;
                                 }
                                 Ok(TlsaResult::Missing) => {
                                     trc::event!(
                                         Dane(DaneEvent::TlsaRecordNotDnssecSigned),
                                         SpanId = message.span_id,
-                                        Domain = domain.to_string(),
-                                        Hostname = envelope.mx.to_string(),
+                                        Domain = CompactString::from(domain),
+                                        Hostname = CompactString::from(envelope.mx),
                                         Strict = strict,
                                         Elapsed = time.elapsed(),
                                     );
@@ -827,13 +1047,17 @@ impl QueuedMessage {
                                                 .schedule_report(TlsEvent {
                                                     policy: PolicyType::Tlsa(None),
                                                     domain: domain.to_string(),
-                                                    failure: FailureDetails::new(
-                                                        ResultType::DaneRequired,
-                                                    )
-                                                    .with_receiving_mx_hostname(envelope.mx)
-                                                    .with_failure_reason_code(
-                                                        "No TLSA DNSSEC records found.",
-                                                    )
+                                                    failure: FailureDetails {
+                                                        receiving_mx_hostname: Some(
+                                                            envelope.mx.into(),
+                                                        ),
+                                                        failure_reason_code: Some(
+                                                            "No TLSA DNSSEC records found.".into(),
+                                                        ),
+                                                        ..FailureDetails::new(
+                                                            FailureType::DaneRequired,
+                                                        )
+                                                    }
                                                     .into(),
                                                     tls_record: tls_report.record.clone(),
                                                     interval: tls_report.interval,
@@ -842,12 +1066,13 @@ impl QueuedMessage {
                                                 .await;
                                         }
 
-                                        last_status = Status::PermanentFailure(ErrorDetails {
-                                            entity: envelope.mx.into(),
-                                            details: Error::DaneError(
-                                                "No TLSA DNSSEC records found".into(),
-                                            ),
-                                        });
+                                        last_status =
+                                            Status::TemporaryFailure(Box::new(ErrorDetails {
+                                                entity: envelope.mx.into(),
+                                                details: Error::DaneError(
+                                                    "No TLSA DNSSEC records found".into(),
+                                                ),
+                                            }));
                                         continue 'next_host;
                                     }
                                     None
@@ -864,8 +1089,8 @@ impl QueuedMessage {
                                         trc::event!(
                                             Dane(DaneEvent::TlsaRecordNotFound),
                                             SpanId = message.span_id,
-                                            Domain = domain.to_string(),
-                                            Hostname = envelope.mx.to_string(),
+                                            Domain = CompactString::from(domain),
+                                            Hostname = CompactString::from(envelope.mx),
                                             Strict = strict,
                                             Elapsed = time.elapsed(),
                                         );
@@ -877,13 +1102,18 @@ impl QueuedMessage {
                                                     .schedule_report(TlsEvent {
                                                         policy: PolicyType::Tlsa(None),
                                                         domain: domain.to_string(),
-                                                        failure: FailureDetails::new(
-                                                            ResultType::DaneRequired,
-                                                        )
-                                                        .with_receiving_mx_hostname(envelope.mx)
-                                                        .with_failure_reason_code(
-                                                            "No TLSA records found for MX.",
-                                                        )
+                                                        failure: FailureDetails {
+                                                            receiving_mx_hostname: Some(
+                                                                envelope.mx.into(),
+                                                            ),
+                                                            failure_reason_code: Some(
+                                                                "No TLSA records found for MX."
+                                                                    .into(),
+                                                            ),
+                                                            ..FailureDetails::new(
+                                                                FailureType::DaneRequired,
+                                                            )
+                                                        }
                                                         .into(),
                                                         tls_record: tls_report.record.clone(),
                                                         interval: tls_report.interval,
@@ -892,12 +1122,13 @@ impl QueuedMessage {
                                                     .await;
                                             }
 
-                                            last_status = Status::PermanentFailure(ErrorDetails {
-                                                entity: envelope.mx.into(),
-                                                details: Error::DaneError(
-                                                    "No TLSA records found".into(),
-                                                ),
-                                            });
+                                            last_status =
+                                                Status::TemporaryFailure(Box::new(ErrorDetails {
+                                                    entity: envelope.mx.into(),
+                                                    details: Error::DaneError(
+                                                        "No TLSA records found".into(),
+                                                    ),
+                                                }));
                                             continue 'next_host;
                                         }
                                         None
@@ -905,8 +1136,8 @@ impl QueuedMessage {
                                         trc::event!(
                                             Dane(DaneEvent::TlsaRecordFetchError),
                                             SpanId = message.span_id,
-                                            Domain = domain.to_string(),
-                                            Hostname = envelope.mx.to_string(),
+                                            Domain = CompactString::from(domain),
+                                            Hostname = CompactString::from(envelope.mx),
                                             CausedBy = trc::Error::from(err.clone()),
                                             Strict = strict,
                                             Elapsed = time.elapsed(),
@@ -923,25 +1154,27 @@ impl QueuedMessage {
                             trc::event!(
                                 Dane(DaneEvent::BogusDnssecRecord),
                                 SpanId = message.span_id,
-                                Domain = domain.to_string(),
-                                Hostname = envelope.mx.to_string(),
-                                Details = "MX",
+                                Domain = CompactString::from(domain),
+                                Hostname = CompactString::from(envelope.mx),
+                                Details = dnssec_entity,
                                 Strict = strict,
                                 Elapsed = time.elapsed(),
                             );
 
-                            // Report bogus MX record
+                            // Report bogus DNS record
                             if let Some(tls_report) = &tls_report {
                                 server
                                     .schedule_report(TlsEvent {
                                         policy: PolicyType::Tlsa(None),
                                         domain: domain.to_string(),
-                                        failure: FailureDetails::new(ResultType::DnssecInvalid)
-                                            .with_receiving_mx_hostname(envelope.mx)
-                                            .with_failure_reason_code(
-                                                "Bogus MX records were found.",
-                                            )
-                                            .into(),
+                                        failure: FailureDetails {
+                                            receiving_mx_hostname: Some(envelope.mx.into()),
+                                            failure_reason_code: Some(format!(
+                                                "Bogus {dnssec_entity} records were found."
+                                            )),
+                                            ..FailureDetails::new(FailureType::DnssecInvalid)
+                                        }
+                                        .into(),
                                         tls_record: tls_report.record.clone(),
                                         interval: tls_report.interval,
                                         span_id: message.span_id,
@@ -949,18 +1182,20 @@ impl QueuedMessage {
                                     .await;
                             }
 
-                            last_status = Status::TemporaryFailure(ErrorDetails {
+                            last_status = Status::TemporaryFailure(Box::new(ErrorDetails {
                                 entity: envelope.mx.into(),
-                                details: Error::DaneError("Bogus MX records were found".into()),
-                            });
+                                details: Error::DaneError(
+                                    format!("Bogus {dnssec_entity} records were found").into(),
+                                ),
+                            }));
                             continue 'next_host;
                         }
                         _ => {
                             trc::event!(
                                 Dane(DaneEvent::TlsaRecordNotDnssecSigned),
                                 SpanId = message.span_id,
-                                Domain = domain.to_string(),
-                                Hostname = envelope.mx.to_string(),
+                                Domain = CompactString::from(domain),
+                                Hostname = CompactString::from(envelope.mx),
                                 Strict = strict,
                                 Elapsed = time.elapsed(),
                             );
@@ -972,12 +1207,15 @@ impl QueuedMessage {
                                         .schedule_report(TlsEvent {
                                             policy: PolicyType::Tlsa(None),
                                             domain: domain.to_string(),
-                                            failure: FailureDetails::new(ResultType::DaneRequired)
-                                                .with_receiving_mx_hostname(envelope.mx)
-                                                .with_failure_reason_code(
-                                                    "MX host is not in a DNSSEC signed zone.",
-                                                )
-                                                .into(),
+                                            failure: FailureDetails {
+                                                receiving_mx_hostname: Some(envelope.mx.into()),
+                                                failure_reason_code: Some(
+                                                    "MX host is not in a DNSSEC signed zone."
+                                                        .into(),
+                                                ),
+                                                ..FailureDetails::new(FailureType::DaneRequired)
+                                            }
+                                            .into(),
                                             tls_record: tls_report.record.clone(),
                                             interval: tls_report.interval,
                                             span_id: message.span_id,
@@ -985,12 +1223,12 @@ impl QueuedMessage {
                                         .await;
                                 }
 
-                                last_status = Status::PermanentFailure(ErrorDetails {
+                                last_status = Status::TemporaryFailure(Box::new(ErrorDetails {
                                     entity: envelope.mx.into(),
                                     details: Error::DaneError(
                                         "No TLSA DNSSEC records found".into(),
                                     ),
-                                });
+                                }));
                                 continue 'next_host;
                             }
                             None
@@ -1000,10 +1238,48 @@ impl QueuedMessage {
                     None
                 };
 
+                let credentials = match remote_host.relay_auth() {
+                    Some(auth) => match auth.credentials().await {
+                        Ok(credentials) => Some(credentials),
+                        Err(err) => {
+                            trc::event!(
+                                Delivery(DeliveryEvent::AuthFailed),
+                                SpanId = message.span_id,
+                                Hostname = CompactString::from(envelope.mx),
+                                Reason = CompactString::from(err.summary.as_ref()),
+                                Details = CompactString::from(err.details.as_ref()),
+                            );
+
+                            last_status = Status::TemporaryFailure(Box::new(ErrorDetails {
+                                entity: envelope.mx.into(),
+                                details: Error::ConnectionError(err.summary.clone()),
+                            }));
+                            continue 'next_host;
+                        }
+                    },
+                    None => None,
+                };
+
                 // Try each IP address
                 'next_ip: for remote_ip in remote_ips {
-                    // Throttle remote host
                     envelope.remote_ip = remote_ip;
+
+                    // Obtain connection parameters
+                    let conn_strategy = eval_strategy(
+                        &server,
+                        &queue_config.connection,
+                        &envelope,
+                        &mut arena,
+                        message.span_id,
+                        Server::get_connection_or_default,
+                    )
+                    .await;
+
+                    // Set source IP, if any
+                    let ip_host = conn_strategy.source_ip(remote_ip.is_ipv4());
+                    envelope.local_ip = ip_host.map_or(no_ip, |ip_host| ip_host.ip);
+
+                    // Throttle remote host
                     for throttle in &queue_config.outbound_limiters.remote {
                         if let Err(retry_at) = server
                             .is_allowed(throttle, &envelope, message.span_id)
@@ -1012,7 +1288,7 @@ impl QueuedMessage {
                             trc::event!(
                                 Delivery(DeliveryEvent::RateLimitExceeded),
                                 SpanId = message.span_id,
-                                Id = throttle.id.to_string(),
+                                Name = throttle.id.to_compact_string(),
                                 RemoteIp = remote_ip,
                             );
                             delivery_results
@@ -1021,26 +1297,9 @@ impl QueuedMessage {
                         }
                     }
 
-                    // Obtain connection parameters
-                    let conn_strategy = server.get_connection_or_default(
-                        &server
-                            .eval_if::<String, _>(
-                                &queue_config.connection,
-                                &envelope,
-                                message.span_id,
-                            )
-                            .await
-                            .unwrap_or_else(|| "default".to_string()),
-                        message.span_id,
-                    );
-
-                    // Set source IP, if any
-                    let ip_host = conn_strategy.source_ip(remote_ip.is_ipv4());
-
                     // Connect
                     let time = Instant::now();
                     let mut smtp_client = match if let Some(ip_host) = ip_host {
-                        envelope.local_ip = ip_host.ip;
                         SmtpClient::connect_using(
                             ip_host.ip,
                             SocketAddr::new(remote_ip, remote_host.port()),
@@ -1049,7 +1308,6 @@ impl QueuedMessage {
                         )
                         .await
                     } else {
-                        envelope.local_ip = no_ip;
                         SmtpClient::connect(
                             SocketAddr::new(remote_ip, remote_host.port()),
                             conn_strategy.timeout_connect,
@@ -1061,8 +1319,8 @@ impl QueuedMessage {
                             trc::event!(
                                 Delivery(DeliveryEvent::Connect),
                                 SpanId = message.span_id,
-                                Domain = domain.to_string(),
-                                Hostname = envelope.mx.to_string(),
+                                Domain = CompactString::from(domain),
+                                Hostname = CompactString::from(envelope.mx),
                                 LocalIp = envelope.local_ip,
                                 RemoteIp = remote_ip,
                                 RemotePort = remote_host.port(),
@@ -1075,8 +1333,8 @@ impl QueuedMessage {
                             trc::event!(
                                 Delivery(DeliveryEvent::ConnectError),
                                 SpanId = message.span_id,
-                                Domain = domain.to_string(),
-                                Hostname = envelope.mx.to_string(),
+                                Domain = CompactString::from(domain),
+                                Hostname = CompactString::from(envelope.mx),
                                 LocalIp = envelope.local_ip,
                                 RemoteIp = remote_ip,
                                 RemotePort = remote_host.port(),
@@ -1097,26 +1355,52 @@ impl QueuedMessage {
                     let mut params = SessionParams {
                         session_id: message.span_id,
                         server: &server,
-                        credentials: remote_host.credentials(),
+                        credentials: credentials.as_deref(),
+                        relay_auth: remote_host.relay_auth(),
                         is_smtp: remote_host.is_smtp(),
                         hostname: envelope.mx,
                         local_hostname,
                         conn_strategy,
                         capabilities: None,
+                        message_blob: &message_blob,
+                        recipient_blob,
                     };
 
                     // Prepare TLS connector
-                    let is_strict_tls = tls_strategy.is_tls_required()
-                        || (message.message.flags & MAIL_REQUIRETLS) != 0
-                        || mta_sts_policy.is_some()
-                        || dane_policy.is_some();
-                    let tls_connector = if tls_strategy.allow_invalid_certs
-                        || remote_host.allow_invalid_certs()
-                        || dane_policy.is_some()
-                    {
-                        &server.inner.data.smtp_connectors.dummy_verify
+                    let is_mta_sts_enforced = mta_sts_policy
+                        .as_ref()
+                        .is_some_and(|policy| policy.enforce());
+                    let is_tls_required = if ignore_tls_policy {
+                        tls_strategy.is_start_tls_required()
                     } else {
-                        &server.inner.data.smtp_connectors.pki_verify
+                        tls_strategy.is_tls_required()
+                    };
+                    let is_policy_tls = message.has_flag(MAIL_REQUIRETLS)
+                        || is_mta_sts_enforced
+                        || dane_policy.is_some()
+                        || dane_requires_encryption;
+                    let is_strict_tls = is_tls_required || is_policy_tls;
+                    let tls_connectors = match remote_host.tls_connectors() {
+                        Ok(Some(connectors)) => connectors,
+                        Ok(None) => &server.inner.data.smtp_connectors,
+                        Err(reason) => {
+                            last_status = Status::TemporaryFailure(Box::new(ErrorDetails {
+                                entity: envelope.mx.into(),
+                                details: Error::TlsError(reason.into()),
+                            }));
+                            continue 'next_host;
+                        }
+                    };
+                    let tls_connector = if dane_policy.is_some() {
+                        &tls_connectors.dane_verify
+                    } else if (dane_requires_encryption && !is_mta_sts_enforced)
+                        || remote_host.allow_invalid_certs()
+                        || (tls_strategy.allow_invalid_certs && !is_mta_sts_enforced)
+                        || ignore_tls_policy
+                    {
+                        &tls_connectors.dummy_verify
+                    } else {
+                        &tls_connectors.pki_verify
                     };
 
                     if !remote_host.implicit_tls() {
@@ -1126,9 +1410,9 @@ impl QueuedMessage {
                             trc::event!(
                                 Delivery(DeliveryEvent::GreetingFailed),
                                 SpanId = message.span_id,
-                                Domain = domain.to_string(),
-                                Hostname = envelope.mx.to_string(),
-                                Details = status.to_string(),
+                                Domain = CompactString::from(domain),
+                                Hostname = CompactString::from(envelope.mx),
+                                Details = status.to_compact_string(),
                             );
 
                             last_status = status;
@@ -1142,8 +1426,8 @@ impl QueuedMessage {
                                 trc::event!(
                                     Delivery(DeliveryEvent::Ehlo),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
-                                    Hostname = envelope.mx.to_string(),
+                                    Domain = CompactString::from(domain),
+                                    Hostname = CompactString::from(envelope.mx),
                                     Details = capabilities.capabilities(),
                                     Elapsed = time.elapsed(),
                                 );
@@ -1154,9 +1438,9 @@ impl QueuedMessage {
                                 trc::event!(
                                     Delivery(DeliveryEvent::EhloRejected),
                                     SpanId = message.span_id,
-                                    Domain = domain.to_string(),
-                                    Hostname = envelope.mx.to_string(),
-                                    Details = status.to_string(),
+                                    Domain = CompactString::from(domain),
+                                    Hostname = CompactString::from(envelope.mx),
+                                    Details = status.to_compact_string(),
                                     Elapsed = time.elapsed(),
                                 );
 
@@ -1166,7 +1450,9 @@ impl QueuedMessage {
                         };
 
                         // Try starting TLS
-                        if tls_strategy.try_start_tls() {
+                        if is_policy_tls
+                            || (tls_strategy.try_start_tls() && (!is_tls_retry || is_tls_required))
+                        {
                             let time = Instant::now();
                             smtp_client.timeout = tls_strategy.timeout_tls;
                             match smtp_client
@@ -1177,16 +1463,16 @@ impl QueuedMessage {
                                     trc::event!(
                                         Delivery(DeliveryEvent::StartTls),
                                         SpanId = message.span_id,
-                                        Domain = domain.to_string(),
-                                        Hostname = envelope.mx.to_string(),
-                                        Version = format!(
+                                        Domain = CompactString::from(domain),
+                                        Hostname = CompactString::from(envelope.mx),
+                                        Version = format_compact!(
                                             "{:?}",
                                             smtp_client
                                                 .tls_connection()
                                                 .protocol_version()
                                                 .unwrap()
                                         ),
-                                        Details = format!(
+                                        Cipher = format_compact!(
                                             "{:?}",
                                             smtp_client
                                                 .tls_connection()
@@ -1211,14 +1497,19 @@ impl QueuedMessage {
                                                 .schedule_report(TlsEvent {
                                                     policy: dane_policy.into(),
                                                     domain: domain.to_string(),
-                                                    failure: FailureDetails::new(
-                                                        ResultType::ValidationFailure,
-                                                    )
-                                                    .with_receiving_mx_hostname(envelope.mx)
-                                                    .with_receiving_ip(remote_ip)
-                                                    .with_failure_reason_code(
-                                                        "No matching certificates found.",
-                                                    )
+                                                    failure: FailureDetails {
+                                                        receiving_mx_hostname: Some(
+                                                            envelope.mx.into(),
+                                                        ),
+                                                        receiving_ip: Some(remote_ip),
+                                                        failure_reason_code: Some(
+                                                            "No matching certificates found."
+                                                                .into(),
+                                                        ),
+                                                        ..FailureDetails::new(
+                                                            FailureType::ValidationFailure,
+                                                        )
+                                                    }
                                                     .into(),
                                                     tls_record: tls_report.record.clone(),
                                                     interval: tls_report.interval,
@@ -1269,14 +1560,15 @@ impl QueuedMessage {
                                     trc::event!(
                                         Delivery(DeliveryEvent::StartTlsUnavailable),
                                         SpanId = message.span_id,
-                                        Domain = domain.to_string(),
-                                        Hostname = envelope.mx.to_string(),
+                                        Domain = CompactString::from(domain),
+                                        Hostname = CompactString::from(envelope.mx),
                                         Code = response.as_ref().map(|r| r.code()),
-                                        Details = response
-                                            .as_ref()
-                                            .map(|r| r.message().as_ref())
-                                            .unwrap_or("STARTTLS was not advertised by host")
-                                            .to_string(),
+                                        Details = CompactString::from(
+                                            response
+                                                .as_ref()
+                                                .map(|r| r.message().as_ref())
+                                                .unwrap_or("STARTTLS was not advertised by host")
+                                        ),
                                         Elapsed = time.elapsed(),
                                     );
 
@@ -1285,12 +1577,14 @@ impl QueuedMessage {
                                             .schedule_report(TlsEvent {
                                                 policy: (&mta_sts_policy, &dane_policy).into(),
                                                 domain: domain.to_string(),
-                                                failure: FailureDetails::new(
-                                                    ResultType::StartTlsNotSupported,
-                                                )
-                                                .with_receiving_mx_hostname(envelope.mx)
-                                                .with_receiving_ip(remote_ip)
-                                                .with_failure_reason_code(reason)
+                                                failure: FailureDetails {
+                                                    receiving_mx_hostname: Some(envelope.mx.into()),
+                                                    receiving_ip: Some(remote_ip),
+                                                    failure_reason_code: Some(reason),
+                                                    ..FailureDetails::new(
+                                                        FailureType::StartTlsNotSupported,
+                                                    )
+                                                }
                                                 .into(),
                                                 tls_record: tls_report.record.clone(),
                                                 interval: tls_report.interval,
@@ -1321,26 +1615,25 @@ impl QueuedMessage {
                                     trc::event!(
                                         Delivery(DeliveryEvent::StartTlsError),
                                         SpanId = message.span_id,
-                                        Domain = domain.to_string(),
-                                        Hostname = envelope.mx.to_string(),
+                                        Domain = CompactString::from(domain),
+                                        Hostname = CompactString::from(envelope.mx),
                                         Reason = from_mail_send_error(&error),
                                         Elapsed = time.elapsed(),
                                     );
 
                                     // Report TLS failure
-                                    if let (Some(tls_report), ClientError::Tls(error)) =
-                                        (&tls_report, &error)
+                                    if let Some(tls_report) = &tls_report
+                                        && let Some(failure) = error.tls_failure()
                                     {
                                         server
                                             .schedule_report(TlsEvent {
                                                 policy: (&mta_sts_policy, &dane_policy).into(),
                                                 domain: domain.to_string(),
-                                                failure: FailureDetails::new(
-                                                    ResultType::CertificateNotTrusted,
-                                                )
-                                                .with_receiving_mx_hostname(envelope.mx)
-                                                .with_receiving_ip(remote_ip)
-                                                .with_failure_reason_code(error.to_string())
+                                                failure: FailureDetails {
+                                                    receiving_mx_hostname: Some(envelope.mx.into()),
+                                                    receiving_ip: Some(remote_ip),
+                                                    ..failure
+                                                }
                                                 .into(),
                                                 tls_record: tls_report.record.clone(),
                                                 interval: tls_report.interval,
@@ -1349,11 +1642,16 @@ impl QueuedMessage {
                                             .await;
                                     }
 
-                                    last_status = if is_strict_tls {
+                                    let status = if is_strict_tls {
                                         Status::from_tls_error(envelope.mx, error)
                                     } else {
                                         Status::from_tls_error(envelope.mx, error).into_temporary()
                                     };
+                                    if ignore_tls_policy {
+                                        report_tls_failure = Some(status);
+                                    } else {
+                                        last_status = status;
+                                    }
                                     continue 'next_host;
                                 }
                             }
@@ -1362,10 +1660,11 @@ impl QueuedMessage {
                             trc::event!(
                                 Delivery(DeliveryEvent::StartTlsDisabled),
                                 SpanId = message.span_id,
-                                Domain = domain.to_string(),
-                                Hostname = envelope.mx.to_string(),
+                                Domain = CompactString::from(domain),
+                                Hostname = CompactString::from(envelope.mx),
                             );
 
+                            params.capabilities = Some(capabilities);
                             message
                                 .deliver(
                                     smtp_client,
@@ -1386,8 +1685,8 @@ impl QueuedMessage {
                                     trc::event!(
                                         Delivery(DeliveryEvent::ImplicitTlsError),
                                         SpanId = message.span_id,
-                                        Domain = domain.to_string(),
-                                        Hostname = envelope.mx.to_string(),
+                                        Domain = CompactString::from(domain),
+                                        Hostname = CompactString::from(envelope.mx),
                                         Reason = from_mail_send_error(&error),
                                     );
 
@@ -1402,8 +1701,8 @@ impl QueuedMessage {
                             trc::event!(
                                 Delivery(DeliveryEvent::GreetingFailed),
                                 SpanId = message.span_id,
-                                Domain = domain.to_string(),
-                                Hostname = envelope.mx.to_string(),
+                                Domain = CompactString::from(domain),
+                                Hostname = CompactString::from(envelope.mx),
                                 Details = from_error_status(&status),
                             );
 
@@ -1429,17 +1728,24 @@ impl QueuedMessage {
             }
 
             // Update status
-            delivery_results.push(DeliveryResult::domain(last_status, rcpt_idxs));
+            delivery_results.push(DeliveryResult::domain(
+                report_tls_failure.unwrap_or(last_status),
+                rcpt_idxs,
+            ));
         }
+        drop(message_blob);
 
         // Apply status changes
         for delivery_result in delivery_results {
             match delivery_result {
                 DeliveryResult::Domain { status, rcpt_idxs } => {
-                    for rcpt_idx in rcpt_idxs {
-                        message
-                            .set_rcpt_status(status.clone(), rcpt_idx, &server)
-                            .await;
+                    if let Some((&last_idx, rcpt_idxs)) = rcpt_idxs.split_last() {
+                        for &rcpt_idx in rcpt_idxs {
+                            message
+                                .set_rcpt_status(status.clone(), rcpt_idx, &server)
+                                .await;
+                        }
+                        message.set_rcpt_status(status, last_idx, &server).await;
                     }
                 }
                 DeliveryResult::Account { status, rcpt_idx } => {
@@ -1457,7 +1763,7 @@ impl QueuedMessage {
         }
 
         // Send Delivery Status Notifications
-        server.send_dsn(&mut message).await;
+        let dsn_status = server.send_dsn(&mut message).await;
 
         // Notify queue manager
         if message.message.next_event(None).is_some() {
@@ -1473,9 +1779,25 @@ impl QueuedMessage {
             );
 
             // Save changes to disk
-            message.save_changes(&server, self.due.into()).await;
-
-            QueueEventStatus::Deferred
+            if message
+                .save_changes_with_lease(&server, self.due.into(), None, &lease)
+                .await
+                == FinalWrite::Pending
+            {
+                QueueEventStatus::Locked
+            } else {
+                QueueEventStatus::Deferred
+            }
+        } else if dsn_status == DsnStatus::Deferred {
+            if message
+                .save_changes_with_lease(&server, self.due.into(), Some(now() + DSN_RETRY), &lease)
+                .await
+                == FinalWrite::Pending
+            {
+                QueueEventStatus::Locked
+            } else {
+                QueueEventStatus::Deferred
+            }
         } else {
             trc::event!(
                 Delivery(DeliveryEvent::Completed),
@@ -1484,9 +1806,15 @@ impl QueuedMessage {
             );
 
             // Delete message from queue
-            message.remove(&server, self.due.into()).await;
-
-            QueueEventStatus::Completed
+            if message
+                .remove_with_lease(&server, self.due.into(), &lease)
+                .await
+                == FinalWrite::Pending
+            {
+                QueueEventStatus::Locked
+            } else {
+                QueueEventStatus::Completed
+            }
         }
     }
 }
@@ -1511,8 +1839,8 @@ impl MessageWrapper {
                         Delivery(DeliveryEvent::Failed),
                         SpanId = self.span_id,
                         QueueId = self.queue_id,
-                        QueueName = self.queue_name.as_str().to_string(),
-                        To = rcpt.address().to_string(),
+                        QueueName = CompactString::from(self.queue_name.as_str()),
+                        To = CompactString::from(rcpt.address()),
                         Reason = from_error_details(&err.details),
                         Details = trc::Value::Timestamp(now),
                         Expires = rcpt
@@ -1530,8 +1858,8 @@ impl MessageWrapper {
                         Delivery(DeliveryEvent::Failed),
                         SpanId = self.span_id,
                         QueueId = self.queue_id,
-                        QueueName = self.queue_name.as_str().to_string(),
-                        To = rcpt.address().to_string(),
+                        QueueName = CompactString::from(self.queue_name.as_str()),
+                        To = CompactString::from(rcpt.address()),
                         Reason = "Message expired without any delivery attempts made.",
                         Details = trc::Value::Timestamp(now),
                         Expires = rcpt
@@ -1541,12 +1869,12 @@ impl MessageWrapper {
                         NextDsn = trc::Value::Timestamp(rcpt.notify.due),
                     );
 
-                    rcpt.status = Status::PermanentFailure(ErrorDetails {
+                    rcpt.status = Status::PermanentFailure(Box::new(ErrorDetails {
                         entity: rcpt.domain_part().into(),
                         details: Error::Io(
                             "Message expired without any delivery attempts made.".into(),
                         ),
-                    });
+                    }));
                 }
                 Status::Completed(_) | Status::PermanentFailure(_) => (),
                 _ => {
@@ -1573,19 +1901,21 @@ impl MessageWrapper {
         self.message.recipients[rcpt_idx].status = status;
 
         if needs_retry {
+            let mut arena = Bump::new();
             let envelope = QueueEnvelope::new(&self.message, &self.message.recipients[rcpt_idx]);
-            let queue = server.get_queue_or_default(
-                &server
-                    .eval_if::<String, _>(&server.core.smtp.queue.queue, &envelope, self.span_id)
-                    .await
-                    .unwrap_or_else(|| "default".to_string()),
+            let queue = eval_strategy(
+                server,
+                &server.core.smtp.queue.queue,
+                &envelope,
+                &mut arena,
                 self.span_id,
-            );
+                Server::get_queue_or_default,
+            )
+            .await;
             let rcpt = &mut self.message.recipients[rcpt_idx];
             rcpt.retry.due = now()
                 + queue.retry[std::cmp::min(rcpt.retry.inner as usize, queue.retry.len() - 1)];
             rcpt.retry.inner += 1;
-            rcpt.expires = queue.expiry;
             rcpt.queue = queue.virtual_queue;
         }
     }
@@ -1593,9 +1923,9 @@ impl MessageWrapper {
     pub fn set_rcpt_rate_limit(&mut self, rcpt_idx: usize, retry_at: u64) {
         let rcpt = &mut self.message.recipients[rcpt_idx];
         rcpt.retry.due = retry_at;
-        rcpt.status = Status::TemporaryFailure(ErrorDetails {
+        rcpt.status = Status::TemporaryFailure(Box::new(ErrorDetails {
             entity: "localhost".into(),
             details: Error::RateLimited,
-        });
+        }));
     }
 }

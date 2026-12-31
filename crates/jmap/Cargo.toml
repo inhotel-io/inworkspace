@@ -1,9 +1,10 @@
 [package]
 name = "jmap"
-version = "0.16.16"
+version = "1.4.0"
 edition = "2024"
 
 [dependencies]
+sync_wrapper = { version = "1.0.3", features = ["futures"] }
 store = { path = "../store" }
 nlp = { path = "../nlp" }
 http_proto = { path = "../http-proto" }
@@ -18,42 +19,42 @@ trc = { path = "../trc" }
 spam-filter = { path = "../spam-filter" }
 email = { path = "../email" }
 groupware = { path = "../groupware" }
+scheduling = { path = "../scheduling" }
 registry = { path = "../registry" }
-calcard = { version = "0.3" }
-smtp-proto = { version = "0.2" }
-mail-parser = { version = "0.11", features = ["full_encoding", "rkyv"] } 
-mail-builder = { version = "0.4" }
-mail-auth = { version = "0.11", features = ["generate", "arc"] }
-sieve-rs = { version = "0.7", features = ["rkyv"] } 
-jmap-tools = { version = "0.1", features = ["rkyv"] }
+crypto = { path = "../crypto" }
+calcard = { path = "../calcard" }
+smtp-proto = { path = "../smtp-proto" }
+mail-parser = { version = "1.1.2", features = ["full_encoding"] } 
+mail-builder = { version = "2.1" }
+mail-auth = { version = "0.17.4", features = ["generate", "arc"] }
+sieve-rs = { path = "../sieve" }
+jmap-tools = { path = "../jmap-tools", features = ["rkyv"] }
 serde = { version = "1.0", features = ["derive"]}
 serde_json = "1.0"
-hyper = { version = "1.11.0", features = ["server", "http1", "http2"] }
-hyper-util = { version = "0.1.20", features = ["tokio"] }
-http-body-util = "0.1.4"
-tokio = { version = "1.53", features = ["rt"] }
-futures-util = "0.3.33"
+hyper = { version = "1.13.1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+http-body-util = "0.1.5"
+tokio = { version = "1.55", features = ["rt"] }
+futures-util = "0.3.34"
 async-stream = "0.3.6"
-base64 = "0.23"
-p256 = { version = "0.13", features = ["ecdh"] }
-hkdf = "0.13"
+encodify = "1.0"
+p256 = { version = "0.14", features = ["ecdh"] }
 sha1 = "0.11"
+psl = "2"
 sha2 = "0.11"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"]}
 tokio-tungstenite = "0.30"
 tungstenite = "0.30"
-chrono = "0.4"
-rand = "0.10.2"
-pkcs8 = { version = "0.10.2", features = ["alloc", "std"] }
-lz4_flex = { version = "0.14", default-features = false }
-aes-gcm = "0.11.0"
-aes-gcm-siv = "0.11.1"
-rsa = "0.9.10"
-rkyv = { version = "0.8.17", features = ["little_endian"] }
+jiff = "1.1.1"
+rand = "0.10.5"
+rkyv.workspace = true
+hashify = "0.3"
 compact_str = "0.10.0"
-hashify = "0.2"
+memchr = "2.8"
 
 [features]
-test_mode = []
 dev_mode = []
-enterprise = []
+enterprise = ["scheduling/enterprise", "store/enterprise", "http_proto/enterprise", "jmap_proto/enterprise", "smtp/enterprise", "utils/enterprise", "common/enterprise", "services/enterprise", "directory/enterprise", "trc/enterprise", "spam-filter/enterprise", "email/enterprise", "groupware/enterprise", "registry/enterprise"]
+
+[lints]
+workspace = true

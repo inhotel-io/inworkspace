@@ -1,29 +1,36 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::blob::UploadResponse;
-use calcard::jscalendar::JSCalendarDateTime;
-use common::ipc::{CalendarAlert, PushNotification};
+use common::network::memory::MEMORY_RETRY_AFTER;
 use http_proto::{HttpResponse, JsonResponse, ToHttpResponse};
 use hyper::StatusCode;
 use jmap_proto::{
     error::request::{RateLimitPolicy, RateLimitUnit, RequestError, RequestLimitError},
     request::capability::Session,
-    response::{Response, status::PushObject},
-    types::state::State,
+    response::Response,
 };
-use types::{id::Id, type_state::DataType};
-use utils::map::vec_map::VecMap;
+use store::write::unavailable_retry_after;
 
+pub(crate) mod access;
 pub mod acl;
 pub mod auth;
+pub mod budget;
+pub mod copy;
+pub(crate) mod default_container;
+pub(crate) mod dispatch;
 pub mod event_source;
+pub(crate) mod items;
+pub mod metadata;
+pub(crate) mod notification;
+pub(crate) mod parent_ids;
 pub mod query;
 pub mod request;
 pub mod session;
+pub mod set;
 
 impl ToHttpResponse for UploadResponse {
     fn into_http_response(self) -> HttpResponse {
@@ -37,7 +44,20 @@ pub trait ToJmapHttpResponse {
 
 impl ToJmapHttpResponse for Response<'_> {
     fn into_http_response(self) -> HttpResponse {
-        JsonResponse::new(self).into_http_response()
+        match self.to_json() {
+            Ok(body) => HttpResponse::new(StatusCode::OK)
+                .with_content_type("application/json; charset=utf-8")
+                .with_text_body(body),
+            Err(err) => {
+                trc::error!(
+                    trc::ResourceEvent::Error
+                        .into_err()
+                        .details("Failed to serialize JMAP response")
+                        .reason(err)
+                );
+                RequestError::internal_server_error().into_http_response()
+            }
+        }
     }
 }
 
@@ -83,6 +103,14 @@ impl ToRequestError for trc::Error {
                 trc::JmapEvent::UnknownCapability => RequestError::unknown_capability(details),
                 trc::JmapEvent::NotJson => RequestError::not_json(details),
                 trc::JmapEvent::NotRequest => RequestError::not_request(details),
+                trc::JmapEvent::AccountNotFound => RequestError::blank(
+                    StatusCode::NOT_FOUND.as_u16(),
+                    "Account Not Found",
+                    details,
+                ),
+                trc::JmapEvent::AccountNotSupportedByMethod => {
+                    RequestError::blank(StatusCode::FORBIDDEN.as_u16(), "Forbidden", details)
+                }
                 _ => RequestError::invalid_parameters(),
             },
             trc::EventType::Limit(cause) => {
@@ -120,7 +148,15 @@ impl ToRequestError for trc::Error {
                             .with_rate_limit(policy)
                     }
                     trc::LimitEvent::Quota => RequestError::over_quota(),
+                    trc::LimitEvent::MemoryBudget => {
+                        RequestError::unavailable().with_retry_after(MEMORY_RETRY_AFTER)
+                    }
+                    // SPDX-SnippetBegin
+                    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                    // SPDX-License-Identifier: LicenseRef-SEL
+                    #[cfg(feature = "enterprise")]
                     trc::LimitEvent::TenantQuota => RequestError::tenant_over_quota(),
+                    // SPDX-SnippetEnd
                     trc::LimitEvent::BlobQuota => {
                         let mut err = RequestError::over_blob_quota(
                             total.unwrap_or(0) as usize,
@@ -169,6 +205,7 @@ impl ToRequestError for trc::Error {
                     }
                     err
                 }
+                trc::AuthEvent::Unavailable => RequestError::unavailable(),
                 _ => RequestError::unauthorized(),
             },
             trc::EventType::Security(cause) => match cause {
@@ -190,6 +227,9 @@ impl ToRequestError for trc::Error {
                     RequestError::internal_server_error()
                 }
             },
+            trc::EventType::Store(_) if let Some(retry_after) = unavailable_retry_after(self) => {
+                RequestError::unavailable().with_retry_after(retry_after)
+            }
             trc::EventType::Resource(cause) => match cause {
                 trc::ResourceEvent::NotFound => RequestError::not_found(),
                 trc::ResourceEvent::BadParameters => RequestError::blank(
@@ -205,54 +245,7 @@ impl ToRequestError for trc::Error {
     }
 }
 
-pub(crate) trait IntoPushObject {
-    fn into_push_object(self) -> PushObject;
-}
-
-pub(crate) fn notifications_into_push_objects(
-    notifications: Vec<PushNotification>,
-) -> Vec<PushObject> {
-    let mut changed: VecMap<Id, VecMap<DataType, State>> = VecMap::new();
-    let mut objects = Vec::with_capacity(notifications.len());
-    for notification in notifications {
-        match notification {
-            PushNotification::StateChange(state_change) => {
-                for type_state in state_change.types {
-                    changed
-                        .get_mut_or_insert(state_change.account_id.into())
-                        .set(type_state, (state_change.change_id).into());
-                }
-            }
-            PushNotification::CalendarAlert(calendar_alert) => {
-                objects.push(calendar_alert.into_push_object());
-            }
-            PushNotification::EmailPush(email_push) => {
-                let state_change = email_push.to_state_change();
-                for type_state in state_change.types {
-                    changed
-                        .get_mut_or_insert(state_change.account_id.into())
-                        .set(type_state, state_change.change_id.into());
-                }
-            }
-        }
-    }
-
-    if !changed.is_empty() {
-        objects.push(PushObject::StateChange { changed });
-    }
-    objects
-}
-
-impl IntoPushObject for CalendarAlert {
-    fn into_push_object(self) -> PushObject {
-        PushObject::CalendarAlert {
-            account_id: self.account_id.into(),
-            calendar_event_id: self.event_id.into(),
-            uid: self.uid,
-            recurrence_id: self
-                .recurrence_id
-                .map(|timestamp| JSCalendarDateTime::new(timestamp, true).to_rfc3339()),
-            alert_id: self.alert_id,
-        }
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/jmap/src/api/tests.rs"]
+mod tests;

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -9,8 +9,8 @@ use crate::{
     request::deserialize::DeserializeArguments,
 };
 use registry::{jmap::RegistryValue, schema::prelude::Property, types::EnumImpl};
-use std::borrow::Cow;
-use types::id::Id;
+use types::{blob::BlobId, id::Id};
+use utils::text::CowStr;
 
 #[derive(Debug)]
 pub struct Registry;
@@ -62,63 +62,13 @@ impl JmapObject for Registry {
     type ParseArguments = ();
 
     const ID_PROPERTY: Self::Property = Property::Id;
+    const SET_REFERENCE_DEPTH: usize = 5;
+    const REFERENCES_IN_STRINGS: bool = true;
 }
 
-impl JmapObjectId for Property {
-    fn as_id(&self) -> Option<Id> {
-        None
-    }
+impl JmapObjectId for Property {}
 
-    fn as_any_id(&self) -> Option<super::AnyId> {
-        None
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: super::AnyId) -> bool {
-        false
-    }
-}
-
-impl JmapObjectId for RegistryValue {
-    fn as_id(&self) -> Option<Id> {
-        if let RegistryValue::Id(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        match self {
-            RegistryValue::Id(id) => Some(AnyId::Id(*id)),
-            RegistryValue::BlobId(id) => Some(AnyId::BlobId(id.clone())),
-            _ => None,
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        if let RegistryValue::IdReference(r) = self {
-            Some(r)
-        } else {
-            None
-        }
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        match new_id {
-            AnyId::Id(id) => {
-                *self = RegistryValue::Id(id);
-            }
-            AnyId::BlobId(id) => {
-                *self = RegistryValue::BlobId(id);
-            }
-        }
-        true
-    }
-}
+jmap_object_ids!(RegistryValue { id Id blob BlobId reference IdReference });
 
 impl<'de> DeserializeArguments<'de> for RegistryFilter {
     fn deserialize_argument<A>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error>
@@ -161,7 +111,7 @@ impl<'de> DeserializeArguments<'de> for RegistryComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
 
             if let Some(property) = Property::parse(value.as_ref()) {
                 *self = RegistryComparator::Property(property);
@@ -178,12 +128,13 @@ impl<'de> DeserializeArguments<'de> for RegistryComparator {
 
 impl RegistryFilterOperator {
     pub fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
+        hashify::map!(value.as_bytes(), RegistryFilterOperator,
             b"GreaterThan" => RegistryFilterOperator::GreaterThan,
             b"GreaterThanOrEqual" => RegistryFilterOperator::GreaterThanOrEqual,
             b"LessThan" => RegistryFilterOperator::LessThan,
             b"LessThanOrEqual" => RegistryFilterOperator::LessThanOrEqual,
         )
+        .copied()
     }
 }
 

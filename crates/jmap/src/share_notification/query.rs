@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -8,7 +8,7 @@ use crate::api::query::QueryResponseBuilder;
 use common::{Server, sharing::notification::ShareNotification};
 use jmap_proto::{
     method::query::{Filter, QueryRequest, QueryResponse},
-    object::share_notification::{self, ShareNotificationFilter},
+    object::share_notification::{self, ShareNotificationComparator, ShareNotificationFilter},
     types::state::State,
 };
 use std::time::Duration;
@@ -43,22 +43,26 @@ impl ShareNotificationQuery for Server {
         let mut to_change_id = u64::MAX;
         let mut collection = None;
         let mut object_type = None;
+        let mut matches_none = false;
 
         for cond in std::mem::take(&mut request.filter) {
             match cond {
                 Filter::Property(cond) => match cond {
                     ShareNotificationFilter::After(utcdate) => {
-                        from_change_id =
-                            SnowflakeIdGenerator::from_timestamp(utcdate.timestamp() as u64)
-                                .unwrap_or(0);
+                        let after = u64::try_from(utcdate.timestamp()).map_or(0, |timestamp| {
+                            SnowflakeIdGenerator::from_timestamp(timestamp).unwrap_or(u64::MAX)
+                        });
+                        from_change_id = from_change_id.max(after);
                     }
                     ShareNotificationFilter::Before(utcdate) => {
-                        to_change_id =
-                            SnowflakeIdGenerator::from_timestamp(utcdate.timestamp() as u64)
-                                .unwrap_or(u64::MAX);
+                        let before = u64::try_from(utcdate.timestamp()).map_or(0, |timestamp| {
+                            SnowflakeIdGenerator::from_timestamp(timestamp).unwrap_or(u64::MAX)
+                        });
+                        to_change_id = to_change_id.min(before);
                     }
                     ShareNotificationFilter::ObjectType(typ) => {
                         collection = Collection::try_from(typ).ok();
+                        matches_none |= collection.is_none();
                     }
                     ShareNotificationFilter::ObjectAccountId(id) => {
                         object_type = Some(id.document_id());
@@ -73,6 +77,30 @@ impl ShareNotificationQuery for Server {
                         .details("Logical operators are not supported"));
                 }
             }
+        }
+
+        let mut is_ascending = false;
+        for comparator in request.sort.take().unwrap_or_default() {
+            match comparator.property {
+                ShareNotificationComparator::Created => {
+                    is_ascending = comparator.is_ascending;
+                }
+                ShareNotificationComparator::_T(unsupported) => {
+                    return Err(trc::JmapEvent::UnsupportedSort
+                        .into_err()
+                        .details(unsupported));
+                }
+            }
+        }
+
+        if matches_none || from_change_id >= to_change_id {
+            return QueryResponseBuilder::new(
+                0,
+                self.core.jmap.query_max_results,
+                State::Initial,
+                &request,
+            )
+            .build();
         }
 
         let mut results = Vec::new();
@@ -90,7 +118,7 @@ impl ShareNotificationQuery for Server {
                         change_id: to_change_id,
                     },
                 )
-                .descending(),
+                .set_ascending(is_ascending),
                 |key, value| {
                     let change_id = key.deserialize_be_u64(key.len() - U64_LEN)?;
 

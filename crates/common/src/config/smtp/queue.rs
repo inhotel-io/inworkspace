@@ -1,33 +1,35 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use super::*;
 use crate::{
-    config::server::ServerProtocol,
+    TlsConnectors,
+    config::{server::ServerProtocol, smtp::oauth::RelayAuth},
     expr::{
         if_block::{BootstrapExprExt, IfBlock},
         *,
     },
 };
 use ahash::AHashMap;
-use directory::Credentials;
 use mail_auth::IpLookupStrategy;
 use registry::schema::{
-    enums::{self, ExpressionConstant, ExpressionVariable, MtaRequiredOrOptional},
+    enums::{self, ExpressionVariable, MtaRequiredOrOptional},
     prelude::ObjectType,
     structs::{
         DsnReportSettings, MtaConnectionStrategy, MtaDeliveryExpiration, MtaDeliverySchedule,
         MtaDeliveryScheduleIntervalsOrDefault, MtaInboundThrottle, MtaOutboundStrategy,
         MtaOutboundThrottle, MtaQueueQuota, MtaRoute, MtaTlsStrategy, MtaVirtualQueue,
+        TlsClientSettings,
     },
 };
 use std::{
     fmt::Display,
     hash::{Hash, Hasher},
     net::IpAddr,
+    sync::Arc,
     time::Duration,
 };
 
@@ -171,7 +173,7 @@ pub struct QueueQuotas {
 #[derive(Clone)]
 pub struct QueueQuota {
     pub id: ObjectId,
-    pub expr: Expression,
+    pub expr: IfBlock,
     pub keys: u16,
     pub size: Option<u64>,
     pub messages: Option<u64>,
@@ -182,9 +184,41 @@ pub struct RelayConfig {
     pub address: HostOrIp<Box<str>, IpStr>,
     pub port: u16,
     pub protocol: ServerProtocol,
-    pub auth: Option<Credentials>,
+    pub auth: Option<RelayAuth>,
     pub tls_implicit: bool,
     pub tls_allow_invalid_certs: bool,
+    pub tls_connectors: RelayTlsConnectors,
+}
+
+#[derive(Clone)]
+pub enum RelayTlsConnectors {
+    Default,
+    Custom(Arc<TlsConnectors>),
+    Invalid(Arc<str>),
+}
+
+impl PartialEq for RelayTlsConnectors {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (RelayTlsConnectors::Default, RelayTlsConnectors::Default) => true,
+            (RelayTlsConnectors::Custom(a), RelayTlsConnectors::Custom(b)) => Arc::ptr_eq(a, b),
+            (RelayTlsConnectors::Invalid(a), RelayTlsConnectors::Invalid(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for RelayTlsConnectors {}
+
+impl Hash for RelayTlsConnectors {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            RelayTlsConnectors::Default => {}
+            RelayTlsConnectors::Custom(connectors) => Arc::as_ptr(connectors).hash(state),
+            RelayTlsConnectors::Invalid(reason) => reason.hash(state),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -322,9 +356,9 @@ impl QueueConfig {
             let mut source_ipv4 = Vec::new();
             let mut source_ipv6 = Vec::new();
 
-            for ip_host in obj.object.source_ips {
+            for ip_host in obj.object.local_ips {
                 let ip_host = IpAndHost {
-                    ip: ip_host.source_ip.into_inner(),
+                    ip: ip_host.local_ip.into_inner(),
                     host: ip_host.ehlo_hostname,
                 };
                 if ip_host.ip.is_ipv4() {
@@ -369,39 +403,48 @@ impl QueueConfig {
                     );
                 }
                 MtaRoute::Relay(route) => {
-                    let secret = route
-                        .auth_secret
-                        .secret()
-                        .await
-                        .map_err(|err| {
-                            bp.build_error(obj.id, err);
-                        })
-                        .unwrap_or_default();
+                    let auth = match Box::pin(RelayAuth::parse(route.auth)).await {
+                        Ok(auth) => auth,
+                        Err(err) => {
+                            bp.build_error(obj.id, err.as_str());
+                            Some(RelayAuth::invalid(err))
+                        }
+                    };
+                    let tls_connectors = match &route.tls_settings {
+                        TlsClientSettings::Default => RelayTlsConnectors::Default,
+                        settings => match settings
+                            .material()
+                            .await
+                            .and_then(|material| TlsConnectors::from_material(&material))
+                        {
+                            Ok(connectors) => RelayTlsConnectors::Custom(Arc::new(connectors)),
+                            Err(err) => {
+                                let reason = format!("Invalid TLS settings: {err}");
+                                bp.build_error(obj.id, reason.as_str());
+                                RelayTlsConnectors::Invalid(reason.into())
+                            }
+                        },
+                    };
                     queue.routing_strategy.insert(
                         route.name,
                         RoutingStrategy::Relay(RelayConfig {
-                            address: if let Ok(ip) = route.address.parse() {
+                            address: if let Ok(ip) = route.host.parse() {
                                 HostOrIp::Ip(IpStr {
                                     ip,
-                                    ip_str: route.address.into(),
+                                    ip_str: route.host.into(),
                                 })
                             } else {
-                                HostOrIp::Host(route.address.into())
+                                HostOrIp::Host(route.host.into())
                             },
                             port: route.port as u16,
                             protocol: match route.protocol {
                                 enums::MtaProtocol::Smtp => ServerProtocol::Smtp,
                                 enums::MtaProtocol::Lmtp => ServerProtocol::Lmtp,
                             },
-                            auth: route.auth_username.zip(secret).map(|(user, secret)| {
-                                Credentials::Basic {
-                                    username: user,
-                                    secret: secret.into_owned(),
-                                    mfa_token: None,
-                                }
-                            }),
+                            auth,
                             tls_implicit: route.implicit_tls,
                             tls_allow_invalid_certs: route.allow_invalid_certs,
+                            tls_connectors,
                         }),
                     );
                 }
@@ -454,7 +497,7 @@ impl QueueRateLimiters {
             }
 
             let limiter = QueueRateLimiter {
-                expr: bp.compile_expr(obj.id, &obj.object.ctx_match_()).default,
+                expr: bp.compile_expr(obj.id, &obj.object.ctx_match_()),
                 id: obj.id,
                 keys: obj
                     .object
@@ -476,7 +519,7 @@ impl QueueRateLimiters {
             };
 
             if (limiter.keys & (THROTTLE_RCPT | THROTTLE_RCPT_DOMAIN)) != 0
-                || limiter.expr.items().iter().any(|c| {
+                || limiter.expr.all_items().any(|c| {
                     matches!(
                         c,
                         ExpressionItem::Variable(
@@ -492,7 +535,7 @@ impl QueueRateLimiters {
                     | THROTTLE_HELO_DOMAIN
                     | THROTTLE_AUTH_AS))
                 != 0
-                || limiter.expr.items().iter().any(|c| {
+                || limiter.expr.all_items().any(|c| {
                     matches!(
                         c,
                         ExpressionItem::Variable(
@@ -523,7 +566,7 @@ impl QueueRateLimiters {
             }
 
             let limiter = QueueRateLimiter {
-                expr: bp.compile_expr(obj.id, &obj.object.ctx_match_()).default,
+                expr: bp.compile_expr(obj.id, &obj.object.ctx_match_()),
                 id: obj.id,
                 keys: obj
                     .object
@@ -541,7 +584,7 @@ impl QueueRateLimiters {
                 rate: obj.object.rate,
             };
             if (limiter.keys & (THROTTLE_MX | THROTTLE_REMOTE_IP | THROTTLE_LOCAL_IP)) != 0
-                || limiter.expr.items().iter().any(|c| {
+                || limiter.expr.all_items().any(|c| {
                     matches!(
                         c,
                         ExpressionItem::Variable(
@@ -556,8 +599,7 @@ impl QueueRateLimiters {
             } else if (limiter.keys & (THROTTLE_RCPT_DOMAIN)) != 0
                 || limiter
                     .expr
-                    .items()
-                    .iter()
+                    .all_items()
                     .any(|c| matches!(c, ExpressionItem::Variable(ExpressionVariable::RcptDomain)))
             {
                 throttle.rcpt.push(limiter);
@@ -584,7 +626,7 @@ impl QueueQuotas {
             }
 
             let quota = QueueQuota {
-                expr: bp.compile_expr(obj.id, &obj.object.ctx_match_()).default,
+                expr: bp.compile_expr(obj.id, &obj.object.ctx_match_()),
                 id: obj.id,
                 keys: obj
                     .object
@@ -604,16 +646,14 @@ impl QueueQuotas {
             if (quota.keys & THROTTLE_RCPT) != 0
                 || quota
                     .expr
-                    .items()
-                    .iter()
+                    .all_items()
                     .any(|c| matches!(c, ExpressionItem::Variable(ExpressionVariable::Rcpt)))
             {
                 capacities.rcpt.push(quota);
             } else if (quota.keys & THROTTLE_RCPT_DOMAIN) != 0
                 || quota
                     .expr
-                    .items()
-                    .iter()
+                    .all_items()
                     .any(|c| matches!(c, ExpressionItem::Variable(ExpressionVariable::RcptDomain)))
             {
                 capacities.rcpt_domain.push(quota);
@@ -626,46 +666,6 @@ impl QueueQuotas {
     }
 }
 
-impl<'x> TryFrom<Variable<'x>> for RequireOptional {
-    type Error = ();
-
-    fn try_from(value: Variable<'x>) -> Result<Self, Self::Error> {
-        match value {
-            Variable::Constant(ExpressionConstant::Optional) => Ok(RequireOptional::Optional),
-            Variable::Constant(ExpressionConstant::Require) => Ok(RequireOptional::Require),
-            Variable::Constant(ExpressionConstant::Disable) => Ok(RequireOptional::Disable),
-            _ => Err(()),
-        }
-    }
-}
-
-impl<'x> TryFrom<Variable<'x>> for IpLookupStrategy {
-    type Error = ();
-
-    fn try_from(value: Variable<'x>) -> Result<Self, Self::Error> {
-        match value {
-            Variable::Constant(value) => match value {
-                ExpressionConstant::Ipv4Only => Ok(IpLookupStrategy::Ipv4Only),
-                ExpressionConstant::Ipv6Only => Ok(IpLookupStrategy::Ipv6Only),
-                ExpressionConstant::Ipv6ThenIpv4 => Ok(IpLookupStrategy::Ipv6thenIpv4),
-                ExpressionConstant::Ipv4ThenIpv6 => Ok(IpLookupStrategy::Ipv4thenIpv6),
-                _ => Err(()),
-            },
-            Variable::String(value) => {
-                match value.as_str() {
-                    "ipv4_only" => Ok(IpLookupStrategy::Ipv4Only),
-                    "ipv6_only" => Ok(IpLookupStrategy::Ipv6Only),
-                    //"ipv4_and_ipv6" => IpLookupStrategy::Ipv4AndIpv6,
-                    "ipv6_then_ipv4" => Ok(IpLookupStrategy::Ipv6thenIpv4),
-                    "ipv4_then_ipv6" => Ok(IpLookupStrategy::Ipv4thenIpv6),
-                    _ => Err(()),
-                }
-            }
-            _ => Err(()),
-        }
-    }
-}
-
 impl std::fmt::Debug for RelayConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RelayConfig")
@@ -674,6 +674,14 @@ impl std::fmt::Debug for RelayConfig {
             .field("protocol", &self.protocol)
             .field("tls_implicit", &self.tls_implicit)
             .field("tls_allow_invalid_certs", &self.tls_allow_invalid_certs)
+            .field(
+                "tls_connectors",
+                &match &self.tls_connectors {
+                    RelayTlsConnectors::Default => "default",
+                    RelayTlsConnectors::Custom(_) => "custom",
+                    RelayTlsConnectors::Invalid(_) => "invalid",
+                },
+            )
             .finish()
     }
 }
@@ -714,10 +722,13 @@ impl TlsStrategy {
     }
 
     #[inline(always)]
-    pub fn is_tls_required(&self) -> bool {
+    pub fn is_start_tls_required(&self) -> bool {
         matches!(self.tls, RequireOptional::Require)
-            || self.is_dane_required()
-            || self.is_mta_sts_required()
+    }
+
+    #[inline(always)]
+    pub fn is_tls_required(&self) -> bool {
+        self.is_start_tls_required() || self.is_dane_required() || self.is_mta_sts_required()
     }
 }
 
@@ -782,6 +793,12 @@ impl ArchivedQueueName {
 impl Default for QueueName {
     fn default() -> Self {
         DEFAULT_QUEUE_NAME
+    }
+}
+
+impl From<[u8; 8]> for QueueName {
+    fn from(name: [u8; 8]) -> Self {
+        QueueName(name)
     }
 }
 

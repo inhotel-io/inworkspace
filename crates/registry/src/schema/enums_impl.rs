@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -10,17 +10,21 @@ use crate::schema::prelude::*;
 
 impl EnumImpl for AccountType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            AccountType,
             b"User" => AccountType::User,
             b"Group" => AccountType::Group,
+            b"Resource" => AccountType::Resource,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
             AccountType::User => "User",
             AccountType::Group => "Group",
+            AccountType::Resource => "Resource",
         }
     }
 
@@ -32,11 +36,12 @@ impl EnumImpl for AccountType {
         match id {
             0 => Some(AccountType::User),
             1 => Some(AccountType::Group),
+            2 => Some(AccountType::Resource),
             _ => None,
         }
     }
 
-    const COUNT: usize = 2;
+    const COUNT: usize = 3;
 }
 
 impl serde::Serialize for AccountType {
@@ -60,13 +65,15 @@ impl<'de> serde::Deserialize<'de> for AccountType {
 
 impl EnumImpl for AcmeChallengeType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            AcmeChallengeType,
             b"TlsAlpn01" => AcmeChallengeType::TlsAlpn01,
             b"DnsPersist01" => AcmeChallengeType::DnsPersist01,
             b"Dns01" => AcmeChallengeType::Dns01,
             b"Http01" => AcmeChallengeType::Http01,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -116,13 +123,15 @@ impl<'de> serde::Deserialize<'de> for AcmeChallengeType {
 
 impl EnumImpl for AcmeRenewBefore {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            AcmeRenewBefore,
             b"R12" => AcmeRenewBefore::R12,
             b"R23" => AcmeRenewBefore::R23,
             b"R34" => AcmeRenewBefore::R34,
             b"R45" => AcmeRenewBefore::R45,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -172,8 +181,9 @@ impl<'de> serde::Deserialize<'de> for AcmeRenewBefore {
 
 impl EnumImpl for ActionType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ActionType,
             b"ReloadSettings" => ActionType::ReloadSettings,
             b"ReloadTlsCertificates" => ActionType::ReloadTlsCertificates,
             b"ReloadLookupStores" => ActionType::ReloadLookupStores,
@@ -186,6 +196,7 @@ impl EnumImpl for ActionType {
             b"PauseMtaQueue" => ActionType::PauseMtaQueue,
             b"ResumeMtaQueue" => ActionType::ResumeMtaQueue,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -247,19 +258,31 @@ impl<'de> serde::Deserialize<'de> for ActionType {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for AiModelType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
-            b"Chat" => AiModelType::Chat,
-            b"Text" => AiModelType::Text,
+            AiModelType,
+            b"OpenAi" => AiModelType::OpenAi,
+            b"Anthropic" => AiModelType::Anthropic,
+            b"Gemini" => AiModelType::Gemini,
+            b"Ollama" => AiModelType::Ollama,
+            b"TypeSafe" => AiModelType::TypeSafe,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
-            AiModelType::Chat => "Chat",
-            AiModelType::Text => "Text",
+            AiModelType::OpenAi => "OpenAi",
+            AiModelType::Anthropic => "Anthropic",
+            AiModelType::Gemini => "Gemini",
+            AiModelType::Ollama => "Ollama",
+            AiModelType::TypeSafe => "TypeSafe",
         }
     }
 
@@ -269,15 +292,19 @@ impl EnumImpl for AiModelType {
 
     fn from_id(id: u16) -> Option<Self> {
         match id {
-            0 => Some(AiModelType::Chat),
-            1 => Some(AiModelType::Text),
+            0 => Some(AiModelType::OpenAi),
+            1 => Some(AiModelType::Anthropic),
+            2 => Some(AiModelType::Gemini),
+            3 => Some(AiModelType::Ollama),
+            4 => Some(AiModelType::TypeSafe),
             _ => None,
         }
     }
 
-    const COUNT: usize = 2;
+    const COUNT: usize = 5;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for AiModelType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -287,6 +314,7 @@ impl serde::Serialize for AiModelType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for AiModelType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -297,19 +325,28 @@ impl<'de> serde::Deserialize<'de> for AiModelType {
     }
 }
 
-impl EnumImpl for AlertEmailType {
+#[cfg(feature = "enterprise")]
+impl EnumImpl for AiOpenAiProfile {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
-            b"Disabled" => AlertEmailType::Disabled,
-            b"Enabled" => AlertEmailType::Enabled,
+            AiOpenAiProfile,
+            b"OpenAi" => AiOpenAiProfile::OpenAi,
+            b"Azure" => AiOpenAiProfile::Azure,
+            b"Vllm" => AiOpenAiProfile::Vllm,
+            b"LlamaCpp" => AiOpenAiProfile::LlamaCpp,
+            b"Generic" => AiOpenAiProfile::Generic,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
-            AlertEmailType::Disabled => "Disabled",
-            AlertEmailType::Enabled => "Enabled",
+            AiOpenAiProfile::OpenAi => "OpenAi",
+            AiOpenAiProfile::Azure => "Azure",
+            AiOpenAiProfile::Vllm => "Vllm",
+            AiOpenAiProfile::LlamaCpp => "LlamaCpp",
+            AiOpenAiProfile::Generic => "Generic",
         }
     }
 
@@ -319,16 +356,20 @@ impl EnumImpl for AlertEmailType {
 
     fn from_id(id: u16) -> Option<Self> {
         match id {
-            0 => Some(AlertEmailType::Disabled),
-            1 => Some(AlertEmailType::Enabled),
+            0 => Some(AiOpenAiProfile::OpenAi),
+            1 => Some(AiOpenAiProfile::Azure),
+            2 => Some(AiOpenAiProfile::Vllm),
+            3 => Some(AiOpenAiProfile::LlamaCpp),
+            4 => Some(AiOpenAiProfile::Generic),
             _ => None,
         }
     }
 
-    const COUNT: usize = 2;
+    const COUNT: usize = 5;
 }
 
-impl serde::Serialize for AlertEmailType {
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for AiOpenAiProfile {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -337,7 +378,8 @@ impl serde::Serialize for AlertEmailType {
     }
 }
 
-impl<'de> serde::Deserialize<'de> for AlertEmailType {
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for AiOpenAiProfile {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -347,13 +389,162 @@ impl<'de> serde::Deserialize<'de> for AlertEmailType {
     }
 }
 
+#[cfg(feature = "enterprise")]
+impl EnumImpl for AiReasoning {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            AiReasoning,
+            b"Default" => AiReasoning::Default,
+            b"Off" => AiReasoning::Off,
+            b"Low" => AiReasoning::Low,
+            b"Medium" => AiReasoning::Medium,
+            b"High" => AiReasoning::High,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            AiReasoning::Default => "Default",
+            AiReasoning::Off => "Off",
+            AiReasoning::Low => "Low",
+            AiReasoning::Medium => "Medium",
+            AiReasoning::High => "High",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(AiReasoning::Default),
+            1 => Some(AiReasoning::Off),
+            2 => Some(AiReasoning::Low),
+            3 => Some(AiReasoning::Medium),
+            4 => Some(AiReasoning::High),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for AiReasoning {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for AiReasoning {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for AlertChannelType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            AlertChannelType,
+            b"Disabled" => AlertChannelType::Disabled,
+            b"Email" => AlertChannelType::Email,
+            b"Sms" => AlertChannelType::Sms,
+            b"Telegram" => AlertChannelType::Telegram,
+            b"Matrix" => AlertChannelType::Matrix,
+            b"Webhook" => AlertChannelType::Webhook,
+            b"Ntfy" => AlertChannelType::Ntfy,
+            b"Gotify" => AlertChannelType::Gotify,
+            b"PagerDuty" => AlertChannelType::PagerDuty,
+            b"WhatsApp" => AlertChannelType::WhatsApp,
+            b"Slack" => AlertChannelType::Slack,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            AlertChannelType::Disabled => "Disabled",
+            AlertChannelType::Email => "Email",
+            AlertChannelType::Sms => "Sms",
+            AlertChannelType::Telegram => "Telegram",
+            AlertChannelType::Matrix => "Matrix",
+            AlertChannelType::Webhook => "Webhook",
+            AlertChannelType::Ntfy => "Ntfy",
+            AlertChannelType::Gotify => "Gotify",
+            AlertChannelType::PagerDuty => "PagerDuty",
+            AlertChannelType::WhatsApp => "WhatsApp",
+            AlertChannelType::Slack => "Slack",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(AlertChannelType::Disabled),
+            1 => Some(AlertChannelType::Email),
+            2 => Some(AlertChannelType::Sms),
+            3 => Some(AlertChannelType::Telegram),
+            4 => Some(AlertChannelType::Matrix),
+            5 => Some(AlertChannelType::Webhook),
+            6 => Some(AlertChannelType::Ntfy),
+            7 => Some(AlertChannelType::Gotify),
+            8 => Some(AlertChannelType::PagerDuty),
+            9 => Some(AlertChannelType::WhatsApp),
+            10 => Some(AlertChannelType::Slack),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 11;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for AlertChannelType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for AlertChannelType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
 impl EnumImpl for AlertEventType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            AlertEventType,
             b"Disabled" => AlertEventType::Disabled,
             b"Enabled" => AlertEventType::Enabled,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -378,6 +569,7 @@ impl EnumImpl for AlertEventType {
     const COUNT: usize = 2;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for AlertEventType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -387,6 +579,7 @@ impl serde::Serialize for AlertEventType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for AlertEventType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -397,13 +590,141 @@ impl<'de> serde::Deserialize<'de> for AlertEventType {
     }
 }
 
+#[cfg(feature = "enterprise")]
+impl EnumImpl for AlertSeverity {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            AlertSeverity,
+            b"info" => AlertSeverity::Info,
+            b"warning" => AlertSeverity::Warning,
+            b"error" => AlertSeverity::Error,
+            b"critical" => AlertSeverity::Critical,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            AlertSeverity::Info => "info",
+            AlertSeverity::Warning => "warning",
+            AlertSeverity::Error => "error",
+            AlertSeverity::Critical => "critical",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(AlertSeverity::Info),
+            1 => Some(AlertSeverity::Warning),
+            2 => Some(AlertSeverity::Error),
+            3 => Some(AlertSeverity::Critical),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for AlertSeverity {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for AlertSeverity {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for AlertWebhookFormat {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            AlertWebhookFormat,
+            b"slack" => AlertWebhookFormat::Slack,
+            b"discord" => AlertWebhookFormat::Discord,
+            b"teams" => AlertWebhookFormat::Teams,
+            b"googleChat" => AlertWebhookFormat::GoogleChat,
+            b"json" => AlertWebhookFormat::Json,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            AlertWebhookFormat::Slack => "slack",
+            AlertWebhookFormat::Discord => "discord",
+            AlertWebhookFormat::Teams => "teams",
+            AlertWebhookFormat::GoogleChat => "googleChat",
+            AlertWebhookFormat::Json => "json",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(AlertWebhookFormat::Slack),
+            1 => Some(AlertWebhookFormat::Discord),
+            2 => Some(AlertWebhookFormat::Teams),
+            3 => Some(AlertWebhookFormat::GoogleChat),
+            4 => Some(AlertWebhookFormat::Json),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for AlertWebhookFormat {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for AlertWebhookFormat {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
 impl EnumImpl for ArchivedItemStatus {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ArchivedItemStatus,
             b"archived" => ArchivedItemStatus::Archived,
             b"requestRestore" => ArchivedItemStatus::RequestRestore,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -428,6 +749,7 @@ impl EnumImpl for ArchivedItemStatus {
     const COUNT: usize = 2;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for ArchivedItemStatus {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -437,6 +759,7 @@ impl serde::Serialize for ArchivedItemStatus {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for ArchivedItemStatus {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -447,16 +770,19 @@ impl<'de> serde::Deserialize<'de> for ArchivedItemStatus {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl EnumImpl for ArchivedItemType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ArchivedItemType,
             b"Email" => ArchivedItemType::Email,
             b"FileNode" => ArchivedItemType::FileNode,
             b"CalendarEvent" => ArchivedItemType::CalendarEvent,
             b"ContactCard" => ArchivedItemType::ContactCard,
             b"SieveScript" => ArchivedItemType::SieveScript,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -487,6 +813,7 @@ impl EnumImpl for ArchivedItemType {
     const COUNT: usize = 5;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for ArchivedItemType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -496,6 +823,7 @@ impl serde::Serialize for ArchivedItemType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for ArchivedItemType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -506,10 +834,12 @@ impl<'de> serde::Deserialize<'de> for ArchivedItemType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for ArfAuthFailureType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ArfAuthFailureType,
             b"adsp" => ArfAuthFailureType::Adsp,
             b"bodyHash" => ArfAuthFailureType::BodyHash,
             b"revoked" => ArfAuthFailureType::Revoked,
@@ -518,6 +848,7 @@ impl EnumImpl for ArfAuthFailureType {
             b"dmarc" => ArfAuthFailureType::Dmarc,
             b"unspecified" => ArfAuthFailureType::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -573,8 +904,9 @@ impl<'de> serde::Deserialize<'de> for ArfAuthFailureType {
 
 impl EnumImpl for ArfDeliveryResult {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ArfDeliveryResult,
             b"delivered" => ArfDeliveryResult::Delivered,
             b"spam" => ArfDeliveryResult::Spam,
             b"policy" => ArfDeliveryResult::Policy,
@@ -582,6 +914,7 @@ impl EnumImpl for ArfDeliveryResult {
             b"other" => ArfDeliveryResult::Other,
             b"unspecified" => ArfDeliveryResult::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -635,8 +968,9 @@ impl<'de> serde::Deserialize<'de> for ArfDeliveryResult {
 
 impl EnumImpl for ArfFeedbackType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ArfFeedbackType,
             b"abuse" => ArfFeedbackType::Abuse,
             b"authFailure" => ArfFeedbackType::AuthFailure,
             b"fraud" => ArfFeedbackType::Fraud,
@@ -644,6 +978,7 @@ impl EnumImpl for ArfFeedbackType {
             b"virus" => ArfFeedbackType::Virus,
             b"other" => ArfFeedbackType::Other,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -697,14 +1032,16 @@ impl<'de> serde::Deserialize<'de> for ArfFeedbackType {
 
 impl EnumImpl for ArfIdentityAlignment {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ArfIdentityAlignment,
             b"none" => ArfIdentityAlignment::None,
             b"spf" => ArfIdentityAlignment::Spf,
             b"dkim" => ArfIdentityAlignment::Dkim,
             b"dkimSpf" => ArfIdentityAlignment::DkimSpf,
             b"unspecified" => ArfIdentityAlignment::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -756,12 +1093,14 @@ impl<'de> serde::Deserialize<'de> for ArfIdentityAlignment {
 
 impl EnumImpl for AsnType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            AsnType,
             b"Disabled" => AsnType::Disabled,
             b"Resource" => AsnType::Resource,
             b"Dns" => AsnType::Dns,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -807,14 +1146,77 @@ impl<'de> serde::Deserialize<'de> for AsnType {
     }
 }
 
+impl EnumImpl for AzureAuthType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            AzureAuthType,
+            b"SharedKey" => AzureAuthType::SharedKey,
+            b"SasToken" => AzureAuthType::SasToken,
+            b"ClientSecret" => AzureAuthType::ClientSecret,
+            b"ManagedIdentity" => AzureAuthType::ManagedIdentity,
+            b"WorkloadIdentity" => AzureAuthType::WorkloadIdentity,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            AzureAuthType::SharedKey => "SharedKey",
+            AzureAuthType::SasToken => "SasToken",
+            AzureAuthType::ClientSecret => "ClientSecret",
+            AzureAuthType::ManagedIdentity => "ManagedIdentity",
+            AzureAuthType::WorkloadIdentity => "WorkloadIdentity",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(AzureAuthType::SharedKey),
+            1 => Some(AzureAuthType::SasToken),
+            2 => Some(AzureAuthType::ClientSecret),
+            3 => Some(AzureAuthType::ManagedIdentity),
+            4 => Some(AzureAuthType::WorkloadIdentity),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for AzureAuthType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AzureAuthType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for AzureEnvironment {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            AzureEnvironment,
             b"public" => AzureEnvironment::Public,
             b"china" => AzureEnvironment::China,
             b"us-government" => AzureEnvironment::UsGovernment,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -860,10 +1262,125 @@ impl<'de> serde::Deserialize<'de> for AzureEnvironment {
     }
 }
 
+impl EnumImpl for BackupTargetType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BackupTargetType,
+            b"Disabled" => BackupTargetType::Disabled,
+            b"FileSystem" => BackupTargetType::FileSystem,
+            b"S3" => BackupTargetType::S3,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BackupTargetType::Disabled => "Disabled",
+            BackupTargetType::FileSystem => "FileSystem",
+            BackupTargetType::S3 => "S3",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BackupTargetType::Disabled),
+            1 => Some(BackupTargetType::FileSystem),
+            2 => Some(BackupTargetType::S3),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for BackupTargetType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BackupTargetType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BackupVerifyMode {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BackupVerifyMode,
+            b"none" => BackupVerifyMode::None,
+            b"size" => BackupVerifyMode::Size,
+            b"full" => BackupVerifyMode::Full,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BackupVerifyMode::None => "none",
+            BackupVerifyMode::Size => "size",
+            BackupVerifyMode::Full => "full",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BackupVerifyMode::None),
+            1 => Some(BackupVerifyMode::Size),
+            2 => Some(BackupVerifyMode::Full),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for BackupVerifyMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BackupVerifyMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for BlobStoreBaseType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            BlobStoreBaseType,
             b"S3" => BlobStoreBaseType::S3,
             b"Azure" => BlobStoreBaseType::Azure,
             b"FileSystem" => BlobStoreBaseType::FileSystem,
@@ -871,6 +1388,7 @@ impl EnumImpl for BlobStoreBaseType {
             b"PostgreSql" => BlobStoreBaseType::PostgreSql,
             b"MySql" => BlobStoreBaseType::MySql,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -903,6 +1421,7 @@ impl EnumImpl for BlobStoreBaseType {
     const COUNT: usize = 6;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for BlobStoreBaseType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -912,6 +1431,7 @@ impl serde::Serialize for BlobStoreBaseType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for BlobStoreBaseType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -922,10 +1442,16 @@ impl<'de> serde::Deserialize<'de> for BlobStoreBaseType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for BlobStoreType {
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            BlobStoreType,
             b"Default" => BlobStoreType::Default,
             b"Sharded" => BlobStoreType::Sharded,
             b"S3" => BlobStoreType::S3,
@@ -934,19 +1460,49 @@ impl EnumImpl for BlobStoreType {
             b"FoundationDb" => BlobStoreType::FoundationDb,
             b"PostgreSql" => BlobStoreType::PostgreSql,
             b"MySql" => BlobStoreType::MySql,
+            b"Mirrored" => BlobStoreType::Mirrored,
         }
+        .copied()
+    }
+
+    // SPDX-SnippetEnd
+    #[cfg(not(feature = "enterprise"))]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BlobStoreType,
+            b"Default" => BlobStoreType::Default,
+            b"S3" => BlobStoreType::S3,
+            b"Azure" => BlobStoreType::Azure,
+            b"FileSystem" => BlobStoreType::FileSystem,
+            b"FoundationDb" => BlobStoreType::FoundationDb,
+            b"PostgreSql" => BlobStoreType::PostgreSql,
+            b"MySql" => BlobStoreType::MySql,
+        }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
             BlobStoreType::Default => "Default",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             BlobStoreType::Sharded => "Sharded",
+            // SPDX-SnippetEnd
             BlobStoreType::S3 => "S3",
             BlobStoreType::Azure => "Azure",
             BlobStoreType::FileSystem => "FileSystem",
             BlobStoreType::FoundationDb => "FoundationDb",
             BlobStoreType::PostgreSql => "PostgreSql",
             BlobStoreType::MySql => "MySql",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            BlobStoreType::Mirrored => "Mirrored",
+            // SPDX-SnippetEnd
         }
     }
 
@@ -957,18 +1513,29 @@ impl EnumImpl for BlobStoreType {
     fn from_id(id: u16) -> Option<Self> {
         match id {
             0 => Some(BlobStoreType::Default),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             1 => Some(BlobStoreType::Sharded),
+            // SPDX-SnippetEnd
             2 => Some(BlobStoreType::S3),
             3 => Some(BlobStoreType::Azure),
             4 => Some(BlobStoreType::FileSystem),
             5 => Some(BlobStoreType::FoundationDb),
             6 => Some(BlobStoreType::PostgreSql),
             7 => Some(BlobStoreType::MySql),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            8 => Some(BlobStoreType::Mirrored),
+            // SPDX-SnippetEnd
             _ => None,
         }
     }
 
-    const COUNT: usize = 8;
+    const COUNT: usize = 9;
 }
 
 impl serde::Serialize for BlobStoreType {
@@ -990,10 +1557,76 @@ impl<'de> serde::Deserialize<'de> for BlobStoreType {
     }
 }
 
+impl EnumImpl for BlobSwapStoreType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BlobSwapStoreType,
+            b"Default" => BlobSwapStoreType::Default,
+            b"S3" => BlobSwapStoreType::S3,
+            b"Azure" => BlobSwapStoreType::Azure,
+            b"FoundationDb" => BlobSwapStoreType::FoundationDb,
+            b"PostgreSql" => BlobSwapStoreType::PostgreSql,
+            b"MySql" => BlobSwapStoreType::MySql,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BlobSwapStoreType::Default => "Default",
+            BlobSwapStoreType::S3 => "S3",
+            BlobSwapStoreType::Azure => "Azure",
+            BlobSwapStoreType::FoundationDb => "FoundationDb",
+            BlobSwapStoreType::PostgreSql => "PostgreSql",
+            BlobSwapStoreType::MySql => "MySql",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BlobSwapStoreType::Default),
+            1 => Some(BlobSwapStoreType::S3),
+            2 => Some(BlobSwapStoreType::Azure),
+            4 => Some(BlobSwapStoreType::FoundationDb),
+            5 => Some(BlobSwapStoreType::PostgreSql),
+            6 => Some(BlobSwapStoreType::MySql),
+            3 => Some(BlobSwapStoreType::Default),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 7;
+}
+
+impl serde::Serialize for BlobSwapStoreType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BlobSwapStoreType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for BlockReason {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            BlockReason,
             b"rcptToFailure" => BlockReason::RcptToFailure,
             b"authFailure" => BlockReason::AuthFailure,
             b"loitering" => BlockReason::Loitering,
@@ -1001,6 +1634,7 @@ impl EnumImpl for BlockReason {
             b"manual" => BlockReason::Manual,
             b"other" => BlockReason::Other,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1052,13 +1686,1386 @@ impl<'de> serde::Deserialize<'de> for BlockReason {
     }
 }
 
+impl EnumImpl for BookingActor {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingActor,
+            b"booker" => BookingActor::Booker,
+            b"host" => BookingActor::Host,
+            b"admin" => BookingActor::Admin,
+            b"system" => BookingActor::System,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingActor::Booker => "booker",
+            BookingActor::Host => "host",
+            BookingActor::Admin => "admin",
+            BookingActor::System => "system",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingActor::Booker),
+            1 => Some(BookingActor::Host),
+            2 => Some(BookingActor::Admin),
+            3 => Some(BookingActor::System),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for BookingActor {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingActor {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingAudience {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingAudience,
+            b"anyone" => BookingAudience::Anyone,
+            b"signedIn" => BookingAudience::SignedIn,
+            b"organization" => BookingAudience::Organization,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingAudience::Anyone => "anyone",
+            BookingAudience::SignedIn => "signedIn",
+            BookingAudience::Organization => "organization",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingAudience::Anyone),
+            1 => Some(BookingAudience::SignedIn),
+            2 => Some(BookingAudience::Organization),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for BookingAudience {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingAudience {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingCancelReason {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingCancelReason,
+            b"scheduleConflict" => BookingCancelReason::ScheduleConflict,
+            b"notNeeded" => BookingCancelReason::NotNeeded,
+            b"wentElsewhere" => BookingCancelReason::WentElsewhere,
+            b"other" => BookingCancelReason::Other,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingCancelReason::ScheduleConflict => "scheduleConflict",
+            BookingCancelReason::NotNeeded => "notNeeded",
+            BookingCancelReason::WentElsewhere => "wentElsewhere",
+            BookingCancelReason::Other => "other",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingCancelReason::ScheduleConflict),
+            1 => Some(BookingCancelReason::NotNeeded),
+            2 => Some(BookingCancelReason::WentElsewhere),
+            3 => Some(BookingCancelReason::Other),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for BookingCancelReason {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingCancelReason {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingEmailVerification {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingEmailVerification,
+            b"off" => BookingEmailVerification::Off,
+            b"code" => BookingEmailVerification::Code,
+            b"link" => BookingEmailVerification::Link,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingEmailVerification::Off => "off",
+            BookingEmailVerification::Code => "code",
+            BookingEmailVerification::Link => "link",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingEmailVerification::Off),
+            1 => Some(BookingEmailVerification::Code),
+            2 => Some(BookingEmailVerification::Link),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for BookingEmailVerification {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingEmailVerification {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingHistoryAction {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingHistoryAction,
+            b"created" => BookingHistoryAction::Created,
+            b"verified" => BookingHistoryAction::Verified,
+            b"approved" => BookingHistoryAction::Approved,
+            b"declined" => BookingHistoryAction::Declined,
+            b"rescheduled" => BookingHistoryAction::Rescheduled,
+            b"reassigned" => BookingHistoryAction::Reassigned,
+            b"rescheduleRequested" => BookingHistoryAction::RescheduleRequested,
+            b"cancelled" => BookingHistoryAction::Cancelled,
+            b"expired" => BookingHistoryAction::Expired,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingHistoryAction::Created => "created",
+            BookingHistoryAction::Verified => "verified",
+            BookingHistoryAction::Approved => "approved",
+            BookingHistoryAction::Declined => "declined",
+            BookingHistoryAction::Rescheduled => "rescheduled",
+            BookingHistoryAction::Reassigned => "reassigned",
+            BookingHistoryAction::RescheduleRequested => "rescheduleRequested",
+            BookingHistoryAction::Cancelled => "cancelled",
+            BookingHistoryAction::Expired => "expired",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingHistoryAction::Created),
+            1 => Some(BookingHistoryAction::Verified),
+            2 => Some(BookingHistoryAction::Approved),
+            3 => Some(BookingHistoryAction::Declined),
+            4 => Some(BookingHistoryAction::Rescheduled),
+            5 => Some(BookingHistoryAction::Reassigned),
+            6 => Some(BookingHistoryAction::RescheduleRequested),
+            7 => Some(BookingHistoryAction::Cancelled),
+            8 => Some(BookingHistoryAction::Expired),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 9;
+}
+
+impl serde::Serialize for BookingHistoryAction {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingHistoryAction {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingHostRole {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingHostRole,
+            b"required" => BookingHostRole::Required,
+            b"optional" => BookingHostRole::Optional,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingHostRole::Required => "required",
+            BookingHostRole::Optional => "optional",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingHostRole::Required),
+            1 => Some(BookingHostRole::Optional),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for BookingHostRole {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingHostRole {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingHostStatus {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingHostStatus,
+            b"pending" => BookingHostStatus::Pending,
+            b"accepted" => BookingHostStatus::Accepted,
+            b"declined" => BookingHostStatus::Declined,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingHostStatus::Pending => "pending",
+            BookingHostStatus::Accepted => "accepted",
+            BookingHostStatus::Declined => "declined",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingHostStatus::Pending),
+            1 => Some(BookingHostStatus::Accepted),
+            2 => Some(BookingHostStatus::Declined),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for BookingHostStatus {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingHostStatus {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingInvitationMode {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingInvitationMode,
+            b"invitation" => BookingInvitationMode::Invitation,
+            b"email" => BookingInvitationMode::Email,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingInvitationMode::Invitation => "invitation",
+            BookingInvitationMode::Email => "email",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingInvitationMode::Invitation),
+            1 => Some(BookingInvitationMode::Email),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for BookingInvitationMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingInvitationMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingKindType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingKindType,
+            b"OneOnOne" => BookingKindType::OneOnOne,
+            b"Group" => BookingKindType::Group,
+            b"Collective" => BookingKindType::Collective,
+            b"RoundRobin" => BookingKindType::RoundRobin,
+            b"Resource" => BookingKindType::Resource,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingKindType::OneOnOne => "OneOnOne",
+            BookingKindType::Group => "Group",
+            BookingKindType::Collective => "Collective",
+            BookingKindType::RoundRobin => "RoundRobin",
+            BookingKindType::Resource => "Resource",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingKindType::OneOnOne),
+            1 => Some(BookingKindType::Group),
+            2 => Some(BookingKindType::Collective),
+            3 => Some(BookingKindType::RoundRobin),
+            4 => Some(BookingKindType::Resource),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for BookingKindType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingKindType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingLocationType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingLocationType,
+            b"InPerson" => BookingLocationType::InPerson,
+            b"AttendeeAddress" => BookingLocationType::AttendeeAddress,
+            b"PhoneHostCalls" => BookingLocationType::PhoneHostCalls,
+            b"PhoneBookerCalls" => BookingLocationType::PhoneBookerCalls,
+            b"Video" => BookingLocationType::Video,
+            b"Custom" => BookingLocationType::Custom,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingLocationType::InPerson => "InPerson",
+            BookingLocationType::AttendeeAddress => "AttendeeAddress",
+            BookingLocationType::PhoneHostCalls => "PhoneHostCalls",
+            BookingLocationType::PhoneBookerCalls => "PhoneBookerCalls",
+            BookingLocationType::Video => "Video",
+            BookingLocationType::Custom => "Custom",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingLocationType::InPerson),
+            1 => Some(BookingLocationType::AttendeeAddress),
+            2 => Some(BookingLocationType::PhoneHostCalls),
+            3 => Some(BookingLocationType::PhoneBookerCalls),
+            4 => Some(BookingLocationType::Video),
+            5 => Some(BookingLocationType::Custom),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 6;
+}
+
+impl serde::Serialize for BookingLocationType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingLocationType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingReasonMode {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingReasonMode,
+            b"hidden" => BookingReasonMode::Hidden,
+            b"optional" => BookingReasonMode::Optional,
+            b"required" => BookingReasonMode::Required,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingReasonMode::Hidden => "hidden",
+            BookingReasonMode::Optional => "optional",
+            BookingReasonMode::Required => "required",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingReasonMode::Hidden),
+            1 => Some(BookingReasonMode::Optional),
+            2 => Some(BookingReasonMode::Required),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for BookingReasonMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingReasonMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingRecipient {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingRecipient,
+            b"booker" => BookingRecipient::Booker,
+            b"guests" => BookingRecipient::Guests,
+            b"hosts" => BookingRecipient::Hosts,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingRecipient::Booker => "booker",
+            BookingRecipient::Guests => "guests",
+            BookingRecipient::Hosts => "hosts",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingRecipient::Booker),
+            1 => Some(BookingRecipient::Guests),
+            2 => Some(BookingRecipient::Hosts),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for BookingRecipient {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingRecipient {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingSection {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingSection,
+            b"details" => BookingSection::Details,
+            b"durations" => BookingSection::Durations,
+            b"availability" => BookingSection::Availability,
+            b"locations" => BookingSection::Locations,
+            b"form" => BookingSection::Form,
+            b"confirmation" => BookingSection::Confirmation,
+            b"changes" => BookingSection::Changes,
+            b"reminders" => BookingSection::Reminders,
+            b"retention" => BookingSection::Retention,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingSection::Details => "details",
+            BookingSection::Durations => "durations",
+            BookingSection::Availability => "availability",
+            BookingSection::Locations => "locations",
+            BookingSection::Form => "form",
+            BookingSection::Confirmation => "confirmation",
+            BookingSection::Changes => "changes",
+            BookingSection::Reminders => "reminders",
+            BookingSection::Retention => "retention",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingSection::Details),
+            1 => Some(BookingSection::Durations),
+            2 => Some(BookingSection::Availability),
+            3 => Some(BookingSection::Locations),
+            4 => Some(BookingSection::Form),
+            5 => Some(BookingSection::Confirmation),
+            6 => Some(BookingSection::Changes),
+            7 => Some(BookingSection::Reminders),
+            8 => Some(BookingSection::Retention),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 9;
+}
+
+impl serde::Serialize for BookingSection {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingSection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingStatus {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingStatus,
+            b"awaitingVerification" => BookingStatus::AwaitingVerification,
+            b"awaitingApproval" => BookingStatus::AwaitingApproval,
+            b"confirmed" => BookingStatus::Confirmed,
+            b"rescheduleRequested" => BookingStatus::RescheduleRequested,
+            b"declined" => BookingStatus::Declined,
+            b"cancelled" => BookingStatus::Cancelled,
+            b"expired" => BookingStatus::Expired,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingStatus::AwaitingVerification => "awaitingVerification",
+            BookingStatus::AwaitingApproval => "awaitingApproval",
+            BookingStatus::Confirmed => "confirmed",
+            BookingStatus::RescheduleRequested => "rescheduleRequested",
+            BookingStatus::Declined => "declined",
+            BookingStatus::Cancelled => "cancelled",
+            BookingStatus::Expired => "expired",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingStatus::AwaitingVerification),
+            1 => Some(BookingStatus::AwaitingApproval),
+            2 => Some(BookingStatus::Confirmed),
+            3 => Some(BookingStatus::RescheduleRequested),
+            4 => Some(BookingStatus::Declined),
+            5 => Some(BookingStatus::Cancelled),
+            6 => Some(BookingStatus::Expired),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 7;
+}
+
+impl serde::Serialize for BookingStatus {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingStatus {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for BookingVisibility {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BookingVisibility,
+            b"listed" => BookingVisibility::Listed,
+            b"unlisted" => BookingVisibility::Unlisted,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BookingVisibility::Listed => "listed",
+            BookingVisibility::Unlisted => "unlisted",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BookingVisibility::Listed),
+            1 => Some(BookingVisibility::Unlisted),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for BookingVisibility {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BookingVisibility {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
+impl EnumImpl for BrandColorScheme {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BrandColorScheme,
+            b"auto" => BrandColorScheme::Auto,
+            b"light" => BrandColorScheme::Light,
+            b"dark" => BrandColorScheme::Dark,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BrandColorScheme::Auto => "auto",
+            BrandColorScheme::Light => "light",
+            BrandColorScheme::Dark => "dark",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BrandColorScheme::Auto),
+            1 => Some(BrandColorScheme::Light),
+            2 => Some(BrandColorScheme::Dark),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for BrandColorScheme {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for BrandColorScheme {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for BrandCorners {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BrandCorners,
+            b"rounded" => BrandCorners::Rounded,
+            b"sharp" => BrandCorners::Sharp,
+            b"pill" => BrandCorners::Pill,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BrandCorners::Rounded => "rounded",
+            BrandCorners::Sharp => "sharp",
+            BrandCorners::Pill => "pill",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BrandCorners::Rounded),
+            1 => Some(BrandCorners::Sharp),
+            2 => Some(BrandCorners::Pill),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for BrandCorners {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for BrandCorners {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for BrandField {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BrandField,
+            b"displayName" => BrandField::DisplayName,
+            b"logo" => BrandField::Logo,
+            b"logoDark" => BrandField::LogoDark,
+            b"icon" => BrandField::Icon,
+            b"accentColor" => BrandField::AccentColor,
+            b"accentColorDark" => BrandField::AccentColorDark,
+            b"font" => BrandField::Font,
+            b"corners" => BrandField::Corners,
+            b"colorScheme" => BrandField::ColorScheme,
+            b"footerText" => BrandField::FooterText,
+            b"links" => BrandField::Links,
+            b"cookieNotice" => BrandField::CookieNotice,
+            b"hidePoweredBy" => BrandField::HidePoweredBy,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BrandField::DisplayName => "displayName",
+            BrandField::Logo => "logo",
+            BrandField::LogoDark => "logoDark",
+            BrandField::Icon => "icon",
+            BrandField::AccentColor => "accentColor",
+            BrandField::AccentColorDark => "accentColorDark",
+            BrandField::Font => "font",
+            BrandField::Corners => "corners",
+            BrandField::ColorScheme => "colorScheme",
+            BrandField::FooterText => "footerText",
+            BrandField::Links => "links",
+            BrandField::CookieNotice => "cookieNotice",
+            BrandField::HidePoweredBy => "hidePoweredBy",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BrandField::DisplayName),
+            1 => Some(BrandField::Logo),
+            2 => Some(BrandField::LogoDark),
+            3 => Some(BrandField::Icon),
+            4 => Some(BrandField::AccentColor),
+            5 => Some(BrandField::AccentColorDark),
+            6 => Some(BrandField::Font),
+            7 => Some(BrandField::Corners),
+            8 => Some(BrandField::ColorScheme),
+            9 => Some(BrandField::FooterText),
+            10 => Some(BrandField::Links),
+            11 => Some(BrandField::CookieNotice),
+            12 => Some(BrandField::HidePoweredBy),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 13;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for BrandField {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for BrandField {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for BrandFieldAccess {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BrandFieldAccess,
+            b"admins" => BrandFieldAccess::Admins,
+            b"locked" => BrandFieldAccess::Locked,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BrandFieldAccess::Admins => "admins",
+            BrandFieldAccess::Locked => "locked",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BrandFieldAccess::Admins),
+            1 => Some(BrandFieldAccess::Locked),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for BrandFieldAccess {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for BrandFieldAccess {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for BrandFont {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            BrandFont,
+            b"system" => BrandFont::System,
+            b"inter" => BrandFont::Inter,
+            b"plusJakartaSans" => BrandFont::PlusJakartaSans,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BrandFont::System => "system",
+            BrandFont::Inter => "inter",
+            BrandFont::PlusJakartaSans => "plusJakartaSans",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(BrandFont::System),
+            1 => Some(BrandFont::Inter),
+            2 => Some(BrandFont::PlusJakartaSans),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for BrandFont {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for BrandFont {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetEnd
+impl EnumImpl for CacheSwapType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            CacheSwapType,
+            b"Disabled" => CacheSwapType::Disabled,
+            b"LocalFile" => CacheSwapType::LocalFile,
+            b"InMemory" => CacheSwapType::InMemory,
+            b"BlobStore" => CacheSwapType::BlobStore,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            CacheSwapType::Disabled => "Disabled",
+            CacheSwapType::LocalFile => "LocalFile",
+            CacheSwapType::InMemory => "InMemory",
+            CacheSwapType::BlobStore => "BlobStore",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(CacheSwapType::Disabled),
+            1 => Some(CacheSwapType::LocalFile),
+            2 => Some(CacheSwapType::InMemory),
+            3 => Some(CacheSwapType::BlobStore),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for CacheSwapType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CacheSwapType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for CalendarLinkDetail {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            CalendarLinkDetail,
+            b"busy" => CalendarLinkDetail::Busy,
+            b"full" => CalendarLinkDetail::Full,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            CalendarLinkDetail::Busy => "busy",
+            CalendarLinkDetail::Full => "full",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(CalendarLinkDetail::Busy),
+            1 => Some(CalendarLinkDetail::Full),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for CalendarLinkDetail {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CalendarLinkDetail {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for CaptchaMode {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            CaptchaMode,
+            b"adaptive" => CaptchaMode::Adaptive,
+            b"always" => CaptchaMode::Always,
+            b"disabled" => CaptchaMode::Disabled,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            CaptchaMode::Adaptive => "adaptive",
+            CaptchaMode::Always => "always",
+            CaptchaMode::Disabled => "disabled",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(CaptchaMode::Adaptive),
+            1 => Some(CaptchaMode::Always),
+            2 => Some(CaptchaMode::Disabled),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for CaptchaMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CaptchaMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for CertificateManagementType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            CertificateManagementType,
             b"Manual" => CertificateManagementType::Manual,
             b"Automatic" => CertificateManagementType::Automatic,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1102,15 +3109,72 @@ impl<'de> serde::Deserialize<'de> for CertificateManagementType {
     }
 }
 
+impl EnumImpl for ClientIpSource {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            ClientIpSource,
+            b"peer" => ClientIpSource::Peer,
+            b"xForwardedFor" => ClientIpSource::XForwardedFor,
+            b"forwarded" => ClientIpSource::Forwarded,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            ClientIpSource::Peer => "peer",
+            ClientIpSource::XForwardedFor => "xForwardedFor",
+            ClientIpSource::Forwarded => "forwarded",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(ClientIpSource::Peer),
+            1 => Some(ClientIpSource::XForwardedFor),
+            2 => Some(ClientIpSource::Forwarded),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for ClientIpSource {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ClientIpSource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for ClusterListenerGroupType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ClusterListenerGroupType,
             b"EnableAll" => ClusterListenerGroupType::EnableAll,
             b"DisableAll" => ClusterListenerGroupType::DisableAll,
             b"EnableSome" => ClusterListenerGroupType::EnableSome,
             b"DisableSome" => ClusterListenerGroupType::DisableSome,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1160,12 +3224,14 @@ impl<'de> serde::Deserialize<'de> for ClusterListenerGroupType {
 
 impl EnumImpl for ClusterNodeStatus {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ClusterNodeStatus,
             b"active" => ClusterNodeStatus::Active,
             b"stale" => ClusterNodeStatus::Stale,
             b"inactive" => ClusterNodeStatus::Inactive,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1213,13 +3279,15 @@ impl<'de> serde::Deserialize<'de> for ClusterNodeStatus {
 
 impl EnumImpl for ClusterTaskGroupType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ClusterTaskGroupType,
             b"EnableAll" => ClusterTaskGroupType::EnableAll,
             b"DisableAll" => ClusterTaskGroupType::DisableAll,
             b"EnableSome" => ClusterTaskGroupType::EnableSome,
             b"DisableSome" => ClusterTaskGroupType::DisableSome,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1269,8 +3337,9 @@ impl<'de> serde::Deserialize<'de> for ClusterTaskGroupType {
 
 impl EnumImpl for ClusterTaskType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ClusterTaskType,
             b"storeMaintenance" => ClusterTaskType::StoreMaintenance,
             b"accountMaintenance" => ClusterTaskType::AccountMaintenance,
             b"metricsCalculate" => ClusterTaskType::MetricsCalculate,
@@ -1282,6 +3351,7 @@ impl EnumImpl for ClusterTaskType {
             b"taskQueueProcessing" => ClusterTaskType::TaskQueueProcessing,
             b"taskScheduler" => ClusterTaskType::TaskScheduler,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1343,17 +3413,21 @@ impl<'de> serde::Deserialize<'de> for ClusterTaskType {
 
 impl EnumImpl for CompressionAlgo {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            CompressionAlgo,
             b"lz4" => CompressionAlgo::Lz4,
             b"none" => CompressionAlgo::None,
+            b"zstd" => CompressionAlgo::Zstd,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
             CompressionAlgo::Lz4 => "lz4",
             CompressionAlgo::None => "none",
+            CompressionAlgo::Zstd => "zstd",
         }
     }
 
@@ -1365,11 +3439,12 @@ impl EnumImpl for CompressionAlgo {
         match id {
             0 => Some(CompressionAlgo::Lz4),
             1 => Some(CompressionAlgo::None),
+            2 => Some(CompressionAlgo::Zstd),
             _ => None,
         }
     }
 
-    const COUNT: usize = 2;
+    const COUNT: usize = 3;
 }
 
 impl serde::Serialize for CompressionAlgo {
@@ -1391,10 +3466,66 @@ impl<'de> serde::Deserialize<'de> for CompressionAlgo {
     }
 }
 
+impl EnumImpl for ConferenceSettingType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            ConferenceSettingType,
+            b"Default" => ConferenceSettingType::Default,
+            b"Provider" => ConferenceSettingType::Provider,
+            b"Link" => ConferenceSettingType::Link,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            ConferenceSettingType::Default => "Default",
+            ConferenceSettingType::Provider => "Provider",
+            ConferenceSettingType::Link => "Link",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(ConferenceSettingType::Default),
+            1 => Some(ConferenceSettingType::Provider),
+            2 => Some(ConferenceSettingType::Link),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for ConferenceSettingType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ConferenceSettingType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for CoordinatorType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            CoordinatorType,
             b"Disabled" => CoordinatorType::Disabled,
             b"Default" => CoordinatorType::Default,
             b"Kafka" => CoordinatorType::Kafka,
@@ -1403,7 +3534,9 @@ impl EnumImpl for CoordinatorType {
             b"Redis" => CoordinatorType::Redis,
             b"RedisCluster" => CoordinatorType::RedisCluster,
             b"RedisSentinel" => CoordinatorType::RedisSentinel,
+            b"Keep" => CoordinatorType::Keep,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1416,6 +3549,7 @@ impl EnumImpl for CoordinatorType {
             CoordinatorType::Redis => "Redis",
             CoordinatorType::RedisCluster => "RedisCluster",
             CoordinatorType::RedisSentinel => "RedisSentinel",
+            CoordinatorType::Keep => "Keep",
         }
     }
 
@@ -1433,11 +3567,12 @@ impl EnumImpl for CoordinatorType {
             5 => Some(CoordinatorType::Redis),
             6 => Some(CoordinatorType::RedisCluster),
             7 => Some(CoordinatorType::RedisSentinel),
+            8 => Some(CoordinatorType::Keep),
             _ => None,
         }
     }
 
-    const COUNT: usize = 8;
+    const COUNT: usize = 9;
 }
 
 impl serde::Serialize for CoordinatorType {
@@ -1461,12 +3596,14 @@ impl<'de> serde::Deserialize<'de> for CoordinatorType {
 
 impl EnumImpl for CredentialPermissionsType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            CredentialPermissionsType,
             b"Inherit" => CredentialPermissionsType::Inherit,
             b"Disable" => CredentialPermissionsType::Disable,
             b"Replace" => CredentialPermissionsType::Replace,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1514,12 +3651,15 @@ impl<'de> serde::Deserialize<'de> for CredentialPermissionsType {
 
 impl EnumImpl for CredentialType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            CredentialType,
             b"Password" => CredentialType::Password,
             b"AppPassword" => CredentialType::AppPassword,
             b"ApiKey" => CredentialType::ApiKey,
+            b"Passkey" => CredentialType::Passkey,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1527,6 +3667,7 @@ impl EnumImpl for CredentialType {
             CredentialType::Password => "Password",
             CredentialType::AppPassword => "AppPassword",
             CredentialType::ApiKey => "ApiKey",
+            CredentialType::Passkey => "Passkey",
         }
     }
 
@@ -1539,11 +3680,12 @@ impl EnumImpl for CredentialType {
             0 => Some(CredentialType::Password),
             1 => Some(CredentialType::AppPassword),
             2 => Some(CredentialType::ApiKey),
+            3 => Some(CredentialType::Passkey),
             _ => None,
         }
     }
 
-    const COUNT: usize = 3;
+    const COUNT: usize = 4;
 }
 
 impl serde::Serialize for CredentialType {
@@ -1567,12 +3709,14 @@ impl<'de> serde::Deserialize<'de> for CredentialType {
 
 impl EnumImpl for CronType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            CronType,
             b"Daily" => CronType::Daily,
             b"Weekly" => CronType::Weekly,
             b"Hourly" => CronType::Hourly,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1620,14 +3764,16 @@ impl<'de> serde::Deserialize<'de> for CronType {
 
 impl EnumImpl for DataStoreType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DataStoreType,
             b"RocksDb" => DataStoreType::RocksDb,
             b"Sqlite" => DataStoreType::Sqlite,
             b"FoundationDb" => DataStoreType::FoundationDb,
             b"PostgreSql" => DataStoreType::PostgreSql,
             b"MySql" => DataStoreType::MySql,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1679,8 +3825,9 @@ impl<'de> serde::Deserialize<'de> for DataStoreType {
 
 impl EnumImpl for DeliveryErrorType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DeliveryErrorType,
             b"dnsError" => DeliveryErrorType::DnsError,
             b"unexpectedResponse" => DeliveryErrorType::UnexpectedResponse,
             b"connectionError" => DeliveryErrorType::ConnectionError,
@@ -1690,7 +3837,9 @@ impl EnumImpl for DeliveryErrorType {
             b"rateLimited" => DeliveryErrorType::RateLimited,
             b"concurrencyLimited" => DeliveryErrorType::ConcurrencyLimited,
             b"io" => DeliveryErrorType::Io,
+            b"encryptionError" => DeliveryErrorType::EncryptionError,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1704,6 +3853,7 @@ impl EnumImpl for DeliveryErrorType {
             DeliveryErrorType::RateLimited => "rateLimited",
             DeliveryErrorType::ConcurrencyLimited => "concurrencyLimited",
             DeliveryErrorType::Io => "io",
+            DeliveryErrorType::EncryptionError => "encryptionError",
         }
     }
 
@@ -1722,11 +3872,12 @@ impl EnumImpl for DeliveryErrorType {
             6 => Some(DeliveryErrorType::RateLimited),
             7 => Some(DeliveryErrorType::ConcurrencyLimited),
             8 => Some(DeliveryErrorType::Io),
+            9 => Some(DeliveryErrorType::EncryptionError),
             _ => None,
         }
     }
 
-    const COUNT: usize = 9;
+    const COUNT: usize = 10;
 }
 
 impl serde::Serialize for DeliveryErrorType {
@@ -1750,13 +3901,15 @@ impl<'de> serde::Deserialize<'de> for DeliveryErrorType {
 
 impl EnumImpl for DirectoryBootstrapType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DirectoryBootstrapType,
             b"Internal" => DirectoryBootstrapType::Internal,
             b"Ldap" => DirectoryBootstrapType::Ldap,
             b"Sql" => DirectoryBootstrapType::Sql,
             b"Oidc" => DirectoryBootstrapType::Oidc,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1806,12 +3959,14 @@ impl<'de> serde::Deserialize<'de> for DirectoryBootstrapType {
 
 impl EnumImpl for DirectoryType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DirectoryType,
             b"Ldap" => DirectoryType::Ldap,
             b"Sql" => DirectoryType::Sql,
             b"Oidc" => DirectoryType::Oidc,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1859,18 +4014,16 @@ impl<'de> serde::Deserialize<'de> for DirectoryType {
 
 impl EnumImpl for Dkim2Flag {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
-            b"donotmodify" => Dkim2Flag::Donotmodify,
-            b"donotexplode" => Dkim2Flag::Donotexplode,
+            Dkim2Flag,
             b"feedback" => Dkim2Flag::Feedback,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
-            Dkim2Flag::Donotmodify => "donotmodify",
-            Dkim2Flag::Donotexplode => "donotexplode",
             Dkim2Flag::Feedback => "feedback",
         }
     }
@@ -1881,14 +4034,12 @@ impl EnumImpl for Dkim2Flag {
 
     fn from_id(id: u16) -> Option<Self> {
         match id {
-            0 => Some(Dkim2Flag::Donotmodify),
-            1 => Some(Dkim2Flag::Donotexplode),
-            2 => Some(Dkim2Flag::Feedback),
+            0 => Some(Dkim2Flag::Feedback),
             _ => None,
         }
     }
 
-    const COUNT: usize = 3;
+    const COUNT: usize = 1;
 }
 
 impl serde::Serialize for Dkim2Flag {
@@ -1910,10 +4061,63 @@ impl<'de> serde::Deserialize<'de> for Dkim2Flag {
     }
 }
 
+impl EnumImpl for Dkim2HashAlgorithm {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            Dkim2HashAlgorithm,
+            b"sha256" => Dkim2HashAlgorithm::Sha256,
+            b"sha512" => Dkim2HashAlgorithm::Sha512,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Dkim2HashAlgorithm::Sha256 => "sha256",
+            Dkim2HashAlgorithm::Sha512 => "sha512",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(Dkim2HashAlgorithm::Sha256),
+            1 => Some(Dkim2HashAlgorithm::Sha512),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for Dkim2HashAlgorithm {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Dkim2HashAlgorithm {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for DkimAuthResult {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DkimAuthResult,
             b"none" => DkimAuthResult::None,
             b"pass" => DkimAuthResult::Pass,
             b"fail" => DkimAuthResult::Fail,
@@ -1922,6 +4126,7 @@ impl EnumImpl for DkimAuthResult {
             b"tempError" => DkimAuthResult::TempError,
             b"permError" => DkimAuthResult::PermError,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -1977,13 +4182,15 @@ impl<'de> serde::Deserialize<'de> for DkimAuthResult {
 
 impl EnumImpl for DkimCanonicalization {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DkimCanonicalization,
             b"relaxed/relaxed" => DkimCanonicalization::RelaxedRelaxed,
             b"simple/simple" => DkimCanonicalization::SimpleSimple,
             b"relaxed/simple" => DkimCanonicalization::RelaxedSimple,
             b"simple/relaxed" => DkimCanonicalization::SimpleRelaxed,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2033,11 +4240,13 @@ impl<'de> serde::Deserialize<'de> for DkimCanonicalization {
 
 impl EnumImpl for DkimHash {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DkimHash,
             b"sha256" => DkimHash::Sha256,
             b"sha1" => DkimHash::Sha1,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2083,11 +4292,13 @@ impl<'de> serde::Deserialize<'de> for DkimHash {
 
 impl EnumImpl for DkimManagementType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DkimManagementType,
             b"Automatic" => DkimManagementType::Automatic,
             b"Manual" => DkimManagementType::Manual,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2133,13 +4344,15 @@ impl<'de> serde::Deserialize<'de> for DkimManagementType {
 
 impl EnumImpl for DkimRotationStage {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DkimRotationStage,
             b"active" => DkimRotationStage::Active,
             b"pending" => DkimRotationStage::Pending,
             b"retiring" => DkimRotationStage::Retiring,
             b"retired" => DkimRotationStage::Retired,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2187,15 +4400,73 @@ impl<'de> serde::Deserialize<'de> for DkimRotationStage {
     }
 }
 
+impl EnumImpl for DkimRsaKeySize {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            DkimRsaKeySize,
+            b"rsa2048" => DkimRsaKeySize::Rsa2048,
+            b"rsa3072" => DkimRsaKeySize::Rsa3072,
+            b"rsa4096" => DkimRsaKeySize::Rsa4096,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            DkimRsaKeySize::Rsa2048 => "rsa2048",
+            DkimRsaKeySize::Rsa3072 => "rsa3072",
+            DkimRsaKeySize::Rsa4096 => "rsa4096",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(DkimRsaKeySize::Rsa2048),
+            1 => Some(DkimRsaKeySize::Rsa3072),
+            2 => Some(DkimRsaKeySize::Rsa4096),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for DkimRsaKeySize {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DkimRsaKeySize {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for DkimSignatureType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DkimSignatureType,
             b"Dkim1Ed25519Sha256" => DkimSignatureType::Dkim1Ed25519Sha256,
             b"Dkim1RsaSha256" => DkimSignatureType::Dkim1RsaSha256,
             b"Dkim2Ed25519Sha256" => DkimSignatureType::Dkim2Ed25519Sha256,
             b"Dkim2RsaSha256" => DkimSignatureType::Dkim2RsaSha256,
+            b"Dkim2MlDsa44" => DkimSignatureType::Dkim2MlDsa44,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2204,6 +4475,7 @@ impl EnumImpl for DkimSignatureType {
             DkimSignatureType::Dkim1RsaSha256 => "Dkim1RsaSha256",
             DkimSignatureType::Dkim2Ed25519Sha256 => "Dkim2Ed25519Sha256",
             DkimSignatureType::Dkim2RsaSha256 => "Dkim2RsaSha256",
+            DkimSignatureType::Dkim2MlDsa44 => "Dkim2MlDsa44",
         }
     }
 
@@ -2217,11 +4489,12 @@ impl EnumImpl for DkimSignatureType {
             1 => Some(DkimSignatureType::Dkim1RsaSha256),
             2 => Some(DkimSignatureType::Dkim2Ed25519Sha256),
             3 => Some(DkimSignatureType::Dkim2RsaSha256),
+            4 => Some(DkimSignatureType::Dkim2MlDsa44),
             _ => None,
         }
     }
 
-    const COUNT: usize = 4;
+    const COUNT: usize = 5;
 }
 
 impl serde::Serialize for DkimSignatureType {
@@ -2245,14 +4518,16 @@ impl<'de> serde::Deserialize<'de> for DkimSignatureType {
 
 impl EnumImpl for DmarcActionDisposition {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DmarcActionDisposition,
             b"none" => DmarcActionDisposition::None,
             b"pass" => DmarcActionDisposition::Pass,
             b"quarantine" => DmarcActionDisposition::Quarantine,
             b"reject" => DmarcActionDisposition::Reject,
             b"unspecified" => DmarcActionDisposition::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2304,12 +4579,14 @@ impl<'de> serde::Deserialize<'de> for DmarcActionDisposition {
 
 impl EnumImpl for DmarcAlignment {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DmarcAlignment,
             b"relaxed" => DmarcAlignment::Relaxed,
             b"strict" => DmarcAlignment::Strict,
             b"unspecified" => DmarcAlignment::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2357,12 +4634,14 @@ impl<'de> serde::Deserialize<'de> for DmarcAlignment {
 
 impl EnumImpl for DmarcDiscovery {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DmarcDiscovery,
             b"psl" => DmarcDiscovery::Psl,
             b"treewalk" => DmarcDiscovery::Treewalk,
             b"unspecified" => DmarcDiscovery::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2410,13 +4689,15 @@ impl<'de> serde::Deserialize<'de> for DmarcDiscovery {
 
 impl EnumImpl for DmarcDisposition {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DmarcDisposition,
             b"none" => DmarcDisposition::None,
             b"quarantine" => DmarcDisposition::Quarantine,
             b"reject" => DmarcDisposition::Reject,
             b"unspecified" => DmarcDisposition::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2466,8 +4747,9 @@ impl<'de> serde::Deserialize<'de> for DmarcDisposition {
 
 impl EnumImpl for DmarcPolicyOverride {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DmarcPolicyOverride,
             b"Forwarded" => DmarcPolicyOverride::Forwarded,
             b"SampledOut" => DmarcPolicyOverride::SampledOut,
             b"TrustedForwarder" => DmarcPolicyOverride::TrustedForwarder,
@@ -2476,6 +4758,7 @@ impl EnumImpl for DmarcPolicyOverride {
             b"Other" => DmarcPolicyOverride::Other,
             b"PolicyTestMode" => DmarcPolicyOverride::PolicyTestMode,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2531,12 +4814,14 @@ impl<'de> serde::Deserialize<'de> for DmarcPolicyOverride {
 
 impl EnumImpl for DmarcResult {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DmarcResult,
             b"pass" => DmarcResult::Pass,
             b"fail" => DmarcResult::Fail,
             b"unspecified" => DmarcResult::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2584,8 +4869,9 @@ impl<'de> serde::Deserialize<'de> for DmarcResult {
 
 impl EnumImpl for DmarcTroubleshootAuthResultType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DmarcTroubleshootAuthResultType,
             b"Pass" => DmarcTroubleshootAuthResultType::Pass,
             b"Fail" => DmarcTroubleshootAuthResultType::Fail,
             b"SoftFail" => DmarcTroubleshootAuthResultType::SoftFail,
@@ -2594,6 +4880,7 @@ impl EnumImpl for DmarcTroubleshootAuthResultType {
             b"Neutral" => DmarcTroubleshootAuthResultType::Neutral,
             b"None" => DmarcTroubleshootAuthResultType::None,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2649,11 +4936,13 @@ impl<'de> serde::Deserialize<'de> for DmarcTroubleshootAuthResultType {
 
 impl EnumImpl for DnsManagementType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DnsManagementType,
             b"Manual" => DnsManagementType::Manual,
             b"Automatic" => DnsManagementType::Automatic,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2699,13 +4988,15 @@ impl<'de> serde::Deserialize<'de> for DnsManagementType {
 
 impl EnumImpl for DnsPublishStatus {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DnsPublishStatus,
             b"synced" => DnsPublishStatus::Synced,
             b"pending" => DnsPublishStatus::Pending,
             b"failed" => DnsPublishStatus::Failed,
             b"unknown" => DnsPublishStatus::Unknown,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2755,8 +5046,9 @@ impl<'de> serde::Deserialize<'de> for DnsPublishStatus {
 
 impl EnumImpl for DnsRecordType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DnsRecordType,
             b"dkim" => DnsRecordType::Dkim,
             b"tlsa" => DnsRecordType::Tlsa,
             b"spf" => DnsRecordType::Spf,
@@ -2769,7 +5061,10 @@ impl EnumImpl for DnsRecordType {
             b"autoConfig" => DnsRecordType::AutoConfig,
             b"autoConfigLegacy" => DnsRecordType::AutoConfigLegacy,
             b"autoDiscover" => DnsRecordType::AutoDiscover,
+            b"dkim2Policy" => DnsRecordType::Dkim2Policy,
+            b"openPgpKey" => DnsRecordType::OpenPgpKey,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2786,6 +5081,8 @@ impl EnumImpl for DnsRecordType {
             DnsRecordType::AutoConfig => "autoConfig",
             DnsRecordType::AutoConfigLegacy => "autoConfigLegacy",
             DnsRecordType::AutoDiscover => "autoDiscover",
+            DnsRecordType::Dkim2Policy => "dkim2Policy",
+            DnsRecordType::OpenPgpKey => "openPgpKey",
         }
     }
 
@@ -2807,11 +5104,13 @@ impl EnumImpl for DnsRecordType {
             9 => Some(DnsRecordType::AutoConfig),
             10 => Some(DnsRecordType::AutoConfigLegacy),
             11 => Some(DnsRecordType::AutoDiscover),
+            12 => Some(DnsRecordType::Dkim2Policy),
+            13 => Some(DnsRecordType::OpenPgpKey),
             _ => None,
         }
     }
 
-    const COUNT: usize = 12;
+    const COUNT: usize = 14;
 }
 
 impl serde::Serialize for DnsRecordType {
@@ -2835,12 +5134,14 @@ impl<'de> serde::Deserialize<'de> for DnsRecordType {
 
 impl EnumImpl for DnsResolverProtocol {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DnsResolverProtocol,
             b"tls" => DnsResolverProtocol::Tls,
             b"udp" => DnsResolverProtocol::Udp,
             b"tcp" => DnsResolverProtocol::Tcp,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2888,14 +5189,16 @@ impl<'de> serde::Deserialize<'de> for DnsResolverProtocol {
 
 impl EnumImpl for DnsResolverType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            DnsResolverType,
             b"System" => DnsResolverType::System,
             b"Custom" => DnsResolverType::Custom,
             b"Cloudflare" => DnsResolverType::Cloudflare,
             b"Quad9" => DnsResolverType::Quad9,
             b"Google" => DnsResolverType::Google,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -2952,7 +5255,6 @@ impl EnumImpl for DnsServerBootstrapType {
             DnsServerBootstrapType,
             b"Manual" => DnsServerBootstrapType::Manual,
             b"Tsig" => DnsServerBootstrapType::Tsig,
-            b"Deprecated1" => DnsServerBootstrapType::Deprecated1,
             b"Cloudflare" => DnsServerBootstrapType::Cloudflare,
             b"DigitalOcean" => DnsServerBootstrapType::DigitalOcean,
             b"DeSEC" => DnsServerBootstrapType::DeSEC,
@@ -3021,6 +5323,7 @@ impl EnumImpl for DnsServerBootstrapType {
             b"Vultr" => DnsServerBootstrapType::Vultr,
             b"WebSupport" => DnsServerBootstrapType::WebSupport,
             b"YandexCloud" => DnsServerBootstrapType::YandexCloud,
+            b"PowerDns" => DnsServerBootstrapType::PowerDns,
         }
         .copied()
     }
@@ -3029,7 +5332,6 @@ impl EnumImpl for DnsServerBootstrapType {
         match self {
             DnsServerBootstrapType::Manual => "Manual",
             DnsServerBootstrapType::Tsig => "Tsig",
-            DnsServerBootstrapType::Deprecated1 => "Deprecated1",
             DnsServerBootstrapType::Cloudflare => "Cloudflare",
             DnsServerBootstrapType::DigitalOcean => "DigitalOcean",
             DnsServerBootstrapType::DeSEC => "DeSEC",
@@ -3098,6 +5400,7 @@ impl EnumImpl for DnsServerBootstrapType {
             DnsServerBootstrapType::Vultr => "Vultr",
             DnsServerBootstrapType::WebSupport => "WebSupport",
             DnsServerBootstrapType::YandexCloud => "YandexCloud",
+            DnsServerBootstrapType::PowerDns => "PowerDns",
         }
     }
 
@@ -3109,75 +5412,75 @@ impl EnumImpl for DnsServerBootstrapType {
         match id {
             0 => Some(DnsServerBootstrapType::Manual),
             1 => Some(DnsServerBootstrapType::Tsig),
-            2 => Some(DnsServerBootstrapType::Deprecated1),
-            3 => Some(DnsServerBootstrapType::Cloudflare),
-            4 => Some(DnsServerBootstrapType::DigitalOcean),
-            5 => Some(DnsServerBootstrapType::DeSEC),
-            6 => Some(DnsServerBootstrapType::Ovh),
-            7 => Some(DnsServerBootstrapType::Bunny),
-            8 => Some(DnsServerBootstrapType::Porkbun),
-            9 => Some(DnsServerBootstrapType::Dnsimple),
-            10 => Some(DnsServerBootstrapType::Spaceship),
-            11 => Some(DnsServerBootstrapType::Route53),
-            12 => Some(DnsServerBootstrapType::GoogleCloudDns),
-            13 => Some(DnsServerBootstrapType::Alidns),
-            14 => Some(DnsServerBootstrapType::ArvanCloud),
-            15 => Some(DnsServerBootstrapType::Autodns),
-            16 => Some(DnsServerBootstrapType::AzureDns),
-            17 => Some(DnsServerBootstrapType::BaiduCloud),
-            18 => Some(DnsServerBootstrapType::BluecatV2),
-            19 => Some(DnsServerBootstrapType::ClouDns),
-            20 => Some(DnsServerBootstrapType::Constellix),
-            21 => Some(DnsServerBootstrapType::Cpanel),
-            22 => Some(DnsServerBootstrapType::Ddnss),
-            23 => Some(DnsServerBootstrapType::DnsMadeEasy),
-            24 => Some(DnsServerBootstrapType::Domeneshop),
-            25 => Some(DnsServerBootstrapType::Dreamhost),
-            26 => Some(DnsServerBootstrapType::DuckDns),
-            27 => Some(DnsServerBootstrapType::Dynu),
-            28 => Some(DnsServerBootstrapType::EasyDns),
-            29 => Some(DnsServerBootstrapType::EdgeDns),
-            30 => Some(DnsServerBootstrapType::Exoscale),
-            31 => Some(DnsServerBootstrapType::FreeMyIp),
-            32 => Some(DnsServerBootstrapType::GandiV5),
-            33 => Some(DnsServerBootstrapType::Gcore),
-            34 => Some(DnsServerBootstrapType::Glesys),
-            35 => Some(DnsServerBootstrapType::Godaddy),
-            36 => Some(DnsServerBootstrapType::Hetzner),
-            37 => Some(DnsServerBootstrapType::HostingDe),
-            38 => Some(DnsServerBootstrapType::Hostinger),
-            39 => Some(DnsServerBootstrapType::HuaweiCloud),
-            40 => Some(DnsServerBootstrapType::Hurricane),
-            41 => Some(DnsServerBootstrapType::IbmCloud),
-            42 => Some(DnsServerBootstrapType::Infoblox),
-            43 => Some(DnsServerBootstrapType::Infomaniak),
-            44 => Some(DnsServerBootstrapType::Inwx),
-            45 => Some(DnsServerBootstrapType::Ionos),
-            46 => Some(DnsServerBootstrapType::Ipv64),
-            47 => Some(DnsServerBootstrapType::Joker),
-            48 => Some(DnsServerBootstrapType::Lightsail),
-            49 => Some(DnsServerBootstrapType::Linode),
-            50 => Some(DnsServerBootstrapType::LuaDns),
-            51 => Some(DnsServerBootstrapType::MythicBeasts),
-            52 => Some(DnsServerBootstrapType::Namecheap),
-            53 => Some(DnsServerBootstrapType::NameDotCom),
-            54 => Some(DnsServerBootstrapType::NameSilo),
-            55 => Some(DnsServerBootstrapType::Netcup),
-            56 => Some(DnsServerBootstrapType::Netlify),
-            57 => Some(DnsServerBootstrapType::Nifcloud),
-            58 => Some(DnsServerBootstrapType::Ns1),
-            59 => Some(DnsServerBootstrapType::OracleCloud),
-            60 => Some(DnsServerBootstrapType::Plesk),
-            61 => Some(DnsServerBootstrapType::Safedns),
-            62 => Some(DnsServerBootstrapType::Scaleway),
-            63 => Some(DnsServerBootstrapType::TencentCloud),
-            64 => Some(DnsServerBootstrapType::Transip),
-            65 => Some(DnsServerBootstrapType::UltraDns),
-            66 => Some(DnsServerBootstrapType::Vercel),
-            67 => Some(DnsServerBootstrapType::Volcengine),
-            68 => Some(DnsServerBootstrapType::Vultr),
-            69 => Some(DnsServerBootstrapType::WebSupport),
-            70 => Some(DnsServerBootstrapType::YandexCloud),
+            2 => Some(DnsServerBootstrapType::Cloudflare),
+            3 => Some(DnsServerBootstrapType::DigitalOcean),
+            4 => Some(DnsServerBootstrapType::DeSEC),
+            5 => Some(DnsServerBootstrapType::Ovh),
+            6 => Some(DnsServerBootstrapType::Bunny),
+            7 => Some(DnsServerBootstrapType::Porkbun),
+            8 => Some(DnsServerBootstrapType::Dnsimple),
+            9 => Some(DnsServerBootstrapType::Spaceship),
+            10 => Some(DnsServerBootstrapType::Route53),
+            11 => Some(DnsServerBootstrapType::GoogleCloudDns),
+            12 => Some(DnsServerBootstrapType::Alidns),
+            13 => Some(DnsServerBootstrapType::ArvanCloud),
+            14 => Some(DnsServerBootstrapType::Autodns),
+            15 => Some(DnsServerBootstrapType::AzureDns),
+            16 => Some(DnsServerBootstrapType::BaiduCloud),
+            17 => Some(DnsServerBootstrapType::BluecatV2),
+            18 => Some(DnsServerBootstrapType::ClouDns),
+            19 => Some(DnsServerBootstrapType::Constellix),
+            20 => Some(DnsServerBootstrapType::Cpanel),
+            21 => Some(DnsServerBootstrapType::Ddnss),
+            22 => Some(DnsServerBootstrapType::DnsMadeEasy),
+            23 => Some(DnsServerBootstrapType::Domeneshop),
+            24 => Some(DnsServerBootstrapType::Dreamhost),
+            25 => Some(DnsServerBootstrapType::DuckDns),
+            26 => Some(DnsServerBootstrapType::Dynu),
+            27 => Some(DnsServerBootstrapType::EasyDns),
+            28 => Some(DnsServerBootstrapType::EdgeDns),
+            29 => Some(DnsServerBootstrapType::Exoscale),
+            30 => Some(DnsServerBootstrapType::FreeMyIp),
+            31 => Some(DnsServerBootstrapType::GandiV5),
+            32 => Some(DnsServerBootstrapType::Gcore),
+            33 => Some(DnsServerBootstrapType::Glesys),
+            34 => Some(DnsServerBootstrapType::Godaddy),
+            35 => Some(DnsServerBootstrapType::Hetzner),
+            36 => Some(DnsServerBootstrapType::HostingDe),
+            37 => Some(DnsServerBootstrapType::Hostinger),
+            38 => Some(DnsServerBootstrapType::HuaweiCloud),
+            39 => Some(DnsServerBootstrapType::Hurricane),
+            40 => Some(DnsServerBootstrapType::IbmCloud),
+            41 => Some(DnsServerBootstrapType::Infoblox),
+            42 => Some(DnsServerBootstrapType::Infomaniak),
+            43 => Some(DnsServerBootstrapType::Inwx),
+            44 => Some(DnsServerBootstrapType::Ionos),
+            45 => Some(DnsServerBootstrapType::Ipv64),
+            46 => Some(DnsServerBootstrapType::Joker),
+            47 => Some(DnsServerBootstrapType::Lightsail),
+            48 => Some(DnsServerBootstrapType::Linode),
+            49 => Some(DnsServerBootstrapType::LuaDns),
+            50 => Some(DnsServerBootstrapType::MythicBeasts),
+            51 => Some(DnsServerBootstrapType::Namecheap),
+            52 => Some(DnsServerBootstrapType::NameDotCom),
+            53 => Some(DnsServerBootstrapType::NameSilo),
+            54 => Some(DnsServerBootstrapType::Netcup),
+            55 => Some(DnsServerBootstrapType::Netlify),
+            56 => Some(DnsServerBootstrapType::Nifcloud),
+            57 => Some(DnsServerBootstrapType::Ns1),
+            58 => Some(DnsServerBootstrapType::OracleCloud),
+            59 => Some(DnsServerBootstrapType::Plesk),
+            60 => Some(DnsServerBootstrapType::Safedns),
+            61 => Some(DnsServerBootstrapType::Scaleway),
+            62 => Some(DnsServerBootstrapType::TencentCloud),
+            63 => Some(DnsServerBootstrapType::Transip),
+            64 => Some(DnsServerBootstrapType::UltraDns),
+            65 => Some(DnsServerBootstrapType::Vercel),
+            66 => Some(DnsServerBootstrapType::Volcengine),
+            67 => Some(DnsServerBootstrapType::Vultr),
+            68 => Some(DnsServerBootstrapType::WebSupport),
+            69 => Some(DnsServerBootstrapType::YandexCloud),
+            70 => Some(DnsServerBootstrapType::PowerDns),
             _ => None,
         }
     }
@@ -3210,7 +5513,6 @@ impl EnumImpl for DnsServerType {
             value.as_bytes(),
             DnsServerType,
             b"Tsig" => DnsServerType::Tsig,
-            b"Deprecated1" => DnsServerType::Deprecated1,
             b"Cloudflare" => DnsServerType::Cloudflare,
             b"DigitalOcean" => DnsServerType::DigitalOcean,
             b"DeSEC" => DnsServerType::DeSEC,
@@ -3279,6 +5581,7 @@ impl EnumImpl for DnsServerType {
             b"Vultr" => DnsServerType::Vultr,
             b"WebSupport" => DnsServerType::WebSupport,
             b"YandexCloud" => DnsServerType::YandexCloud,
+            b"PowerDns" => DnsServerType::PowerDns,
         }
         .copied()
     }
@@ -3286,7 +5589,6 @@ impl EnumImpl for DnsServerType {
     fn as_str(&self) -> &'static str {
         match self {
             DnsServerType::Tsig => "Tsig",
-            DnsServerType::Deprecated1 => "Deprecated1",
             DnsServerType::Cloudflare => "Cloudflare",
             DnsServerType::DigitalOcean => "DigitalOcean",
             DnsServerType::DeSEC => "DeSEC",
@@ -3355,6 +5657,7 @@ impl EnumImpl for DnsServerType {
             DnsServerType::Vultr => "Vultr",
             DnsServerType::WebSupport => "WebSupport",
             DnsServerType::YandexCloud => "YandexCloud",
+            DnsServerType::PowerDns => "PowerDns",
         }
     }
 
@@ -3365,75 +5668,75 @@ impl EnumImpl for DnsServerType {
     fn from_id(id: u16) -> Option<Self> {
         match id {
             0 => Some(DnsServerType::Tsig),
-            1 => Some(DnsServerType::Deprecated1),
-            2 => Some(DnsServerType::Cloudflare),
-            3 => Some(DnsServerType::DigitalOcean),
-            4 => Some(DnsServerType::DeSEC),
-            5 => Some(DnsServerType::Ovh),
-            6 => Some(DnsServerType::Bunny),
-            7 => Some(DnsServerType::Porkbun),
-            8 => Some(DnsServerType::Dnsimple),
-            9 => Some(DnsServerType::Spaceship),
-            10 => Some(DnsServerType::Route53),
-            11 => Some(DnsServerType::GoogleCloudDns),
-            12 => Some(DnsServerType::Alidns),
-            13 => Some(DnsServerType::ArvanCloud),
-            14 => Some(DnsServerType::Autodns),
-            15 => Some(DnsServerType::AzureDns),
-            16 => Some(DnsServerType::BaiduCloud),
-            17 => Some(DnsServerType::BluecatV2),
-            18 => Some(DnsServerType::ClouDns),
-            19 => Some(DnsServerType::Constellix),
-            20 => Some(DnsServerType::Cpanel),
-            21 => Some(DnsServerType::Ddnss),
-            22 => Some(DnsServerType::DnsMadeEasy),
-            23 => Some(DnsServerType::Domeneshop),
-            24 => Some(DnsServerType::Dreamhost),
-            25 => Some(DnsServerType::DuckDns),
-            26 => Some(DnsServerType::Dynu),
-            27 => Some(DnsServerType::EasyDns),
-            28 => Some(DnsServerType::EdgeDns),
-            29 => Some(DnsServerType::Exoscale),
-            30 => Some(DnsServerType::FreeMyIp),
-            31 => Some(DnsServerType::GandiV5),
-            32 => Some(DnsServerType::Gcore),
-            33 => Some(DnsServerType::Glesys),
-            34 => Some(DnsServerType::Godaddy),
-            35 => Some(DnsServerType::Hetzner),
-            36 => Some(DnsServerType::HostingDe),
-            37 => Some(DnsServerType::Hostinger),
-            38 => Some(DnsServerType::HuaweiCloud),
-            39 => Some(DnsServerType::Hurricane),
-            40 => Some(DnsServerType::IbmCloud),
-            41 => Some(DnsServerType::Infoblox),
-            42 => Some(DnsServerType::Infomaniak),
-            43 => Some(DnsServerType::Inwx),
-            44 => Some(DnsServerType::Ionos),
-            45 => Some(DnsServerType::Ipv64),
-            46 => Some(DnsServerType::Joker),
-            47 => Some(DnsServerType::Lightsail),
-            48 => Some(DnsServerType::Linode),
-            49 => Some(DnsServerType::LuaDns),
-            50 => Some(DnsServerType::MythicBeasts),
-            51 => Some(DnsServerType::Namecheap),
-            52 => Some(DnsServerType::NameDotCom),
-            53 => Some(DnsServerType::NameSilo),
-            54 => Some(DnsServerType::Netcup),
-            55 => Some(DnsServerType::Netlify),
-            56 => Some(DnsServerType::Nifcloud),
-            57 => Some(DnsServerType::Ns1),
-            58 => Some(DnsServerType::OracleCloud),
-            59 => Some(DnsServerType::Plesk),
-            60 => Some(DnsServerType::Safedns),
-            61 => Some(DnsServerType::Scaleway),
-            62 => Some(DnsServerType::TencentCloud),
-            63 => Some(DnsServerType::Transip),
-            64 => Some(DnsServerType::UltraDns),
-            65 => Some(DnsServerType::Vercel),
-            66 => Some(DnsServerType::Volcengine),
-            67 => Some(DnsServerType::Vultr),
-            68 => Some(DnsServerType::WebSupport),
-            69 => Some(DnsServerType::YandexCloud),
+            1 => Some(DnsServerType::Cloudflare),
+            2 => Some(DnsServerType::DigitalOcean),
+            3 => Some(DnsServerType::DeSEC),
+            4 => Some(DnsServerType::Ovh),
+            5 => Some(DnsServerType::Bunny),
+            6 => Some(DnsServerType::Porkbun),
+            7 => Some(DnsServerType::Dnsimple),
+            8 => Some(DnsServerType::Spaceship),
+            9 => Some(DnsServerType::Route53),
+            10 => Some(DnsServerType::GoogleCloudDns),
+            11 => Some(DnsServerType::Alidns),
+            12 => Some(DnsServerType::ArvanCloud),
+            13 => Some(DnsServerType::Autodns),
+            14 => Some(DnsServerType::AzureDns),
+            15 => Some(DnsServerType::BaiduCloud),
+            16 => Some(DnsServerType::BluecatV2),
+            17 => Some(DnsServerType::ClouDns),
+            18 => Some(DnsServerType::Constellix),
+            19 => Some(DnsServerType::Cpanel),
+            20 => Some(DnsServerType::Ddnss),
+            21 => Some(DnsServerType::DnsMadeEasy),
+            22 => Some(DnsServerType::Domeneshop),
+            23 => Some(DnsServerType::Dreamhost),
+            24 => Some(DnsServerType::DuckDns),
+            25 => Some(DnsServerType::Dynu),
+            26 => Some(DnsServerType::EasyDns),
+            27 => Some(DnsServerType::EdgeDns),
+            28 => Some(DnsServerType::Exoscale),
+            29 => Some(DnsServerType::FreeMyIp),
+            30 => Some(DnsServerType::GandiV5),
+            31 => Some(DnsServerType::Gcore),
+            32 => Some(DnsServerType::Glesys),
+            33 => Some(DnsServerType::Godaddy),
+            34 => Some(DnsServerType::Hetzner),
+            35 => Some(DnsServerType::HostingDe),
+            36 => Some(DnsServerType::Hostinger),
+            37 => Some(DnsServerType::HuaweiCloud),
+            38 => Some(DnsServerType::Hurricane),
+            39 => Some(DnsServerType::IbmCloud),
+            40 => Some(DnsServerType::Infoblox),
+            41 => Some(DnsServerType::Infomaniak),
+            42 => Some(DnsServerType::Inwx),
+            43 => Some(DnsServerType::Ionos),
+            44 => Some(DnsServerType::Ipv64),
+            45 => Some(DnsServerType::Joker),
+            46 => Some(DnsServerType::Lightsail),
+            47 => Some(DnsServerType::Linode),
+            48 => Some(DnsServerType::LuaDns),
+            49 => Some(DnsServerType::MythicBeasts),
+            50 => Some(DnsServerType::Namecheap),
+            51 => Some(DnsServerType::NameDotCom),
+            52 => Some(DnsServerType::NameSilo),
+            53 => Some(DnsServerType::Netcup),
+            54 => Some(DnsServerType::Netlify),
+            55 => Some(DnsServerType::Nifcloud),
+            56 => Some(DnsServerType::Ns1),
+            57 => Some(DnsServerType::OracleCloud),
+            58 => Some(DnsServerType::Plesk),
+            59 => Some(DnsServerType::Safedns),
+            60 => Some(DnsServerType::Scaleway),
+            61 => Some(DnsServerType::TencentCloud),
+            62 => Some(DnsServerType::Transip),
+            63 => Some(DnsServerType::UltraDns),
+            64 => Some(DnsServerType::Vercel),
+            65 => Some(DnsServerType::Volcengine),
+            66 => Some(DnsServerType::Vultr),
+            67 => Some(DnsServerType::WebSupport),
+            68 => Some(DnsServerType::YandexCloud),
+            69 => Some(DnsServerType::PowerDns),
             _ => None,
         }
     }
@@ -3462,23 +5765,19 @@ impl<'de> serde::Deserialize<'de> for DnsServerType {
 
 impl EnumImpl for EncryptionAtRestType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            EncryptionAtRestType,
             b"Disabled" => EncryptionAtRestType::Disabled,
-            b"Aes128" => EncryptionAtRestType::Aes128,
-            b"Aes256" => EncryptionAtRestType::Aes256,
-            b"Aes256Gcm" => EncryptionAtRestType::Aes256Gcm,
-            b"ChaCha20Poly1305" => EncryptionAtRestType::ChaCha20Poly1305,
+            b"Enabled" => EncryptionAtRestType::Enabled,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
             EncryptionAtRestType::Disabled => "Disabled",
-            EncryptionAtRestType::Aes128 => "Aes128",
-            EncryptionAtRestType::Aes256 => "Aes256",
-            EncryptionAtRestType::Aes256Gcm => "Aes256Gcm",
-            EncryptionAtRestType::ChaCha20Poly1305 => "ChaCha20Poly1305",
+            EncryptionAtRestType::Enabled => "Enabled",
         }
     }
 
@@ -3489,15 +5788,13 @@ impl EnumImpl for EncryptionAtRestType {
     fn from_id(id: u16) -> Option<Self> {
         match id {
             0 => Some(EncryptionAtRestType::Disabled),
-            1 => Some(EncryptionAtRestType::Aes128),
-            2 => Some(EncryptionAtRestType::Aes256),
-            3 => Some(EncryptionAtRestType::Aes256Gcm),
-            4 => Some(EncryptionAtRestType::ChaCha20Poly1305),
+            5 => Some(EncryptionAtRestType::Enabled),
+            1..=4 => Some(EncryptionAtRestType::Disabled),
             _ => None,
         }
     }
 
-    const COUNT: usize = 5;
+    const COUNT: usize = 6;
 }
 
 impl serde::Serialize for EncryptionAtRestType {
@@ -3521,11 +5818,13 @@ impl<'de> serde::Deserialize<'de> for EncryptionAtRestType {
 
 impl EnumImpl for EventPolicy {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            EventPolicy,
             b"include" => EventPolicy::Include,
             b"exclude" => EventPolicy::Exclude,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -3569,19 +5868,72 @@ impl<'de> serde::Deserialize<'de> for EventPolicy {
     }
 }
 
+impl EnumImpl for EwsVersion {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            EwsVersion,
+            b"exchange2010Sp2" => EwsVersion::Exchange2010Sp2,
+            b"exchange2013" => EwsVersion::Exchange2013,
+            b"exchange2013Sp1" => EwsVersion::Exchange2013Sp1,
+            b"exchange2016" => EwsVersion::Exchange2016,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            EwsVersion::Exchange2010Sp2 => "exchange2010Sp2",
+            EwsVersion::Exchange2013 => "exchange2013",
+            EwsVersion::Exchange2013Sp1 => "exchange2013Sp1",
+            EwsVersion::Exchange2016 => "exchange2016",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(EwsVersion::Exchange2010Sp2),
+            1 => Some(EwsVersion::Exchange2013),
+            2 => Some(EwsVersion::Exchange2013Sp1),
+            3 => Some(EwsVersion::Exchange2016),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for EwsVersion {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for EwsVersion {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for ExpressionConstant {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ExpressionConstant,
             b"relaxed" => ExpressionConstant::Relaxed,
             b"strict" => ExpressionConstant::Strict,
             b"disable" => ExpressionConstant::Disable,
-            b"optional" => ExpressionConstant::Optional,
-            b"require" => ExpressionConstant::Require,
-            b"ipv4_only" => ExpressionConstant::Ipv4Only,
-            b"ipv6_only" => ExpressionConstant::Ipv6Only,
-            b"ipv6_then_ipv4" => ExpressionConstant::Ipv6ThenIpv4,
-            b"ipv4_then_ipv6" => ExpressionConstant::Ipv4ThenIpv6,
             b"hourly" => ExpressionConstant::Hourly,
             b"daily" => ExpressionConstant::Daily,
             b"weekly" => ExpressionConstant::Weekly,
@@ -3592,7 +5944,15 @@ impl EnumImpl for ExpressionConstant {
             b"mixer" => ExpressionConstant::Mixer,
             b"stanag4406" => ExpressionConstant::Stanag4406,
             b"nsep" => ExpressionConstant::Nsep,
+            b"opportunistic" => ExpressionConstant::Opportunistic,
+            b"required" => ExpressionConstant::Required,
+            b"manual" => ExpressionConstant::Manual,
+            b"verified" => ExpressionConstant::Verified,
+            b"discovered" => ExpressionConstant::Discovered,
+            b"harvested" => ExpressionConstant::Harvested,
+            b"unverified" => ExpressionConstant::Unverified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -3600,12 +5960,6 @@ impl EnumImpl for ExpressionConstant {
             ExpressionConstant::Relaxed => "relaxed",
             ExpressionConstant::Strict => "strict",
             ExpressionConstant::Disable => "disable",
-            ExpressionConstant::Optional => "optional",
-            ExpressionConstant::Require => "require",
-            ExpressionConstant::Ipv4Only => "ipv4_only",
-            ExpressionConstant::Ipv6Only => "ipv6_only",
-            ExpressionConstant::Ipv6ThenIpv4 => "ipv6_then_ipv4",
-            ExpressionConstant::Ipv4ThenIpv6 => "ipv4_then_ipv6",
             ExpressionConstant::Hourly => "hourly",
             ExpressionConstant::Daily => "daily",
             ExpressionConstant::Weekly => "weekly",
@@ -3616,6 +5970,13 @@ impl EnumImpl for ExpressionConstant {
             ExpressionConstant::Mixer => "mixer",
             ExpressionConstant::Stanag4406 => "stanag4406",
             ExpressionConstant::Nsep => "nsep",
+            ExpressionConstant::Opportunistic => "opportunistic",
+            ExpressionConstant::Required => "required",
+            ExpressionConstant::Manual => "manual",
+            ExpressionConstant::Verified => "verified",
+            ExpressionConstant::Discovered => "discovered",
+            ExpressionConstant::Harvested => "harvested",
+            ExpressionConstant::Unverified => "unverified",
         }
     }
 
@@ -3628,27 +5989,28 @@ impl EnumImpl for ExpressionConstant {
             0 => Some(ExpressionConstant::Relaxed),
             1 => Some(ExpressionConstant::Strict),
             2 => Some(ExpressionConstant::Disable),
-            3 => Some(ExpressionConstant::Optional),
-            4 => Some(ExpressionConstant::Require),
-            5 => Some(ExpressionConstant::Ipv4Only),
-            6 => Some(ExpressionConstant::Ipv6Only),
-            7 => Some(ExpressionConstant::Ipv6ThenIpv4),
-            8 => Some(ExpressionConstant::Ipv4ThenIpv6),
-            9 => Some(ExpressionConstant::Hourly),
-            10 => Some(ExpressionConstant::Daily),
-            11 => Some(ExpressionConstant::Weekly),
-            12 => Some(ExpressionConstant::Login),
-            13 => Some(ExpressionConstant::Plain),
-            14 => Some(ExpressionConstant::Xoauth2),
-            15 => Some(ExpressionConstant::Oauthbearer),
-            16 => Some(ExpressionConstant::Mixer),
-            17 => Some(ExpressionConstant::Stanag4406),
-            18 => Some(ExpressionConstant::Nsep),
+            3 => Some(ExpressionConstant::Hourly),
+            4 => Some(ExpressionConstant::Daily),
+            5 => Some(ExpressionConstant::Weekly),
+            6 => Some(ExpressionConstant::Login),
+            7 => Some(ExpressionConstant::Plain),
+            8 => Some(ExpressionConstant::Xoauth2),
+            9 => Some(ExpressionConstant::Oauthbearer),
+            10 => Some(ExpressionConstant::Mixer),
+            11 => Some(ExpressionConstant::Stanag4406),
+            12 => Some(ExpressionConstant::Nsep),
+            13 => Some(ExpressionConstant::Opportunistic),
+            14 => Some(ExpressionConstant::Required),
+            15 => Some(ExpressionConstant::Manual),
+            16 => Some(ExpressionConstant::Verified),
+            17 => Some(ExpressionConstant::Discovered),
+            18 => Some(ExpressionConstant::Harvested),
+            19 => Some(ExpressionConstant::Unverified),
             _ => None,
         }
     }
 
-    const COUNT: usize = 19;
+    const COUNT: usize = 20;
 }
 
 impl serde::Serialize for ExpressionConstant {
@@ -3749,7 +6111,6 @@ impl EnumImpl for ExpressionVariable {
             b"reply_to.local" => ExpressionVariable::ReplyToLocal,
             b"reply_to.name" => ExpressionVariable::ReplyToName,
             b"retry_num" => ExpressionVariable::RetryNum,
-            b"reverse_ip" => ExpressionVariable::ReverseIp,
             b"scheme" => ExpressionVariable::Scheme,
             b"sender" => ExpressionVariable::Sender,
             b"sender_domain" => ExpressionVariable::SenderDomain,
@@ -3764,8 +6125,13 @@ impl EnumImpl for ExpressionVariable {
             b"to.local" => ExpressionVariable::ToLocal,
             b"to.name" => ExpressionVariable::ToName,
             b"url" => ExpressionVariable::Url,
+            b"url_original" => ExpressionVariable::UrlOriginal,
             b"value" => ExpressionVariable::Value,
             b"value_lower" => ExpressionVariable::ValueLower,
+            b"spam_score" => ExpressionVariable::SpamScore,
+            b"spam_probability" => ExpressionVariable::SpamProbability,
+            b"spam_threshold" => ExpressionVariable::SpamThreshold,
+            b"is_signed" => ExpressionVariable::IsSigned,
         }
         .copied()
     }
@@ -3846,7 +6212,6 @@ impl EnumImpl for ExpressionVariable {
             ExpressionVariable::ReplyToLocal => "reply_to.local",
             ExpressionVariable::ReplyToName => "reply_to.name",
             ExpressionVariable::RetryNum => "retry_num",
-            ExpressionVariable::ReverseIp => "reverse_ip",
             ExpressionVariable::Scheme => "scheme",
             ExpressionVariable::Sender => "sender",
             ExpressionVariable::SenderDomain => "sender_domain",
@@ -3861,8 +6226,13 @@ impl EnumImpl for ExpressionVariable {
             ExpressionVariable::ToLocal => "to.local",
             ExpressionVariable::ToName => "to.name",
             ExpressionVariable::Url => "url",
+            ExpressionVariable::UrlOriginal => "url_original",
             ExpressionVariable::Value => "value",
             ExpressionVariable::ValueLower => "value_lower",
+            ExpressionVariable::SpamScore => "spam_score",
+            ExpressionVariable::SpamProbability => "spam_probability",
+            ExpressionVariable::SpamThreshold => "spam_threshold",
+            ExpressionVariable::IsSigned => "is_signed",
         }
     }
 
@@ -3946,28 +6316,32 @@ impl EnumImpl for ExpressionVariable {
             71 => Some(ExpressionVariable::ReplyToLocal),
             72 => Some(ExpressionVariable::ReplyToName),
             73 => Some(ExpressionVariable::RetryNum),
-            74 => Some(ExpressionVariable::ReverseIp),
-            75 => Some(ExpressionVariable::Scheme),
-            76 => Some(ExpressionVariable::Sender),
-            77 => Some(ExpressionVariable::SenderDomain),
-            78 => Some(ExpressionVariable::Size),
-            79 => Some(ExpressionVariable::Sld),
-            80 => Some(ExpressionVariable::Source),
-            81 => Some(ExpressionVariable::Subject),
-            82 => Some(ExpressionVariable::SubjectThread),
-            83 => Some(ExpressionVariable::SubjectWords),
-            84 => Some(ExpressionVariable::To),
-            85 => Some(ExpressionVariable::ToDomain),
-            86 => Some(ExpressionVariable::ToLocal),
-            87 => Some(ExpressionVariable::ToName),
-            88 => Some(ExpressionVariable::Url),
+            74 => Some(ExpressionVariable::Scheme),
+            75 => Some(ExpressionVariable::Sender),
+            76 => Some(ExpressionVariable::SenderDomain),
+            77 => Some(ExpressionVariable::Size),
+            78 => Some(ExpressionVariable::Sld),
+            79 => Some(ExpressionVariable::Source),
+            80 => Some(ExpressionVariable::Subject),
+            81 => Some(ExpressionVariable::SubjectThread),
+            82 => Some(ExpressionVariable::SubjectWords),
+            83 => Some(ExpressionVariable::To),
+            84 => Some(ExpressionVariable::ToDomain),
+            85 => Some(ExpressionVariable::ToLocal),
+            86 => Some(ExpressionVariable::ToName),
+            87 => Some(ExpressionVariable::Url),
+            88 => Some(ExpressionVariable::UrlOriginal),
             89 => Some(ExpressionVariable::Value),
             90 => Some(ExpressionVariable::ValueLower),
+            91 => Some(ExpressionVariable::SpamScore),
+            92 => Some(ExpressionVariable::SpamProbability),
+            93 => Some(ExpressionVariable::SpamThreshold),
+            94 => Some(ExpressionVariable::IsSigned),
             _ => None,
         }
     }
 
-    const COUNT: usize = 91;
+    const COUNT: usize = 95;
 }
 
 impl serde::Serialize for ExpressionVariable {
@@ -3989,15 +6363,75 @@ impl<'de> serde::Deserialize<'de> for ExpressionVariable {
     }
 }
 
+impl EnumImpl for ExternalPublicKeyStatus {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            ExternalPublicKeyStatus,
+            b"active" => ExternalPublicKeyStatus::Active,
+            b"disabled" => ExternalPublicKeyStatus::Disabled,
+            b"pendingApproval" => ExternalPublicKeyStatus::PendingApproval,
+            b"rejected" => ExternalPublicKeyStatus::Rejected,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            ExternalPublicKeyStatus::Active => "active",
+            ExternalPublicKeyStatus::Disabled => "disabled",
+            ExternalPublicKeyStatus::PendingApproval => "pendingApproval",
+            ExternalPublicKeyStatus::Rejected => "rejected",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(ExternalPublicKeyStatus::Active),
+            1 => Some(ExternalPublicKeyStatus::Disabled),
+            2 => Some(ExternalPublicKeyStatus::PendingApproval),
+            3 => Some(ExternalPublicKeyStatus::Rejected),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for ExternalPublicKeyStatus {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ExternalPublicKeyStatus {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for FailureReportingOption {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            FailureReportingOption,
             b"all" => FailureReportingOption::All,
             b"any" => FailureReportingOption::Any,
             b"dkimFailure" => FailureReportingOption::DkimFailure,
             b"spfFailure" => FailureReportingOption::SpfFailure,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -4045,14 +6479,321 @@ impl<'de> serde::Deserialize<'de> for FailureReportingOption {
     }
 }
 
+impl EnumImpl for FormQuestionKind {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            FormQuestionKind,
+            b"shortText" => FormQuestionKind::ShortText,
+            b"longText" => FormQuestionKind::LongText,
+            b"singleChoice" => FormQuestionKind::SingleChoice,
+            b"multipleChoice" => FormQuestionKind::MultipleChoice,
+            b"dropdown" => FormQuestionKind::Dropdown,
+            b"checkbox" => FormQuestionKind::Checkbox,
+            b"number" => FormQuestionKind::Number,
+            b"date" => FormQuestionKind::Date,
+            b"phone" => FormQuestionKind::Phone,
+            b"email" => FormQuestionKind::Email,
+            b"url" => FormQuestionKind::Url,
+            b"address" => FormQuestionKind::Address,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            FormQuestionKind::ShortText => "shortText",
+            FormQuestionKind::LongText => "longText",
+            FormQuestionKind::SingleChoice => "singleChoice",
+            FormQuestionKind::MultipleChoice => "multipleChoice",
+            FormQuestionKind::Dropdown => "dropdown",
+            FormQuestionKind::Checkbox => "checkbox",
+            FormQuestionKind::Number => "number",
+            FormQuestionKind::Date => "date",
+            FormQuestionKind::Phone => "phone",
+            FormQuestionKind::Email => "email",
+            FormQuestionKind::Url => "url",
+            FormQuestionKind::Address => "address",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(FormQuestionKind::ShortText),
+            1 => Some(FormQuestionKind::LongText),
+            2 => Some(FormQuestionKind::SingleChoice),
+            3 => Some(FormQuestionKind::MultipleChoice),
+            4 => Some(FormQuestionKind::Dropdown),
+            5 => Some(FormQuestionKind::Checkbox),
+            6 => Some(FormQuestionKind::Number),
+            7 => Some(FormQuestionKind::Date),
+            8 => Some(FormQuestionKind::Phone),
+            9 => Some(FormQuestionKind::Email),
+            10 => Some(FormQuestionKind::Url),
+            11 => Some(FormQuestionKind::Address),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 12;
+}
+
+impl serde::Serialize for FormQuestionKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FormQuestionKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for FoundationDbClusterType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            FoundationDbClusterType,
+            b"File" => FoundationDbClusterType::File,
+            b"Manual" => FoundationDbClusterType::Manual,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            FoundationDbClusterType::File => "File",
+            FoundationDbClusterType::Manual => "Manual",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(FoundationDbClusterType::File),
+            1 => Some(FoundationDbClusterType::Manual),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for FoundationDbClusterType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FoundationDbClusterType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for FoundationDbProtocol {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            FoundationDbProtocol,
+            b"negotiate" => FoundationDbProtocol::Negotiate,
+            b"v71" => FoundationDbProtocol::V71,
+            b"v72" => FoundationDbProtocol::V72,
+            b"v73" => FoundationDbProtocol::V73,
+            b"v74" => FoundationDbProtocol::V74,
+            b"v80" => FoundationDbProtocol::V80,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            FoundationDbProtocol::Negotiate => "negotiate",
+            FoundationDbProtocol::V71 => "v71",
+            FoundationDbProtocol::V72 => "v72",
+            FoundationDbProtocol::V73 => "v73",
+            FoundationDbProtocol::V74 => "v74",
+            FoundationDbProtocol::V80 => "v80",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(FoundationDbProtocol::Negotiate),
+            1 => Some(FoundationDbProtocol::V71),
+            2 => Some(FoundationDbProtocol::V72),
+            3 => Some(FoundationDbProtocol::V73),
+            4 => Some(FoundationDbProtocol::V74),
+            5 => Some(FoundationDbProtocol::V80),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 6;
+}
+
+impl serde::Serialize for FoundationDbProtocol {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FoundationDbProtocol {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for FoundationDbTlsType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            FoundationDbTlsType,
+            b"Default" => FoundationDbTlsType::Default,
+            b"Manual" => FoundationDbTlsType::Manual,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            FoundationDbTlsType::Default => "Default",
+            FoundationDbTlsType::Manual => "Manual",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(FoundationDbTlsType::Default),
+            1 => Some(FoundationDbTlsType::Manual),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for FoundationDbTlsType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FoundationDbTlsType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for HeaderProtection {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            HeaderProtection,
+            b"none" => HeaderProtection::None,
+            b"noConfidentiality" => HeaderProtection::NoConfidentiality,
+            b"baseline" => HeaderProtection::Baseline,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            HeaderProtection::None => "none",
+            HeaderProtection::NoConfidentiality => "noConfidentiality",
+            HeaderProtection::Baseline => "baseline",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(HeaderProtection::None),
+            1 => Some(HeaderProtection::NoConfidentiality),
+            2 => Some(HeaderProtection::Baseline),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for HeaderProtection {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for HeaderProtection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for HttpAuthType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            HttpAuthType,
             b"Unauthenticated" => HttpAuthType::Unauthenticated,
             b"Basic" => HttpAuthType::Basic,
             b"Bearer" => HttpAuthType::Bearer,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -4100,11 +6841,13 @@ impl<'de> serde::Deserialize<'de> for HttpAuthType {
 
 impl EnumImpl for HttpLookupFormatType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            HttpLookupFormatType,
             b"Csv" => HttpLookupFormatType::Csv,
             b"List" => HttpLookupFormatType::List,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -4148,14 +6891,75 @@ impl<'de> serde::Deserialize<'de> for HttpLookupFormatType {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
+impl EnumImpl for HttpSmsEncoding {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            HttpSmsEncoding,
+            b"form" => HttpSmsEncoding::Form,
+            b"json" => HttpSmsEncoding::Json,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            HttpSmsEncoding::Form => "form",
+            HttpSmsEncoding::Json => "json",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(HttpSmsEncoding::Form),
+            1 => Some(HttpSmsEncoding::Json),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for HttpSmsEncoding {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for HttpSmsEncoding {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
 impl EnumImpl for InMemoryStoreBaseType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            InMemoryStoreBaseType,
             b"Redis" => InMemoryStoreBaseType::Redis,
             b"RedisCluster" => InMemoryStoreBaseType::RedisCluster,
             b"RedisSentinel" => InMemoryStoreBaseType::RedisSentinel,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -4182,6 +6986,7 @@ impl EnumImpl for InMemoryStoreBaseType {
     const COUNT: usize = 3;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for InMemoryStoreBaseType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -4191,6 +6996,7 @@ impl serde::Serialize for InMemoryStoreBaseType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for InMemoryStoreBaseType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -4201,25 +7007,54 @@ impl<'de> serde::Deserialize<'de> for InMemoryStoreBaseType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for InMemoryStoreType {
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            InMemoryStoreType,
             b"Default" => InMemoryStoreType::Default,
             b"Sharded" => InMemoryStoreType::Sharded,
             b"Redis" => InMemoryStoreType::Redis,
             b"RedisCluster" => InMemoryStoreType::RedisCluster,
             b"RedisSentinel" => InMemoryStoreType::RedisSentinel,
+            b"Keep" => InMemoryStoreType::Keep,
         }
+        .copied()
+    }
+
+    // SPDX-SnippetEnd
+    #[cfg(not(feature = "enterprise"))]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            InMemoryStoreType,
+            b"Default" => InMemoryStoreType::Default,
+            b"Redis" => InMemoryStoreType::Redis,
+            b"RedisCluster" => InMemoryStoreType::RedisCluster,
+            b"RedisSentinel" => InMemoryStoreType::RedisSentinel,
+            b"Keep" => InMemoryStoreType::Keep,
+        }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
             InMemoryStoreType::Default => "Default",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             InMemoryStoreType::Sharded => "Sharded",
+            // SPDX-SnippetEnd
             InMemoryStoreType::Redis => "Redis",
             InMemoryStoreType::RedisCluster => "RedisCluster",
             InMemoryStoreType::RedisSentinel => "RedisSentinel",
+            InMemoryStoreType::Keep => "Keep",
         }
     }
 
@@ -4230,15 +7065,21 @@ impl EnumImpl for InMemoryStoreType {
     fn from_id(id: u16) -> Option<Self> {
         match id {
             0 => Some(InMemoryStoreType::Default),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             1 => Some(InMemoryStoreType::Sharded),
+            // SPDX-SnippetEnd
             2 => Some(InMemoryStoreType::Redis),
             3 => Some(InMemoryStoreType::RedisCluster),
             4 => Some(InMemoryStoreType::RedisSentinel),
+            5 => Some(InMemoryStoreType::Keep),
             _ => None,
         }
     }
 
-    const COUNT: usize = 5;
+    const COUNT: usize = 6;
 }
 
 impl serde::Serialize for InMemoryStoreType {
@@ -4260,23 +7101,27 @@ impl<'de> serde::Deserialize<'de> for InMemoryStoreType {
     }
 }
 
-impl EnumImpl for IndexDocumentType {
+impl EnumImpl for InMemorySwapStoreType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
-            b"email" => IndexDocumentType::Email,
-            b"calendar" => IndexDocumentType::Calendar,
-            b"contacts" => IndexDocumentType::Contacts,
-            b"file" => IndexDocumentType::File,
+            InMemorySwapStoreType,
+            b"Default" => InMemorySwapStoreType::Default,
+            b"Redis" => InMemorySwapStoreType::Redis,
+            b"RedisCluster" => InMemorySwapStoreType::RedisCluster,
+            b"RedisSentinel" => InMemorySwapStoreType::RedisSentinel,
+            b"Keep" => InMemorySwapStoreType::Keep,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
-            IndexDocumentType::Email => "email",
-            IndexDocumentType::Calendar => "calendar",
-            IndexDocumentType::Contacts => "contacts",
-            IndexDocumentType::File => "file",
+            InMemorySwapStoreType::Default => "Default",
+            InMemorySwapStoreType::Redis => "Redis",
+            InMemorySwapStoreType::RedisCluster => "RedisCluster",
+            InMemorySwapStoreType::RedisSentinel => "RedisSentinel",
+            InMemorySwapStoreType::Keep => "Keep",
         }
     }
 
@@ -4286,18 +7131,19 @@ impl EnumImpl for IndexDocumentType {
 
     fn from_id(id: u16) -> Option<Self> {
         match id {
-            0 => Some(IndexDocumentType::Email),
-            1 => Some(IndexDocumentType::Calendar),
-            2 => Some(IndexDocumentType::Contacts),
-            3 => Some(IndexDocumentType::File),
+            0 => Some(InMemorySwapStoreType::Default),
+            1 => Some(InMemorySwapStoreType::Redis),
+            2 => Some(InMemorySwapStoreType::RedisCluster),
+            3 => Some(InMemorySwapStoreType::RedisSentinel),
+            4 => Some(InMemorySwapStoreType::Keep),
             _ => None,
         }
     }
 
-    const COUNT: usize = 4;
+    const COUNT: usize = 5;
 }
 
-impl serde::Serialize for IndexDocumentType {
+impl serde::Serialize for InMemorySwapStoreType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -4306,7 +7152,148 @@ impl serde::Serialize for IndexDocumentType {
     }
 }
 
-impl<'de> serde::Deserialize<'de> for IndexDocumentType {
+impl<'de> serde::Deserialize<'de> for InMemorySwapStoreType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for IndexStatusType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            IndexStatusType,
+            b"Running" => IndexStatusType::Running,
+            b"Failed" => IndexStatusType::Failed,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            IndexStatusType::Running => "Running",
+            IndexStatusType::Failed => "Failed",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(IndexStatusType::Running),
+            1 => Some(IndexStatusType::Failed),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for IndexStatusType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for IndexStatusType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for IndexType {
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            IndexType,
+            b"telemetry" => IndexType::Telemetry,
+            b"email" => IndexType::Email,
+            b"calendar" => IndexType::Calendar,
+            b"contacts" => IndexType::Contacts,
+            b"file" => IndexType::File,
+        }
+        .copied()
+    }
+
+    // SPDX-SnippetEnd
+    #[cfg(not(feature = "enterprise"))]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            IndexType,
+            b"email" => IndexType::Email,
+            b"calendar" => IndexType::Calendar,
+            b"contacts" => IndexType::Contacts,
+            b"file" => IndexType::File,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            IndexType::Telemetry => "telemetry",
+            // SPDX-SnippetEnd
+            IndexType::Email => "email",
+            IndexType::Calendar => "calendar",
+            IndexType::Contacts => "contacts",
+            IndexType::File => "file",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            0 => Some(IndexType::Telemetry),
+            // SPDX-SnippetEnd
+            1 => Some(IndexType::Email),
+            2 => Some(IndexType::Calendar),
+            3 => Some(IndexType::Contacts),
+            4 => Some(IndexType::File),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for IndexType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for IndexType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -4318,11 +7305,13 @@ impl<'de> serde::Deserialize<'de> for IndexDocumentType {
 
 impl EnumImpl for IpProtocol {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            IpProtocol,
             b"udp" => IpProtocol::Udp,
             b"tcp" => IpProtocol::Tcp,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -4368,11 +7357,13 @@ impl<'de> serde::Deserialize<'de> for IpProtocol {
 
 impl EnumImpl for JokerAuthType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            JokerAuthType,
             b"ApiKey" => JokerAuthType::ApiKey,
             b"UsernamePassword" => JokerAuthType::UsernamePassword,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -4418,8 +7409,9 @@ impl<'de> serde::Deserialize<'de> for JokerAuthType {
 
 impl EnumImpl for JwtSignatureAlgorithm {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            JwtSignatureAlgorithm,
             b"es256" => JwtSignatureAlgorithm::Es256,
             b"es384" => JwtSignatureAlgorithm::Es384,
             b"ps256" => JwtSignatureAlgorithm::Ps256,
@@ -4432,6 +7424,7 @@ impl EnumImpl for JwtSignatureAlgorithm {
             b"hs384" => JwtSignatureAlgorithm::Hs384,
             b"hs512" => JwtSignatureAlgorithm::Hs512,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -4493,689 +7486,21 @@ impl<'de> serde::Deserialize<'de> for JwtSignatureAlgorithm {
     }
 }
 
-impl EnumImpl for Locale {
+impl EnumImpl for KeepStreamMode {
     fn parse(value: &str) -> Option<Self> {
         hashify::map! {
             value.as_bytes(),
-            Locale,
-            b"POSIX" => Locale::POSIX,
-            b"aa_DJ" => Locale::AaDJ,
-            b"aa_ER" => Locale::AaER,
-            b"aa_ER@saaho" => Locale::AaERSaaho,
-            b"aa_ET" => Locale::AaET,
-            b"af_ZA" => Locale::AfZA,
-            b"agr_PE" => Locale::AgrPE,
-            b"ak_GH" => Locale::AkGH,
-            b"am_ET" => Locale::AmET,
-            b"an_ES" => Locale::AnES,
-            b"anp_IN" => Locale::AnpIN,
-            b"ar_AE" => Locale::ArAE,
-            b"ar_BH" => Locale::ArBH,
-            b"ar_DZ" => Locale::ArDZ,
-            b"ar_EG" => Locale::ArEG,
-            b"ar_IN" => Locale::ArIN,
-            b"ar_IQ" => Locale::ArIQ,
-            b"ar_JO" => Locale::ArJO,
-            b"ar_KW" => Locale::ArKW,
-            b"ar_LB" => Locale::ArLB,
-            b"ar_LY" => Locale::ArLY,
-            b"ar_MA" => Locale::ArMA,
-            b"ar_OM" => Locale::ArOM,
-            b"ar_QA" => Locale::ArQA,
-            b"ar_SA" => Locale::ArSA,
-            b"ar_SD" => Locale::ArSD,
-            b"ar_SS" => Locale::ArSS,
-            b"ar_SY" => Locale::ArSY,
-            b"ar_TN" => Locale::ArTN,
-            b"ar_YE" => Locale::ArYE,
-            b"as_IN" => Locale::AsIN,
-            b"ast_ES" => Locale::AstES,
-            b"ayc_PE" => Locale::AycPE,
-            b"az_AZ" => Locale::AzAZ,
-            b"az_IR" => Locale::AzIR,
-            b"be_BY" => Locale::BeBY,
-            b"be_BY@latin" => Locale::BeBYLatin,
-            b"bem_ZM" => Locale::BemZM,
-            b"ber_DZ" => Locale::BerDZ,
-            b"ber_MA" => Locale::BerMA,
-            b"bg_BG" => Locale::BgBG,
-            b"bhb_IN" => Locale::BhbIN,
-            b"bho_IN" => Locale::BhoIN,
-            b"bho_NP" => Locale::BhoNP,
-            b"bi_VU" => Locale::BiVU,
-            b"bn_BD" => Locale::BnBD,
-            b"bn_IN" => Locale::BnIN,
-            b"bo_CN" => Locale::BoCN,
-            b"bo_IN" => Locale::BoIN,
-            b"br_FR" => Locale::BrFR,
-            b"br_FR@euro" => Locale::BrFREuro,
-            b"brx_IN" => Locale::BrxIN,
-            b"bs_BA" => Locale::BsBA,
-            b"byn_ER" => Locale::BynER,
-            b"ca_AD" => Locale::CaAD,
-            b"ca_ES" => Locale::CaES,
-            b"ca_ES@euro" => Locale::CaESEuro,
-            b"ca_ES@valencia" => Locale::CaESValencia,
-            b"ca_FR" => Locale::CaFR,
-            b"ca_IT" => Locale::CaIT,
-            b"ce_RU" => Locale::CeRU,
-            b"chr_US" => Locale::ChrUS,
-            b"cmn_TW" => Locale::CmnTW,
-            b"crh_UA" => Locale::CrhUA,
-            b"cs_CZ" => Locale::CsCZ,
-            b"csb_PL" => Locale::CsbPL,
-            b"cv_RU" => Locale::CvRU,
-            b"cy_GB" => Locale::CyGB,
-            b"da_DK" => Locale::DaDK,
-            b"de_AT" => Locale::DeAT,
-            b"de_AT@euro" => Locale::DeATEuro,
-            b"de_BE" => Locale::DeBE,
-            b"de_BE@euro" => Locale::DeBEEuro,
-            b"de_CH" => Locale::DeCH,
-            b"de_DE" => Locale::DeDE,
-            b"de_DE@euro" => Locale::DeDEEuro,
-            b"de_IT" => Locale::DeIT,
-            b"de_LI" => Locale::DeLI,
-            b"de_LU" => Locale::DeLU,
-            b"de_LU@euro" => Locale::DeLUEuro,
-            b"doi_IN" => Locale::DoiIN,
-            b"dsb_DE" => Locale::DsbDE,
-            b"dv_MV" => Locale::DvMV,
-            b"dz_BT" => Locale::DzBT,
-            b"el_CY" => Locale::ElCY,
-            b"el_GR" => Locale::ElGR,
-            b"el_GR@euro" => Locale::ElGREuro,
-            b"en_AG" => Locale::EnAG,
-            b"en_AU" => Locale::EnAU,
-            b"en_BW" => Locale::EnBW,
-            b"en_CA" => Locale::EnCA,
-            b"en_DK" => Locale::EnDK,
-            b"en_GB" => Locale::EnGB,
-            b"en_HK" => Locale::EnHK,
-            b"en_IE" => Locale::EnIE,
-            b"en_IE@euro" => Locale::EnIEEuro,
-            b"en_IL" => Locale::EnIL,
-            b"en_IN" => Locale::EnIN,
-            b"en_NG" => Locale::EnNG,
-            b"en_NZ" => Locale::EnNZ,
-            b"en_PH" => Locale::EnPH,
-            b"en_SC" => Locale::EnSC,
-            b"en_SG" => Locale::EnSG,
-            b"en_US" => Locale::EnUS,
-            b"en_ZA" => Locale::EnZA,
-            b"en_ZM" => Locale::EnZM,
-            b"en_ZW" => Locale::EnZW,
-            b"eo" => Locale::Eo,
-            b"es_AR" => Locale::EsAR,
-            b"es_BO" => Locale::EsBO,
-            b"es_CL" => Locale::EsCL,
-            b"es_CO" => Locale::EsCO,
-            b"es_CR" => Locale::EsCR,
-            b"es_CU" => Locale::EsCU,
-            b"es_DO" => Locale::EsDO,
-            b"es_EC" => Locale::EsEC,
-            b"es_ES" => Locale::EsES,
-            b"es_ES@euro" => Locale::EsESEuro,
-            b"es_GT" => Locale::EsGT,
-            b"es_HN" => Locale::EsHN,
-            b"es_MX" => Locale::EsMX,
-            b"es_NI" => Locale::EsNI,
-            b"es_PA" => Locale::EsPA,
-            b"es_PE" => Locale::EsPE,
-            b"es_PR" => Locale::EsPR,
-            b"es_PY" => Locale::EsPY,
-            b"es_SV" => Locale::EsSV,
-            b"es_US" => Locale::EsUS,
-            b"es_UY" => Locale::EsUY,
-            b"es_VE" => Locale::EsVE,
-            b"et_EE" => Locale::EtEE,
-            b"eu_ES" => Locale::EuES,
-            b"eu_ES@euro" => Locale::EuESEuro,
-            b"fa_IR" => Locale::FaIR,
-            b"ff_SN" => Locale::FfSN,
-            b"fi_FI" => Locale::FiFI,
-            b"fi_FI@euro" => Locale::FiFIEuro,
-            b"fil_PH" => Locale::FilPH,
-            b"fo_FO" => Locale::FoFO,
-            b"fr_BE" => Locale::FrBE,
-            b"fr_BE@euro" => Locale::FrBEEuro,
-            b"fr_CA" => Locale::FrCA,
-            b"fr_CH" => Locale::FrCH,
-            b"fr_FR" => Locale::FrFR,
-            b"fr_FR@euro" => Locale::FrFREuro,
-            b"fr_LU" => Locale::FrLU,
-            b"fr_LU@euro" => Locale::FrLUEuro,
-            b"fur_IT" => Locale::FurIT,
-            b"fy_DE" => Locale::FyDE,
-            b"fy_NL" => Locale::FyNL,
-            b"ga_IE" => Locale::GaIE,
-            b"ga_IE@euro" => Locale::GaIEEuro,
-            b"gd_GB" => Locale::GdGB,
-            b"gez_ER" => Locale::GezER,
-            b"gez_ER@abegede" => Locale::GezERAbegede,
-            b"gez_ET" => Locale::GezET,
-            b"gez_ET@abegede" => Locale::GezETAbegede,
-            b"gl_ES" => Locale::GlES,
-            b"gl_ES@euro" => Locale::GlESEuro,
-            b"gu_IN" => Locale::GuIN,
-            b"gv_GB" => Locale::GvGB,
-            b"ha_NG" => Locale::HaNG,
-            b"hak_TW" => Locale::HakTW,
-            b"he_IL" => Locale::HeIL,
-            b"hi_IN" => Locale::HiIN,
-            b"hif_FJ" => Locale::HifFJ,
-            b"hne_IN" => Locale::HneIN,
-            b"hr_HR" => Locale::HrHR,
-            b"hsb_DE" => Locale::HsbDE,
-            b"ht_HT" => Locale::HtHT,
-            b"hu_HU" => Locale::HuHU,
-            b"hy_AM" => Locale::HyAM,
-            b"ia_FR" => Locale::IaFR,
-            b"id_ID" => Locale::IdID,
-            b"ig_NG" => Locale::IgNG,
-            b"ik_CA" => Locale::IkCA,
-            b"is_IS" => Locale::IsIS,
-            b"it_CH" => Locale::ItCH,
-            b"it_IT" => Locale::ItIT,
-            b"it_IT@euro" => Locale::ItITEuro,
-            b"iu_CA" => Locale::IuCA,
-            b"ja_JP" => Locale::JaJP,
-            b"ka_GE" => Locale::KaGE,
-            b"kab_DZ" => Locale::KabDZ,
-            b"kk_KZ" => Locale::KkKZ,
-            b"kl_GL" => Locale::KlGL,
-            b"km_KH" => Locale::KmKH,
-            b"kn_IN" => Locale::KnIN,
-            b"ko_KR" => Locale::KoKR,
-            b"kok_IN" => Locale::KokIN,
-            b"ks_IN" => Locale::KsIN,
-            b"ks_IN@devanagari" => Locale::KsINDevanagari,
-            b"ku_TR" => Locale::KuTR,
-            b"kw_GB" => Locale::KwGB,
-            b"ky_KG" => Locale::KyKG,
-            b"lb_LU" => Locale::LbLU,
-            b"lg_UG" => Locale::LgUG,
-            b"li_BE" => Locale::LiBE,
-            b"li_NL" => Locale::LiNL,
-            b"lij_IT" => Locale::LijIT,
-            b"ln_CD" => Locale::LnCD,
-            b"lo_LA" => Locale::LoLA,
-            b"lt_LT" => Locale::LtLT,
-            b"lv_LV" => Locale::LvLV,
-            b"lzh_TW" => Locale::LzhTW,
-            b"mag_IN" => Locale::MagIN,
-            b"mai_IN" => Locale::MaiIN,
-            b"mai_NP" => Locale::MaiNP,
-            b"mfe_MU" => Locale::MfeMU,
-            b"mg_MG" => Locale::MgMG,
-            b"mhr_RU" => Locale::MhrRU,
-            b"mi_NZ" => Locale::MiNZ,
-            b"miq_NI" => Locale::MiqNI,
-            b"mjw_IN" => Locale::MjwIN,
-            b"mk_MK" => Locale::MkMK,
-            b"ml_IN" => Locale::MlIN,
-            b"mn_MN" => Locale::MnMN,
-            b"mni_IN" => Locale::MniIN,
-            b"mnw_MM" => Locale::MnwMM,
-            b"mr_IN" => Locale::MrIN,
-            b"ms_MY" => Locale::MsMY,
-            b"mt_MT" => Locale::MtMT,
-            b"my_MM" => Locale::MyMM,
-            b"nan_TW" => Locale::NanTW,
-            b"nan_TW@latin" => Locale::NanTWLatin,
-            b"nb_NO" => Locale::NbNO,
-            b"nds_DE" => Locale::NdsDE,
-            b"nds_NL" => Locale::NdsNL,
-            b"ne_NP" => Locale::NeNP,
-            b"nhn_MX" => Locale::NhnMX,
-            b"niu_NU" => Locale::NiuNU,
-            b"niu_NZ" => Locale::NiuNZ,
-            b"nl_AW" => Locale::NlAW,
-            b"nl_BE" => Locale::NlBE,
-            b"nl_BE@euro" => Locale::NlBEEuro,
-            b"nl_NL" => Locale::NlNL,
-            b"nl_NL@euro" => Locale::NlNLEuro,
-            b"nn_NO" => Locale::NnNO,
-            b"nr_ZA" => Locale::NrZA,
-            b"nso_ZA" => Locale::NsoZA,
-            b"oc_FR" => Locale::OcFR,
-            b"om_ET" => Locale::OmET,
-            b"om_KE" => Locale::OmKE,
-            b"or_IN" => Locale::OrIN,
-            b"os_RU" => Locale::OsRU,
-            b"pa_IN" => Locale::PaIN,
-            b"pa_PK" => Locale::PaPK,
-            b"pap_AW" => Locale::PapAW,
-            b"pap_CW" => Locale::PapCW,
-            b"pl_PL" => Locale::PlPL,
-            b"ps_AF" => Locale::PsAF,
-            b"pt_BR" => Locale::PtBR,
-            b"pt_PT" => Locale::PtPT,
-            b"pt_PT@euro" => Locale::PtPTEuro,
-            b"quz_PE" => Locale::QuzPE,
-            b"raj_IN" => Locale::RajIN,
-            b"ro_RO" => Locale::RoRO,
-            b"ru_RU" => Locale::RuRU,
-            b"ru_UA" => Locale::RuUA,
-            b"rw_RW" => Locale::RwRW,
-            b"sa_IN" => Locale::SaIN,
-            b"sah_RU" => Locale::SahRU,
-            b"sat_IN" => Locale::SatIN,
-            b"sc_IT" => Locale::ScIT,
-            b"sd_IN" => Locale::SdIN,
-            b"sd_IN@devanagari" => Locale::SdINDevanagari,
-            b"se_NO" => Locale::SeNO,
-            b"sgs_LT" => Locale::SgsLT,
-            b"shn_MM" => Locale::ShnMM,
-            b"shs_CA" => Locale::ShsCA,
-            b"si_LK" => Locale::SiLK,
-            b"sid_ET" => Locale::SidET,
-            b"sk_SK" => Locale::SkSK,
-            b"sl_SI" => Locale::SlSI,
-            b"sm_WS" => Locale::SmWS,
-            b"so_DJ" => Locale::SoDJ,
-            b"so_ET" => Locale::SoET,
-            b"so_KE" => Locale::SoKE,
-            b"so_SO" => Locale::SoSO,
-            b"sq_AL" => Locale::SqAL,
-            b"sq_MK" => Locale::SqMK,
-            b"sr_ME" => Locale::SrME,
-            b"sr_RS" => Locale::SrRS,
-            b"sr_RS@latin" => Locale::SrRSLatin,
-            b"ss_ZA" => Locale::SsZA,
-            b"st_ZA" => Locale::StZA,
-            b"sv_FI" => Locale::SvFI,
-            b"sv_FI@euro" => Locale::SvFIEuro,
-            b"sv_SE" => Locale::SvSE,
-            b"sw_KE" => Locale::SwKE,
-            b"sw_TZ" => Locale::SwTZ,
-            b"szl_PL" => Locale::SzlPL,
-            b"ta_IN" => Locale::TaIN,
-            b"ta_LK" => Locale::TaLK,
-            b"tcy_IN" => Locale::TcyIN,
-            b"te_IN" => Locale::TeIN,
-            b"tg_TJ" => Locale::TgTJ,
-            b"th_TH" => Locale::ThTH,
-            b"the_NP" => Locale::TheNP,
-            b"ti_ER" => Locale::TiER,
-            b"ti_ET" => Locale::TiET,
-            b"tig_ER" => Locale::TigER,
-            b"tk_TM" => Locale::TkTM,
-            b"tl_PH" => Locale::TlPH,
-            b"tn_ZA" => Locale::TnZA,
-            b"to_TO" => Locale::ToTO,
-            b"tpi_PG" => Locale::TpiPG,
-            b"tr_CY" => Locale::TrCY,
-            b"tr_TR" => Locale::TrTR,
-            b"ts_ZA" => Locale::TsZA,
-            b"tt_RU" => Locale::TtRU,
-            b"tt_RU@iqtelif" => Locale::TtRUIqtelif,
-            b"ug_CN" => Locale::UgCN,
-            b"uk_UA" => Locale::UkUA,
-            b"unm_US" => Locale::UnmUS,
-            b"ur_IN" => Locale::UrIN,
-            b"ur_PK" => Locale::UrPK,
-            b"uz_UZ" => Locale::UzUZ,
-            b"uz_UZ@cyrillic" => Locale::UzUZCyrillic,
-            b"ve_ZA" => Locale::VeZA,
-            b"vi_VN" => Locale::ViVN,
-            b"wa_BE" => Locale::WaBE,
-            b"wa_BE@euro" => Locale::WaBEEuro,
-            b"wae_CH" => Locale::WaeCH,
-            b"wal_ET" => Locale::WalET,
-            b"wo_SN" => Locale::WoSN,
-            b"xh_ZA" => Locale::XhZA,
-            b"yi_US" => Locale::YiUS,
-            b"yo_NG" => Locale::YoNG,
-            b"yue_HK" => Locale::YueHK,
-            b"yuw_PG" => Locale::YuwPG,
-            b"zh_CN" => Locale::ZhCN,
-            b"zh_HK" => Locale::ZhHK,
-            b"zh_SG" => Locale::ZhSG,
-            b"zh_TW" => Locale::ZhTW,
-            b"zu_ZA" => Locale::ZuZA,
+            KeepStreamMode,
+            b"everywhere" => KeepStreamMode::Everywhere,
+            b"owner" => KeepStreamMode::Owner,
         }
         .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
-            Locale::POSIX => "POSIX",
-            Locale::AaDJ => "aa_DJ",
-            Locale::AaER => "aa_ER",
-            Locale::AaERSaaho => "aa_ER@saaho",
-            Locale::AaET => "aa_ET",
-            Locale::AfZA => "af_ZA",
-            Locale::AgrPE => "agr_PE",
-            Locale::AkGH => "ak_GH",
-            Locale::AmET => "am_ET",
-            Locale::AnES => "an_ES",
-            Locale::AnpIN => "anp_IN",
-            Locale::ArAE => "ar_AE",
-            Locale::ArBH => "ar_BH",
-            Locale::ArDZ => "ar_DZ",
-            Locale::ArEG => "ar_EG",
-            Locale::ArIN => "ar_IN",
-            Locale::ArIQ => "ar_IQ",
-            Locale::ArJO => "ar_JO",
-            Locale::ArKW => "ar_KW",
-            Locale::ArLB => "ar_LB",
-            Locale::ArLY => "ar_LY",
-            Locale::ArMA => "ar_MA",
-            Locale::ArOM => "ar_OM",
-            Locale::ArQA => "ar_QA",
-            Locale::ArSA => "ar_SA",
-            Locale::ArSD => "ar_SD",
-            Locale::ArSS => "ar_SS",
-            Locale::ArSY => "ar_SY",
-            Locale::ArTN => "ar_TN",
-            Locale::ArYE => "ar_YE",
-            Locale::AsIN => "as_IN",
-            Locale::AstES => "ast_ES",
-            Locale::AycPE => "ayc_PE",
-            Locale::AzAZ => "az_AZ",
-            Locale::AzIR => "az_IR",
-            Locale::BeBY => "be_BY",
-            Locale::BeBYLatin => "be_BY@latin",
-            Locale::BemZM => "bem_ZM",
-            Locale::BerDZ => "ber_DZ",
-            Locale::BerMA => "ber_MA",
-            Locale::BgBG => "bg_BG",
-            Locale::BhbIN => "bhb_IN",
-            Locale::BhoIN => "bho_IN",
-            Locale::BhoNP => "bho_NP",
-            Locale::BiVU => "bi_VU",
-            Locale::BnBD => "bn_BD",
-            Locale::BnIN => "bn_IN",
-            Locale::BoCN => "bo_CN",
-            Locale::BoIN => "bo_IN",
-            Locale::BrFR => "br_FR",
-            Locale::BrFREuro => "br_FR@euro",
-            Locale::BrxIN => "brx_IN",
-            Locale::BsBA => "bs_BA",
-            Locale::BynER => "byn_ER",
-            Locale::CaAD => "ca_AD",
-            Locale::CaES => "ca_ES",
-            Locale::CaESEuro => "ca_ES@euro",
-            Locale::CaESValencia => "ca_ES@valencia",
-            Locale::CaFR => "ca_FR",
-            Locale::CaIT => "ca_IT",
-            Locale::CeRU => "ce_RU",
-            Locale::ChrUS => "chr_US",
-            Locale::CmnTW => "cmn_TW",
-            Locale::CrhUA => "crh_UA",
-            Locale::CsCZ => "cs_CZ",
-            Locale::CsbPL => "csb_PL",
-            Locale::CvRU => "cv_RU",
-            Locale::CyGB => "cy_GB",
-            Locale::DaDK => "da_DK",
-            Locale::DeAT => "de_AT",
-            Locale::DeATEuro => "de_AT@euro",
-            Locale::DeBE => "de_BE",
-            Locale::DeBEEuro => "de_BE@euro",
-            Locale::DeCH => "de_CH",
-            Locale::DeDE => "de_DE",
-            Locale::DeDEEuro => "de_DE@euro",
-            Locale::DeIT => "de_IT",
-            Locale::DeLI => "de_LI",
-            Locale::DeLU => "de_LU",
-            Locale::DeLUEuro => "de_LU@euro",
-            Locale::DoiIN => "doi_IN",
-            Locale::DsbDE => "dsb_DE",
-            Locale::DvMV => "dv_MV",
-            Locale::DzBT => "dz_BT",
-            Locale::ElCY => "el_CY",
-            Locale::ElGR => "el_GR",
-            Locale::ElGREuro => "el_GR@euro",
-            Locale::EnAG => "en_AG",
-            Locale::EnAU => "en_AU",
-            Locale::EnBW => "en_BW",
-            Locale::EnCA => "en_CA",
-            Locale::EnDK => "en_DK",
-            Locale::EnGB => "en_GB",
-            Locale::EnHK => "en_HK",
-            Locale::EnIE => "en_IE",
-            Locale::EnIEEuro => "en_IE@euro",
-            Locale::EnIL => "en_IL",
-            Locale::EnIN => "en_IN",
-            Locale::EnNG => "en_NG",
-            Locale::EnNZ => "en_NZ",
-            Locale::EnPH => "en_PH",
-            Locale::EnSC => "en_SC",
-            Locale::EnSG => "en_SG",
-            Locale::EnUS => "en_US",
-            Locale::EnZA => "en_ZA",
-            Locale::EnZM => "en_ZM",
-            Locale::EnZW => "en_ZW",
-            Locale::Eo => "eo",
-            Locale::EsAR => "es_AR",
-            Locale::EsBO => "es_BO",
-            Locale::EsCL => "es_CL",
-            Locale::EsCO => "es_CO",
-            Locale::EsCR => "es_CR",
-            Locale::EsCU => "es_CU",
-            Locale::EsDO => "es_DO",
-            Locale::EsEC => "es_EC",
-            Locale::EsES => "es_ES",
-            Locale::EsESEuro => "es_ES@euro",
-            Locale::EsGT => "es_GT",
-            Locale::EsHN => "es_HN",
-            Locale::EsMX => "es_MX",
-            Locale::EsNI => "es_NI",
-            Locale::EsPA => "es_PA",
-            Locale::EsPE => "es_PE",
-            Locale::EsPR => "es_PR",
-            Locale::EsPY => "es_PY",
-            Locale::EsSV => "es_SV",
-            Locale::EsUS => "es_US",
-            Locale::EsUY => "es_UY",
-            Locale::EsVE => "es_VE",
-            Locale::EtEE => "et_EE",
-            Locale::EuES => "eu_ES",
-            Locale::EuESEuro => "eu_ES@euro",
-            Locale::FaIR => "fa_IR",
-            Locale::FfSN => "ff_SN",
-            Locale::FiFI => "fi_FI",
-            Locale::FiFIEuro => "fi_FI@euro",
-            Locale::FilPH => "fil_PH",
-            Locale::FoFO => "fo_FO",
-            Locale::FrBE => "fr_BE",
-            Locale::FrBEEuro => "fr_BE@euro",
-            Locale::FrCA => "fr_CA",
-            Locale::FrCH => "fr_CH",
-            Locale::FrFR => "fr_FR",
-            Locale::FrFREuro => "fr_FR@euro",
-            Locale::FrLU => "fr_LU",
-            Locale::FrLUEuro => "fr_LU@euro",
-            Locale::FurIT => "fur_IT",
-            Locale::FyDE => "fy_DE",
-            Locale::FyNL => "fy_NL",
-            Locale::GaIE => "ga_IE",
-            Locale::GaIEEuro => "ga_IE@euro",
-            Locale::GdGB => "gd_GB",
-            Locale::GezER => "gez_ER",
-            Locale::GezERAbegede => "gez_ER@abegede",
-            Locale::GezET => "gez_ET",
-            Locale::GezETAbegede => "gez_ET@abegede",
-            Locale::GlES => "gl_ES",
-            Locale::GlESEuro => "gl_ES@euro",
-            Locale::GuIN => "gu_IN",
-            Locale::GvGB => "gv_GB",
-            Locale::HaNG => "ha_NG",
-            Locale::HakTW => "hak_TW",
-            Locale::HeIL => "he_IL",
-            Locale::HiIN => "hi_IN",
-            Locale::HifFJ => "hif_FJ",
-            Locale::HneIN => "hne_IN",
-            Locale::HrHR => "hr_HR",
-            Locale::HsbDE => "hsb_DE",
-            Locale::HtHT => "ht_HT",
-            Locale::HuHU => "hu_HU",
-            Locale::HyAM => "hy_AM",
-            Locale::IaFR => "ia_FR",
-            Locale::IdID => "id_ID",
-            Locale::IgNG => "ig_NG",
-            Locale::IkCA => "ik_CA",
-            Locale::IsIS => "is_IS",
-            Locale::ItCH => "it_CH",
-            Locale::ItIT => "it_IT",
-            Locale::ItITEuro => "it_IT@euro",
-            Locale::IuCA => "iu_CA",
-            Locale::JaJP => "ja_JP",
-            Locale::KaGE => "ka_GE",
-            Locale::KabDZ => "kab_DZ",
-            Locale::KkKZ => "kk_KZ",
-            Locale::KlGL => "kl_GL",
-            Locale::KmKH => "km_KH",
-            Locale::KnIN => "kn_IN",
-            Locale::KoKR => "ko_KR",
-            Locale::KokIN => "kok_IN",
-            Locale::KsIN => "ks_IN",
-            Locale::KsINDevanagari => "ks_IN@devanagari",
-            Locale::KuTR => "ku_TR",
-            Locale::KwGB => "kw_GB",
-            Locale::KyKG => "ky_KG",
-            Locale::LbLU => "lb_LU",
-            Locale::LgUG => "lg_UG",
-            Locale::LiBE => "li_BE",
-            Locale::LiNL => "li_NL",
-            Locale::LijIT => "lij_IT",
-            Locale::LnCD => "ln_CD",
-            Locale::LoLA => "lo_LA",
-            Locale::LtLT => "lt_LT",
-            Locale::LvLV => "lv_LV",
-            Locale::LzhTW => "lzh_TW",
-            Locale::MagIN => "mag_IN",
-            Locale::MaiIN => "mai_IN",
-            Locale::MaiNP => "mai_NP",
-            Locale::MfeMU => "mfe_MU",
-            Locale::MgMG => "mg_MG",
-            Locale::MhrRU => "mhr_RU",
-            Locale::MiNZ => "mi_NZ",
-            Locale::MiqNI => "miq_NI",
-            Locale::MjwIN => "mjw_IN",
-            Locale::MkMK => "mk_MK",
-            Locale::MlIN => "ml_IN",
-            Locale::MnMN => "mn_MN",
-            Locale::MniIN => "mni_IN",
-            Locale::MnwMM => "mnw_MM",
-            Locale::MrIN => "mr_IN",
-            Locale::MsMY => "ms_MY",
-            Locale::MtMT => "mt_MT",
-            Locale::MyMM => "my_MM",
-            Locale::NanTW => "nan_TW",
-            Locale::NanTWLatin => "nan_TW@latin",
-            Locale::NbNO => "nb_NO",
-            Locale::NdsDE => "nds_DE",
-            Locale::NdsNL => "nds_NL",
-            Locale::NeNP => "ne_NP",
-            Locale::NhnMX => "nhn_MX",
-            Locale::NiuNU => "niu_NU",
-            Locale::NiuNZ => "niu_NZ",
-            Locale::NlAW => "nl_AW",
-            Locale::NlBE => "nl_BE",
-            Locale::NlBEEuro => "nl_BE@euro",
-            Locale::NlNL => "nl_NL",
-            Locale::NlNLEuro => "nl_NL@euro",
-            Locale::NnNO => "nn_NO",
-            Locale::NrZA => "nr_ZA",
-            Locale::NsoZA => "nso_ZA",
-            Locale::OcFR => "oc_FR",
-            Locale::OmET => "om_ET",
-            Locale::OmKE => "om_KE",
-            Locale::OrIN => "or_IN",
-            Locale::OsRU => "os_RU",
-            Locale::PaIN => "pa_IN",
-            Locale::PaPK => "pa_PK",
-            Locale::PapAW => "pap_AW",
-            Locale::PapCW => "pap_CW",
-            Locale::PlPL => "pl_PL",
-            Locale::PsAF => "ps_AF",
-            Locale::PtBR => "pt_BR",
-            Locale::PtPT => "pt_PT",
-            Locale::PtPTEuro => "pt_PT@euro",
-            Locale::QuzPE => "quz_PE",
-            Locale::RajIN => "raj_IN",
-            Locale::RoRO => "ro_RO",
-            Locale::RuRU => "ru_RU",
-            Locale::RuUA => "ru_UA",
-            Locale::RwRW => "rw_RW",
-            Locale::SaIN => "sa_IN",
-            Locale::SahRU => "sah_RU",
-            Locale::SatIN => "sat_IN",
-            Locale::ScIT => "sc_IT",
-            Locale::SdIN => "sd_IN",
-            Locale::SdINDevanagari => "sd_IN@devanagari",
-            Locale::SeNO => "se_NO",
-            Locale::SgsLT => "sgs_LT",
-            Locale::ShnMM => "shn_MM",
-            Locale::ShsCA => "shs_CA",
-            Locale::SiLK => "si_LK",
-            Locale::SidET => "sid_ET",
-            Locale::SkSK => "sk_SK",
-            Locale::SlSI => "sl_SI",
-            Locale::SmWS => "sm_WS",
-            Locale::SoDJ => "so_DJ",
-            Locale::SoET => "so_ET",
-            Locale::SoKE => "so_KE",
-            Locale::SoSO => "so_SO",
-            Locale::SqAL => "sq_AL",
-            Locale::SqMK => "sq_MK",
-            Locale::SrME => "sr_ME",
-            Locale::SrRS => "sr_RS",
-            Locale::SrRSLatin => "sr_RS@latin",
-            Locale::SsZA => "ss_ZA",
-            Locale::StZA => "st_ZA",
-            Locale::SvFI => "sv_FI",
-            Locale::SvFIEuro => "sv_FI@euro",
-            Locale::SvSE => "sv_SE",
-            Locale::SwKE => "sw_KE",
-            Locale::SwTZ => "sw_TZ",
-            Locale::SzlPL => "szl_PL",
-            Locale::TaIN => "ta_IN",
-            Locale::TaLK => "ta_LK",
-            Locale::TcyIN => "tcy_IN",
-            Locale::TeIN => "te_IN",
-            Locale::TgTJ => "tg_TJ",
-            Locale::ThTH => "th_TH",
-            Locale::TheNP => "the_NP",
-            Locale::TiER => "ti_ER",
-            Locale::TiET => "ti_ET",
-            Locale::TigER => "tig_ER",
-            Locale::TkTM => "tk_TM",
-            Locale::TlPH => "tl_PH",
-            Locale::TnZA => "tn_ZA",
-            Locale::ToTO => "to_TO",
-            Locale::TpiPG => "tpi_PG",
-            Locale::TrCY => "tr_CY",
-            Locale::TrTR => "tr_TR",
-            Locale::TsZA => "ts_ZA",
-            Locale::TtRU => "tt_RU",
-            Locale::TtRUIqtelif => "tt_RU@iqtelif",
-            Locale::UgCN => "ug_CN",
-            Locale::UkUA => "uk_UA",
-            Locale::UnmUS => "unm_US",
-            Locale::UrIN => "ur_IN",
-            Locale::UrPK => "ur_PK",
-            Locale::UzUZ => "uz_UZ",
-            Locale::UzUZCyrillic => "uz_UZ@cyrillic",
-            Locale::VeZA => "ve_ZA",
-            Locale::ViVN => "vi_VN",
-            Locale::WaBE => "wa_BE",
-            Locale::WaBEEuro => "wa_BE@euro",
-            Locale::WaeCH => "wae_CH",
-            Locale::WalET => "wal_ET",
-            Locale::WoSN => "wo_SN",
-            Locale::XhZA => "xh_ZA",
-            Locale::YiUS => "yi_US",
-            Locale::YoNG => "yo_NG",
-            Locale::YueHK => "yue_HK",
-            Locale::YuwPG => "yuw_PG",
-            Locale::ZhCN => "zh_CN",
-            Locale::ZhHK => "zh_HK",
-            Locale::ZhSG => "zh_SG",
-            Locale::ZhTW => "zh_TW",
-            Locale::ZuZA => "zu_ZA",
+            KeepStreamMode::Everywhere => "everywhere",
+            KeepStreamMode::Owner => "owner",
         }
     }
 
@@ -5185,10 +7510,937 @@ impl EnumImpl for Locale {
 
     fn from_id(id: u16) -> Option<Self> {
         match id {
-            0 => Some(Locale::POSIX),
+            0 => Some(KeepStreamMode::Everywhere),
+            1 => Some(KeepStreamMode::Owner),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for KeepStreamMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for KeepStreamMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for KeepTlsType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            KeepTlsType,
+            b"Disabled" => KeepTlsType::Disabled,
+            b"RawPublicKeys" => KeepTlsType::RawPublicKeys,
+            b"Authority" => KeepTlsType::Authority,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            KeepTlsType::Disabled => "Disabled",
+            KeepTlsType::RawPublicKeys => "RawPublicKeys",
+            KeepTlsType::Authority => "Authority",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(KeepTlsType::Disabled),
+            1 => Some(KeepTlsType::RawPublicKeys),
+            2 => Some(KeepTlsType::Authority),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for KeepTlsType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for KeepTlsType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for KeyDiscoverySource {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            KeyDiscoverySource,
+            b"dnssec" => KeyDiscoverySource::Dnssec,
+            b"wkd" => KeyDiscoverySource::Wkd,
+            b"vks" => KeyDiscoverySource::Vks,
+            b"hkp" => KeyDiscoverySource::Hkp,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            KeyDiscoverySource::Dnssec => "dnssec",
+            KeyDiscoverySource::Wkd => "wkd",
+            KeyDiscoverySource::Vks => "vks",
+            KeyDiscoverySource::Hkp => "hkp",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(KeyDiscoverySource::Dnssec),
+            1 => Some(KeyDiscoverySource::Wkd),
+            2 => Some(KeyDiscoverySource::Vks),
+            3 => Some(KeyDiscoverySource::Hkp),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for KeyDiscoverySource {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for KeyDiscoverySource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for KeySourceType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            KeySourceType,
+            b"Manual" => KeySourceType::Manual,
+            b"Automatic" => KeySourceType::Automatic,
+            b"HarvestedSmime" => KeySourceType::HarvestedSmime,
+            b"HarvestedPgp" => KeySourceType::HarvestedPgp,
+            b"Autocrypt" => KeySourceType::Autocrypt,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            KeySourceType::Manual => "Manual",
+            KeySourceType::Automatic => "Automatic",
+            KeySourceType::HarvestedSmime => "HarvestedSmime",
+            KeySourceType::HarvestedPgp => "HarvestedPgp",
+            KeySourceType::Autocrypt => "Autocrypt",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(KeySourceType::Manual),
+            1 => Some(KeySourceType::Automatic),
+            2 => Some(KeySourceType::HarvestedSmime),
+            3 => Some(KeySourceType::HarvestedPgp),
+            4 => Some(KeySourceType::Autocrypt),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for KeySourceType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for KeySourceType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for KeyTrust {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            KeyTrust,
+            b"manual" => KeyTrust::Manual,
+            b"verified" => KeyTrust::Verified,
+            b"discovered" => KeyTrust::Discovered,
+            b"harvested" => KeyTrust::Harvested,
+            b"unverified" => KeyTrust::Unverified,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            KeyTrust::Manual => "manual",
+            KeyTrust::Verified => "verified",
+            KeyTrust::Discovered => "discovered",
+            KeyTrust::Harvested => "harvested",
+            KeyTrust::Unverified => "unverified",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(KeyTrust::Manual),
+            1 => Some(KeyTrust::Verified),
+            2 => Some(KeyTrust::Discovered),
+            3 => Some(KeyTrust::Harvested),
+            4 => Some(KeyTrust::Unverified),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for KeyTrust {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for KeyTrust {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for Locale {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            Locale,
+            b"en-US" => Locale::EnUS,
+            b"aa-DJ" => Locale::AaDJ,
+            b"aa-ER" => Locale::AaER,
+            b"ssy-ER" => Locale::SsyER,
+            b"aa-ET" => Locale::AaET,
+            b"af-ZA" => Locale::AfZA,
+            b"agr-PE" => Locale::AgrPE,
+            b"ak-GH" => Locale::AkGH,
+            b"am-ET" => Locale::AmET,
+            b"an-ES" => Locale::AnES,
+            b"anp-IN" => Locale::AnpIN,
+            b"ar-AE" => Locale::ArAE,
+            b"ar-BH" => Locale::ArBH,
+            b"ar-DZ" => Locale::ArDZ,
+            b"ar-EG" => Locale::ArEG,
+            b"ar-IN" => Locale::ArIN,
+            b"ar-IQ" => Locale::ArIQ,
+            b"ar-JO" => Locale::ArJO,
+            b"ar-KW" => Locale::ArKW,
+            b"ar-LB" => Locale::ArLB,
+            b"ar-LY" => Locale::ArLY,
+            b"ar-MA" => Locale::ArMA,
+            b"ar-OM" => Locale::ArOM,
+            b"ar-QA" => Locale::ArQA,
+            b"ar-SA" => Locale::ArSA,
+            b"ar-SD" => Locale::ArSD,
+            b"ar-SS" => Locale::ArSS,
+            b"ar-SY" => Locale::ArSY,
+            b"ar-TN" => Locale::ArTN,
+            b"ar-YE" => Locale::ArYE,
+            b"as-IN" => Locale::AsIN,
+            b"ast-ES" => Locale::AstES,
+            b"ayc-PE" => Locale::AycPE,
+            b"az-AZ" => Locale::AzAZ,
+            b"az-IR" => Locale::AzIR,
+            b"be-BY" => Locale::BeBY,
+            b"be-Latn-BY" => Locale::BeLatnBY,
+            b"bem-ZM" => Locale::BemZM,
+            b"ber-DZ" => Locale::BerDZ,
+            b"ber-MA" => Locale::BerMA,
+            b"bg-BG" => Locale::BgBG,
+            b"bhb-IN" => Locale::BhbIN,
+            b"bho-IN" => Locale::BhoIN,
+            b"bho-NP" => Locale::BhoNP,
+            b"bi-VU" => Locale::BiVU,
+            b"bn-BD" => Locale::BnBD,
+            b"bn-IN" => Locale::BnIN,
+            b"bo-CN" => Locale::BoCN,
+            b"bo-IN" => Locale::BoIN,
+            b"br-FR" => Locale::BrFR,
+            b"es-419" => Locale::Es419,
+            b"brx-IN" => Locale::BrxIN,
+            b"bs-BA" => Locale::BsBA,
+            b"byn-ER" => Locale::BynER,
+            b"ca-AD" => Locale::CaAD,
+            b"ca-ES" => Locale::CaES,
+            b"en-150" => Locale::En150,
+            b"ca-ES-valencia" => Locale::CaESValencia,
+            b"ca-FR" => Locale::CaFR,
+            b"ca-IT" => Locale::CaIT,
+            b"ce-RU" => Locale::CeRU,
+            b"chr-US" => Locale::ChrUS,
+            b"cmn-TW" => Locale::CmnTW,
+            b"crh-UA" => Locale::CrhUA,
+            b"cs-CZ" => Locale::CsCZ,
+            b"csb-PL" => Locale::CsbPL,
+            b"cv-RU" => Locale::CvRU,
+            b"cy-GB" => Locale::CyGB,
+            b"da-DK" => Locale::DaDK,
+            b"de-AT" => Locale::DeAT,
+            b"de-BE" => Locale::DeBE,
+            b"en-001" => Locale::En001,
+            b"de-CH" => Locale::DeCH,
+            b"de-DE" => Locale::DeDE,
+            b"de-IT" => Locale::DeIT,
+            b"de-LI" => Locale::DeLI,
+            b"de-LU" => Locale::DeLU,
+            b"ar-001" => Locale::Ar001,
+            b"doi-IN" => Locale::DoiIN,
+            b"dsb-DE" => Locale::DsbDE,
+            b"dv-MV" => Locale::DvMV,
+            b"dz-BT" => Locale::DzBT,
+            b"el-CY" => Locale::ElCY,
+            b"el-GR" => Locale::ElGR,
+            b"en-AG" => Locale::EnAG,
+            b"en-AU" => Locale::EnAU,
+            b"en-BW" => Locale::EnBW,
+            b"en-CA" => Locale::EnCA,
+            b"en-DK" => Locale::EnDK,
+            b"en-GB" => Locale::EnGB,
+            b"en-HK" => Locale::EnHK,
+            b"en-IE" => Locale::EnIE,
+            b"en-IL" => Locale::EnIL,
+            b"en-IN" => Locale::EnIN,
+            b"en-NG" => Locale::EnNG,
+            b"en-NZ" => Locale::EnNZ,
+            b"en-PH" => Locale::EnPH,
+            b"en-SC" => Locale::EnSC,
+            b"en-SG" => Locale::EnSG,
+            b"en-ZA" => Locale::EnZA,
+            b"en-ZM" => Locale::EnZM,
+            b"en-ZW" => Locale::EnZW,
+            b"eo" => Locale::Eo,
+            b"es-AR" => Locale::EsAR,
+            b"es-BO" => Locale::EsBO,
+            b"es-CL" => Locale::EsCL,
+            b"es-CO" => Locale::EsCO,
+            b"es-CR" => Locale::EsCR,
+            b"es-CU" => Locale::EsCU,
+            b"es-DO" => Locale::EsDO,
+            b"es-EC" => Locale::EsEC,
+            b"es-ES" => Locale::EsES,
+            b"es-GT" => Locale::EsGT,
+            b"es-HN" => Locale::EsHN,
+            b"es-MX" => Locale::EsMX,
+            b"es-NI" => Locale::EsNI,
+            b"es-PA" => Locale::EsPA,
+            b"es-PE" => Locale::EsPE,
+            b"es-PR" => Locale::EsPR,
+            b"es-PY" => Locale::EsPY,
+            b"es-SV" => Locale::EsSV,
+            b"es-US" => Locale::EsUS,
+            b"es-UY" => Locale::EsUY,
+            b"es-VE" => Locale::EsVE,
+            b"et-EE" => Locale::EtEE,
+            b"eu-ES" => Locale::EuES,
+            b"zh-Hans" => Locale::ZhHans,
+            b"fa-IR" => Locale::FaIR,
+            b"ff-SN" => Locale::FfSN,
+            b"fi-FI" => Locale::FiFI,
+            b"fil-PH" => Locale::FilPH,
+            b"fo-FO" => Locale::FoFO,
+            b"fr-BE" => Locale::FrBE,
+            b"fr-CA" => Locale::FrCA,
+            b"fr-CH" => Locale::FrCH,
+            b"fr-FR" => Locale::FrFR,
+            b"fr-LU" => Locale::FrLU,
+            b"zh-Hant" => Locale::ZhHant,
+            b"fur-IT" => Locale::FurIT,
+            b"fy-DE" => Locale::FyDE,
+            b"fy-NL" => Locale::FyNL,
+            b"ga-IE" => Locale::GaIE,
+            b"zh-Hant-HK" => Locale::ZhHantHK,
+            b"gd-GB" => Locale::GdGB,
+            b"gez-ER" => Locale::GezER,
+            b"sr-Latn-BA" => Locale::SrLatnBA,
+            b"gez-ET" => Locale::GezET,
+            b"sr-Latn-ME" => Locale::SrLatnME,
+            b"gl-ES" => Locale::GlES,
+            b"az-Latn-AZ" => Locale::AzLatnAZ,
+            b"gu-IN" => Locale::GuIN,
+            b"gv-GB" => Locale::GvGB,
+            b"ha-NG" => Locale::HaNG,
+            b"hak-TW" => Locale::HakTW,
+            b"he-IL" => Locale::HeIL,
+            b"hi-IN" => Locale::HiIN,
+            b"hif-FJ" => Locale::HifFJ,
+            b"hne-IN" => Locale::HneIN,
+            b"hr-HR" => Locale::HrHR,
+            b"hsb-DE" => Locale::HsbDE,
+            b"ht-HT" => Locale::HtHT,
+            b"hu-HU" => Locale::HuHU,
+            b"hy-AM" => Locale::HyAM,
+            b"ia-FR" => Locale::IaFR,
+            b"id-ID" => Locale::IdID,
+            b"ig-NG" => Locale::IgNG,
+            b"ik-CA" => Locale::IkCA,
+            b"is-IS" => Locale::IsIS,
+            b"it-CH" => Locale::ItCH,
+            b"it-IT" => Locale::ItIT,
+            b"iu-CA" => Locale::IuCA,
+            b"ja-JP" => Locale::JaJP,
+            b"ka-GE" => Locale::KaGE,
+            b"kab-DZ" => Locale::KabDZ,
+            b"kk-KZ" => Locale::KkKZ,
+            b"kl-GL" => Locale::KlGL,
+            b"km-KH" => Locale::KmKH,
+            b"kn-IN" => Locale::KnIN,
+            b"ko-KR" => Locale::KoKR,
+            b"kok-IN" => Locale::KokIN,
+            b"ks-IN" => Locale::KsIN,
+            b"ks-Deva-IN" => Locale::KsDevaIN,
+            b"ku-TR" => Locale::KuTR,
+            b"kw-GB" => Locale::KwGB,
+            b"ky-KG" => Locale::KyKG,
+            b"lb-LU" => Locale::LbLU,
+            b"lg-UG" => Locale::LgUG,
+            b"li-BE" => Locale::LiBE,
+            b"li-NL" => Locale::LiNL,
+            b"lij-IT" => Locale::LijIT,
+            b"ln-CD" => Locale::LnCD,
+            b"lo-LA" => Locale::LoLA,
+            b"lt-LT" => Locale::LtLT,
+            b"lv-LV" => Locale::LvLV,
+            b"lzh-TW" => Locale::LzhTW,
+            b"mag-IN" => Locale::MagIN,
+            b"mai-IN" => Locale::MaiIN,
+            b"mai-NP" => Locale::MaiNP,
+            b"mfe-MU" => Locale::MfeMU,
+            b"mg-MG" => Locale::MgMG,
+            b"mhr-RU" => Locale::MhrRU,
+            b"mi-NZ" => Locale::MiNZ,
+            b"miq-NI" => Locale::MiqNI,
+            b"mjw-IN" => Locale::MjwIN,
+            b"mk-MK" => Locale::MkMK,
+            b"ml-IN" => Locale::MlIN,
+            b"mn-MN" => Locale::MnMN,
+            b"mni-IN" => Locale::MniIN,
+            b"mnw-MM" => Locale::MnwMM,
+            b"mr-IN" => Locale::MrIN,
+            b"ms-MY" => Locale::MsMY,
+            b"mt-MT" => Locale::MtMT,
+            b"my-MM" => Locale::MyMM,
+            b"nan-TW" => Locale::NanTW,
+            b"nan-Latn-TW" => Locale::NanLatnTW,
+            b"nb-NO" => Locale::NbNO,
+            b"nds-DE" => Locale::NdsDE,
+            b"nds-NL" => Locale::NdsNL,
+            b"ne-NP" => Locale::NeNP,
+            b"nhn-MX" => Locale::NhnMX,
+            b"niu-NU" => Locale::NiuNU,
+            b"niu-NZ" => Locale::NiuNZ,
+            b"nl-AW" => Locale::NlAW,
+            b"nl-BE" => Locale::NlBE,
+            b"nl-NL" => Locale::NlNL,
+            b"nn-NO" => Locale::NnNO,
+            b"nr-ZA" => Locale::NrZA,
+            b"nso-ZA" => Locale::NsoZA,
+            b"oc-FR" => Locale::OcFR,
+            b"om-ET" => Locale::OmET,
+            b"om-KE" => Locale::OmKE,
+            b"or-IN" => Locale::OrIN,
+            b"os-RU" => Locale::OsRU,
+            b"pa-IN" => Locale::PaIN,
+            b"pa-PK" => Locale::PaPK,
+            b"pap-AW" => Locale::PapAW,
+            b"pap-CW" => Locale::PapCW,
+            b"pl-PL" => Locale::PlPL,
+            b"ps-AF" => Locale::PsAF,
+            b"pt-BR" => Locale::PtBR,
+            b"pt-PT" => Locale::PtPT,
+            b"quz-PE" => Locale::QuzPE,
+            b"raj-IN" => Locale::RajIN,
+            b"ro-RO" => Locale::RoRO,
+            b"ru-RU" => Locale::RuRU,
+            b"ru-UA" => Locale::RuUA,
+            b"rw-RW" => Locale::RwRW,
+            b"sa-IN" => Locale::SaIN,
+            b"sah-RU" => Locale::SahRU,
+            b"sat-IN" => Locale::SatIN,
+            b"sc-IT" => Locale::ScIT,
+            b"sd-IN" => Locale::SdIN,
+            b"sd-Deva-IN" => Locale::SdDevaIN,
+            b"se-NO" => Locale::SeNO,
+            b"sgs-LT" => Locale::SgsLT,
+            b"shn-MM" => Locale::ShnMM,
+            b"shs-CA" => Locale::ShsCA,
+            b"si-LK" => Locale::SiLK,
+            b"sid-ET" => Locale::SidET,
+            b"sk-SK" => Locale::SkSK,
+            b"sl-SI" => Locale::SlSI,
+            b"sm-WS" => Locale::SmWS,
+            b"so-DJ" => Locale::SoDJ,
+            b"so-ET" => Locale::SoET,
+            b"so-KE" => Locale::SoKE,
+            b"so-SO" => Locale::SoSO,
+            b"sq-AL" => Locale::SqAL,
+            b"sq-MK" => Locale::SqMK,
+            b"sr-ME" => Locale::SrME,
+            b"sr-RS" => Locale::SrRS,
+            b"sr-Latn-RS" => Locale::SrLatnRS,
+            b"ss-ZA" => Locale::SsZA,
+            b"st-ZA" => Locale::StZA,
+            b"sv-FI" => Locale::SvFI,
+            b"sv-SE" => Locale::SvSE,
+            b"sw-KE" => Locale::SwKE,
+            b"sw-TZ" => Locale::SwTZ,
+            b"szl-PL" => Locale::SzlPL,
+            b"ta-IN" => Locale::TaIN,
+            b"ta-LK" => Locale::TaLK,
+            b"tcy-IN" => Locale::TcyIN,
+            b"te-IN" => Locale::TeIN,
+            b"tg-TJ" => Locale::TgTJ,
+            b"th-TH" => Locale::ThTH,
+            b"the-NP" => Locale::TheNP,
+            b"ti-ER" => Locale::TiER,
+            b"ti-ET" => Locale::TiET,
+            b"tig-ER" => Locale::TigER,
+            b"tk-TM" => Locale::TkTM,
+            b"tl-PH" => Locale::TlPH,
+            b"tn-ZA" => Locale::TnZA,
+            b"to-TO" => Locale::ToTO,
+            b"tpi-PG" => Locale::TpiPG,
+            b"tr-CY" => Locale::TrCY,
+            b"tr-TR" => Locale::TrTR,
+            b"ts-ZA" => Locale::TsZA,
+            b"tt-RU" => Locale::TtRU,
+            b"tt-Latn-RU" => Locale::TtLatnRU,
+            b"ug-CN" => Locale::UgCN,
+            b"uk-UA" => Locale::UkUA,
+            b"unm-US" => Locale::UnmUS,
+            b"ur-IN" => Locale::UrIN,
+            b"ur-PK" => Locale::UrPK,
+            b"uz-UZ" => Locale::UzUZ,
+            b"uz-Cyrl-UZ" => Locale::UzCyrlUZ,
+            b"ve-ZA" => Locale::VeZA,
+            b"vi-VN" => Locale::ViVN,
+            b"wa-BE" => Locale::WaBE,
+            b"uz-Latn-UZ" => Locale::UzLatnUZ,
+            b"wae-CH" => Locale::WaeCH,
+            b"wal-ET" => Locale::WalET,
+            b"wo-SN" => Locale::WoSN,
+            b"xh-ZA" => Locale::XhZA,
+            b"yi-US" => Locale::YiUS,
+            b"yo-NG" => Locale::YoNG,
+            b"yue-HK" => Locale::YueHK,
+            b"yuw-PG" => Locale::YuwPG,
+            b"zh-CN" => Locale::ZhCN,
+            b"zh-HK" => Locale::ZhHK,
+            b"zh-SG" => Locale::ZhSG,
+            b"zh-TW" => Locale::ZhTW,
+            b"zu-ZA" => Locale::ZuZA,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Locale::EnUS => "en-US",
+            Locale::AaDJ => "aa-DJ",
+            Locale::AaER => "aa-ER",
+            Locale::SsyER => "ssy-ER",
+            Locale::AaET => "aa-ET",
+            Locale::AfZA => "af-ZA",
+            Locale::AgrPE => "agr-PE",
+            Locale::AkGH => "ak-GH",
+            Locale::AmET => "am-ET",
+            Locale::AnES => "an-ES",
+            Locale::AnpIN => "anp-IN",
+            Locale::ArAE => "ar-AE",
+            Locale::ArBH => "ar-BH",
+            Locale::ArDZ => "ar-DZ",
+            Locale::ArEG => "ar-EG",
+            Locale::ArIN => "ar-IN",
+            Locale::ArIQ => "ar-IQ",
+            Locale::ArJO => "ar-JO",
+            Locale::ArKW => "ar-KW",
+            Locale::ArLB => "ar-LB",
+            Locale::ArLY => "ar-LY",
+            Locale::ArMA => "ar-MA",
+            Locale::ArOM => "ar-OM",
+            Locale::ArQA => "ar-QA",
+            Locale::ArSA => "ar-SA",
+            Locale::ArSD => "ar-SD",
+            Locale::ArSS => "ar-SS",
+            Locale::ArSY => "ar-SY",
+            Locale::ArTN => "ar-TN",
+            Locale::ArYE => "ar-YE",
+            Locale::AsIN => "as-IN",
+            Locale::AstES => "ast-ES",
+            Locale::AycPE => "ayc-PE",
+            Locale::AzAZ => "az-AZ",
+            Locale::AzIR => "az-IR",
+            Locale::BeBY => "be-BY",
+            Locale::BeLatnBY => "be-Latn-BY",
+            Locale::BemZM => "bem-ZM",
+            Locale::BerDZ => "ber-DZ",
+            Locale::BerMA => "ber-MA",
+            Locale::BgBG => "bg-BG",
+            Locale::BhbIN => "bhb-IN",
+            Locale::BhoIN => "bho-IN",
+            Locale::BhoNP => "bho-NP",
+            Locale::BiVU => "bi-VU",
+            Locale::BnBD => "bn-BD",
+            Locale::BnIN => "bn-IN",
+            Locale::BoCN => "bo-CN",
+            Locale::BoIN => "bo-IN",
+            Locale::BrFR => "br-FR",
+            Locale::Es419 => "es-419",
+            Locale::BrxIN => "brx-IN",
+            Locale::BsBA => "bs-BA",
+            Locale::BynER => "byn-ER",
+            Locale::CaAD => "ca-AD",
+            Locale::CaES => "ca-ES",
+            Locale::En150 => "en-150",
+            Locale::CaESValencia => "ca-ES-valencia",
+            Locale::CaFR => "ca-FR",
+            Locale::CaIT => "ca-IT",
+            Locale::CeRU => "ce-RU",
+            Locale::ChrUS => "chr-US",
+            Locale::CmnTW => "cmn-TW",
+            Locale::CrhUA => "crh-UA",
+            Locale::CsCZ => "cs-CZ",
+            Locale::CsbPL => "csb-PL",
+            Locale::CvRU => "cv-RU",
+            Locale::CyGB => "cy-GB",
+            Locale::DaDK => "da-DK",
+            Locale::DeAT => "de-AT",
+            Locale::DeBE => "de-BE",
+            Locale::En001 => "en-001",
+            Locale::DeCH => "de-CH",
+            Locale::DeDE => "de-DE",
+            Locale::DeIT => "de-IT",
+            Locale::DeLI => "de-LI",
+            Locale::DeLU => "de-LU",
+            Locale::Ar001 => "ar-001",
+            Locale::DoiIN => "doi-IN",
+            Locale::DsbDE => "dsb-DE",
+            Locale::DvMV => "dv-MV",
+            Locale::DzBT => "dz-BT",
+            Locale::ElCY => "el-CY",
+            Locale::ElGR => "el-GR",
+            Locale::EnAG => "en-AG",
+            Locale::EnAU => "en-AU",
+            Locale::EnBW => "en-BW",
+            Locale::EnCA => "en-CA",
+            Locale::EnDK => "en-DK",
+            Locale::EnGB => "en-GB",
+            Locale::EnHK => "en-HK",
+            Locale::EnIE => "en-IE",
+            Locale::EnIL => "en-IL",
+            Locale::EnIN => "en-IN",
+            Locale::EnNG => "en-NG",
+            Locale::EnNZ => "en-NZ",
+            Locale::EnPH => "en-PH",
+            Locale::EnSC => "en-SC",
+            Locale::EnSG => "en-SG",
+            Locale::EnZA => "en-ZA",
+            Locale::EnZM => "en-ZM",
+            Locale::EnZW => "en-ZW",
+            Locale::Eo => "eo",
+            Locale::EsAR => "es-AR",
+            Locale::EsBO => "es-BO",
+            Locale::EsCL => "es-CL",
+            Locale::EsCO => "es-CO",
+            Locale::EsCR => "es-CR",
+            Locale::EsCU => "es-CU",
+            Locale::EsDO => "es-DO",
+            Locale::EsEC => "es-EC",
+            Locale::EsES => "es-ES",
+            Locale::EsGT => "es-GT",
+            Locale::EsHN => "es-HN",
+            Locale::EsMX => "es-MX",
+            Locale::EsNI => "es-NI",
+            Locale::EsPA => "es-PA",
+            Locale::EsPE => "es-PE",
+            Locale::EsPR => "es-PR",
+            Locale::EsPY => "es-PY",
+            Locale::EsSV => "es-SV",
+            Locale::EsUS => "es-US",
+            Locale::EsUY => "es-UY",
+            Locale::EsVE => "es-VE",
+            Locale::EtEE => "et-EE",
+            Locale::EuES => "eu-ES",
+            Locale::ZhHans => "zh-Hans",
+            Locale::FaIR => "fa-IR",
+            Locale::FfSN => "ff-SN",
+            Locale::FiFI => "fi-FI",
+            Locale::FilPH => "fil-PH",
+            Locale::FoFO => "fo-FO",
+            Locale::FrBE => "fr-BE",
+            Locale::FrCA => "fr-CA",
+            Locale::FrCH => "fr-CH",
+            Locale::FrFR => "fr-FR",
+            Locale::FrLU => "fr-LU",
+            Locale::ZhHant => "zh-Hant",
+            Locale::FurIT => "fur-IT",
+            Locale::FyDE => "fy-DE",
+            Locale::FyNL => "fy-NL",
+            Locale::GaIE => "ga-IE",
+            Locale::ZhHantHK => "zh-Hant-HK",
+            Locale::GdGB => "gd-GB",
+            Locale::GezER => "gez-ER",
+            Locale::SrLatnBA => "sr-Latn-BA",
+            Locale::GezET => "gez-ET",
+            Locale::SrLatnME => "sr-Latn-ME",
+            Locale::GlES => "gl-ES",
+            Locale::AzLatnAZ => "az-Latn-AZ",
+            Locale::GuIN => "gu-IN",
+            Locale::GvGB => "gv-GB",
+            Locale::HaNG => "ha-NG",
+            Locale::HakTW => "hak-TW",
+            Locale::HeIL => "he-IL",
+            Locale::HiIN => "hi-IN",
+            Locale::HifFJ => "hif-FJ",
+            Locale::HneIN => "hne-IN",
+            Locale::HrHR => "hr-HR",
+            Locale::HsbDE => "hsb-DE",
+            Locale::HtHT => "ht-HT",
+            Locale::HuHU => "hu-HU",
+            Locale::HyAM => "hy-AM",
+            Locale::IaFR => "ia-FR",
+            Locale::IdID => "id-ID",
+            Locale::IgNG => "ig-NG",
+            Locale::IkCA => "ik-CA",
+            Locale::IsIS => "is-IS",
+            Locale::ItCH => "it-CH",
+            Locale::ItIT => "it-IT",
+            Locale::IuCA => "iu-CA",
+            Locale::JaJP => "ja-JP",
+            Locale::KaGE => "ka-GE",
+            Locale::KabDZ => "kab-DZ",
+            Locale::KkKZ => "kk-KZ",
+            Locale::KlGL => "kl-GL",
+            Locale::KmKH => "km-KH",
+            Locale::KnIN => "kn-IN",
+            Locale::KoKR => "ko-KR",
+            Locale::KokIN => "kok-IN",
+            Locale::KsIN => "ks-IN",
+            Locale::KsDevaIN => "ks-Deva-IN",
+            Locale::KuTR => "ku-TR",
+            Locale::KwGB => "kw-GB",
+            Locale::KyKG => "ky-KG",
+            Locale::LbLU => "lb-LU",
+            Locale::LgUG => "lg-UG",
+            Locale::LiBE => "li-BE",
+            Locale::LiNL => "li-NL",
+            Locale::LijIT => "lij-IT",
+            Locale::LnCD => "ln-CD",
+            Locale::LoLA => "lo-LA",
+            Locale::LtLT => "lt-LT",
+            Locale::LvLV => "lv-LV",
+            Locale::LzhTW => "lzh-TW",
+            Locale::MagIN => "mag-IN",
+            Locale::MaiIN => "mai-IN",
+            Locale::MaiNP => "mai-NP",
+            Locale::MfeMU => "mfe-MU",
+            Locale::MgMG => "mg-MG",
+            Locale::MhrRU => "mhr-RU",
+            Locale::MiNZ => "mi-NZ",
+            Locale::MiqNI => "miq-NI",
+            Locale::MjwIN => "mjw-IN",
+            Locale::MkMK => "mk-MK",
+            Locale::MlIN => "ml-IN",
+            Locale::MnMN => "mn-MN",
+            Locale::MniIN => "mni-IN",
+            Locale::MnwMM => "mnw-MM",
+            Locale::MrIN => "mr-IN",
+            Locale::MsMY => "ms-MY",
+            Locale::MtMT => "mt-MT",
+            Locale::MyMM => "my-MM",
+            Locale::NanTW => "nan-TW",
+            Locale::NanLatnTW => "nan-Latn-TW",
+            Locale::NbNO => "nb-NO",
+            Locale::NdsDE => "nds-DE",
+            Locale::NdsNL => "nds-NL",
+            Locale::NeNP => "ne-NP",
+            Locale::NhnMX => "nhn-MX",
+            Locale::NiuNU => "niu-NU",
+            Locale::NiuNZ => "niu-NZ",
+            Locale::NlAW => "nl-AW",
+            Locale::NlBE => "nl-BE",
+            Locale::NlNL => "nl-NL",
+            Locale::NnNO => "nn-NO",
+            Locale::NrZA => "nr-ZA",
+            Locale::NsoZA => "nso-ZA",
+            Locale::OcFR => "oc-FR",
+            Locale::OmET => "om-ET",
+            Locale::OmKE => "om-KE",
+            Locale::OrIN => "or-IN",
+            Locale::OsRU => "os-RU",
+            Locale::PaIN => "pa-IN",
+            Locale::PaPK => "pa-PK",
+            Locale::PapAW => "pap-AW",
+            Locale::PapCW => "pap-CW",
+            Locale::PlPL => "pl-PL",
+            Locale::PsAF => "ps-AF",
+            Locale::PtBR => "pt-BR",
+            Locale::PtPT => "pt-PT",
+            Locale::QuzPE => "quz-PE",
+            Locale::RajIN => "raj-IN",
+            Locale::RoRO => "ro-RO",
+            Locale::RuRU => "ru-RU",
+            Locale::RuUA => "ru-UA",
+            Locale::RwRW => "rw-RW",
+            Locale::SaIN => "sa-IN",
+            Locale::SahRU => "sah-RU",
+            Locale::SatIN => "sat-IN",
+            Locale::ScIT => "sc-IT",
+            Locale::SdIN => "sd-IN",
+            Locale::SdDevaIN => "sd-Deva-IN",
+            Locale::SeNO => "se-NO",
+            Locale::SgsLT => "sgs-LT",
+            Locale::ShnMM => "shn-MM",
+            Locale::ShsCA => "shs-CA",
+            Locale::SiLK => "si-LK",
+            Locale::SidET => "sid-ET",
+            Locale::SkSK => "sk-SK",
+            Locale::SlSI => "sl-SI",
+            Locale::SmWS => "sm-WS",
+            Locale::SoDJ => "so-DJ",
+            Locale::SoET => "so-ET",
+            Locale::SoKE => "so-KE",
+            Locale::SoSO => "so-SO",
+            Locale::SqAL => "sq-AL",
+            Locale::SqMK => "sq-MK",
+            Locale::SrME => "sr-ME",
+            Locale::SrRS => "sr-RS",
+            Locale::SrLatnRS => "sr-Latn-RS",
+            Locale::SsZA => "ss-ZA",
+            Locale::StZA => "st-ZA",
+            Locale::SvFI => "sv-FI",
+            Locale::SvSE => "sv-SE",
+            Locale::SwKE => "sw-KE",
+            Locale::SwTZ => "sw-TZ",
+            Locale::SzlPL => "szl-PL",
+            Locale::TaIN => "ta-IN",
+            Locale::TaLK => "ta-LK",
+            Locale::TcyIN => "tcy-IN",
+            Locale::TeIN => "te-IN",
+            Locale::TgTJ => "tg-TJ",
+            Locale::ThTH => "th-TH",
+            Locale::TheNP => "the-NP",
+            Locale::TiER => "ti-ER",
+            Locale::TiET => "ti-ET",
+            Locale::TigER => "tig-ER",
+            Locale::TkTM => "tk-TM",
+            Locale::TlPH => "tl-PH",
+            Locale::TnZA => "tn-ZA",
+            Locale::ToTO => "to-TO",
+            Locale::TpiPG => "tpi-PG",
+            Locale::TrCY => "tr-CY",
+            Locale::TrTR => "tr-TR",
+            Locale::TsZA => "ts-ZA",
+            Locale::TtRU => "tt-RU",
+            Locale::TtLatnRU => "tt-Latn-RU",
+            Locale::UgCN => "ug-CN",
+            Locale::UkUA => "uk-UA",
+            Locale::UnmUS => "unm-US",
+            Locale::UrIN => "ur-IN",
+            Locale::UrPK => "ur-PK",
+            Locale::UzUZ => "uz-UZ",
+            Locale::UzCyrlUZ => "uz-Cyrl-UZ",
+            Locale::VeZA => "ve-ZA",
+            Locale::ViVN => "vi-VN",
+            Locale::WaBE => "wa-BE",
+            Locale::UzLatnUZ => "uz-Latn-UZ",
+            Locale::WaeCH => "wae-CH",
+            Locale::WalET => "wal-ET",
+            Locale::WoSN => "wo-SN",
+            Locale::XhZA => "xh-ZA",
+            Locale::YiUS => "yi-US",
+            Locale::YoNG => "yo-NG",
+            Locale::YueHK => "yue-HK",
+            Locale::YuwPG => "yuw-PG",
+            Locale::ZhCN => "zh-CN",
+            Locale::ZhHK => "zh-HK",
+            Locale::ZhSG => "zh-SG",
+            Locale::ZhTW => "zh-TW",
+            Locale::ZuZA => "zu-ZA",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(Locale::EnUS),
             1 => Some(Locale::AaDJ),
             2 => Some(Locale::AaER),
-            3 => Some(Locale::AaERSaaho),
+            3 => Some(Locale::SsyER),
             4 => Some(Locale::AaET),
             5 => Some(Locale::AfZA),
             6 => Some(Locale::AgrPE),
@@ -5221,7 +8473,7 @@ impl EnumImpl for Locale {
             33 => Some(Locale::AzAZ),
             34 => Some(Locale::AzIR),
             35 => Some(Locale::BeBY),
-            36 => Some(Locale::BeBYLatin),
+            36 => Some(Locale::BeLatnBY),
             37 => Some(Locale::BemZM),
             38 => Some(Locale::BerDZ),
             39 => Some(Locale::BerMA),
@@ -5235,13 +8487,13 @@ impl EnumImpl for Locale {
             47 => Some(Locale::BoCN),
             48 => Some(Locale::BoIN),
             49 => Some(Locale::BrFR),
-            50 => Some(Locale::BrFREuro),
+            50 => Some(Locale::Es419),
             51 => Some(Locale::BrxIN),
             52 => Some(Locale::BsBA),
             53 => Some(Locale::BynER),
             54 => Some(Locale::CaAD),
             55 => Some(Locale::CaES),
-            56 => Some(Locale::CaESEuro),
+            56 => Some(Locale::En150),
             57 => Some(Locale::CaESValencia),
             58 => Some(Locale::CaFR),
             59 => Some(Locale::CaIT),
@@ -5255,277 +8507,263 @@ impl EnumImpl for Locale {
             67 => Some(Locale::CyGB),
             68 => Some(Locale::DaDK),
             69 => Some(Locale::DeAT),
-            70 => Some(Locale::DeATEuro),
-            71 => Some(Locale::DeBE),
-            72 => Some(Locale::DeBEEuro),
-            73 => Some(Locale::DeCH),
-            74 => Some(Locale::DeDE),
-            75 => Some(Locale::DeDEEuro),
-            76 => Some(Locale::DeIT),
-            77 => Some(Locale::DeLI),
-            78 => Some(Locale::DeLU),
-            79 => Some(Locale::DeLUEuro),
-            80 => Some(Locale::DoiIN),
-            81 => Some(Locale::DsbDE),
-            82 => Some(Locale::DvMV),
-            83 => Some(Locale::DzBT),
-            84 => Some(Locale::ElCY),
-            85 => Some(Locale::ElGR),
-            86 => Some(Locale::ElGREuro),
-            87 => Some(Locale::EnAG),
-            88 => Some(Locale::EnAU),
-            89 => Some(Locale::EnBW),
-            90 => Some(Locale::EnCA),
-            91 => Some(Locale::EnDK),
-            92 => Some(Locale::EnGB),
-            93 => Some(Locale::EnHK),
-            94 => Some(Locale::EnIE),
-            95 => Some(Locale::EnIEEuro),
-            96 => Some(Locale::EnIL),
-            97 => Some(Locale::EnIN),
-            98 => Some(Locale::EnNG),
-            99 => Some(Locale::EnNZ),
-            100 => Some(Locale::EnPH),
-            101 => Some(Locale::EnSC),
-            102 => Some(Locale::EnSG),
-            103 => Some(Locale::EnUS),
-            104 => Some(Locale::EnZA),
-            105 => Some(Locale::EnZM),
-            106 => Some(Locale::EnZW),
-            107 => Some(Locale::Eo),
-            108 => Some(Locale::EsAR),
-            109 => Some(Locale::EsBO),
-            110 => Some(Locale::EsCL),
-            111 => Some(Locale::EsCO),
-            112 => Some(Locale::EsCR),
-            113 => Some(Locale::EsCU),
-            114 => Some(Locale::EsDO),
-            115 => Some(Locale::EsEC),
-            116 => Some(Locale::EsES),
-            117 => Some(Locale::EsESEuro),
-            118 => Some(Locale::EsGT),
-            119 => Some(Locale::EsHN),
-            120 => Some(Locale::EsMX),
-            121 => Some(Locale::EsNI),
-            122 => Some(Locale::EsPA),
-            123 => Some(Locale::EsPE),
-            124 => Some(Locale::EsPR),
-            125 => Some(Locale::EsPY),
-            126 => Some(Locale::EsSV),
-            127 => Some(Locale::EsUS),
-            128 => Some(Locale::EsUY),
-            129 => Some(Locale::EsVE),
-            130 => Some(Locale::EtEE),
-            131 => Some(Locale::EuES),
-            132 => Some(Locale::EuESEuro),
-            133 => Some(Locale::FaIR),
-            134 => Some(Locale::FfSN),
-            135 => Some(Locale::FiFI),
-            136 => Some(Locale::FiFIEuro),
-            137 => Some(Locale::FilPH),
-            138 => Some(Locale::FoFO),
-            139 => Some(Locale::FrBE),
-            140 => Some(Locale::FrBEEuro),
-            141 => Some(Locale::FrCA),
-            142 => Some(Locale::FrCH),
-            143 => Some(Locale::FrFR),
-            144 => Some(Locale::FrFREuro),
-            145 => Some(Locale::FrLU),
-            146 => Some(Locale::FrLUEuro),
-            147 => Some(Locale::FurIT),
-            148 => Some(Locale::FyDE),
-            149 => Some(Locale::FyNL),
-            150 => Some(Locale::GaIE),
-            151 => Some(Locale::GaIEEuro),
-            152 => Some(Locale::GdGB),
-            153 => Some(Locale::GezER),
-            154 => Some(Locale::GezERAbegede),
-            155 => Some(Locale::GezET),
-            156 => Some(Locale::GezETAbegede),
-            157 => Some(Locale::GlES),
-            158 => Some(Locale::GlESEuro),
-            159 => Some(Locale::GuIN),
-            160 => Some(Locale::GvGB),
-            161 => Some(Locale::HaNG),
-            162 => Some(Locale::HakTW),
-            163 => Some(Locale::HeIL),
-            164 => Some(Locale::HiIN),
-            165 => Some(Locale::HifFJ),
-            166 => Some(Locale::HneIN),
-            167 => Some(Locale::HrHR),
-            168 => Some(Locale::HsbDE),
-            169 => Some(Locale::HtHT),
-            170 => Some(Locale::HuHU),
-            171 => Some(Locale::HyAM),
-            172 => Some(Locale::IaFR),
-            173 => Some(Locale::IdID),
-            174 => Some(Locale::IgNG),
-            175 => Some(Locale::IkCA),
-            176 => Some(Locale::IsIS),
-            177 => Some(Locale::ItCH),
-            178 => Some(Locale::ItIT),
-            179 => Some(Locale::ItITEuro),
-            180 => Some(Locale::IuCA),
-            181 => Some(Locale::JaJP),
-            182 => Some(Locale::KaGE),
-            183 => Some(Locale::KabDZ),
-            184 => Some(Locale::KkKZ),
-            185 => Some(Locale::KlGL),
-            186 => Some(Locale::KmKH),
-            187 => Some(Locale::KnIN),
-            188 => Some(Locale::KoKR),
-            189 => Some(Locale::KokIN),
-            190 => Some(Locale::KsIN),
-            191 => Some(Locale::KsINDevanagari),
-            192 => Some(Locale::KuTR),
-            193 => Some(Locale::KwGB),
-            194 => Some(Locale::KyKG),
-            195 => Some(Locale::LbLU),
-            196 => Some(Locale::LgUG),
-            197 => Some(Locale::LiBE),
-            198 => Some(Locale::LiNL),
-            199 => Some(Locale::LijIT),
-            200 => Some(Locale::LnCD),
-            201 => Some(Locale::LoLA),
-            202 => Some(Locale::LtLT),
-            203 => Some(Locale::LvLV),
-            204 => Some(Locale::LzhTW),
-            205 => Some(Locale::MagIN),
-            206 => Some(Locale::MaiIN),
-            207 => Some(Locale::MaiNP),
-            208 => Some(Locale::MfeMU),
-            209 => Some(Locale::MgMG),
-            210 => Some(Locale::MhrRU),
-            211 => Some(Locale::MiNZ),
-            212 => Some(Locale::MiqNI),
-            213 => Some(Locale::MjwIN),
-            214 => Some(Locale::MkMK),
-            215 => Some(Locale::MlIN),
-            216 => Some(Locale::MnMN),
-            217 => Some(Locale::MniIN),
-            218 => Some(Locale::MnwMM),
-            219 => Some(Locale::MrIN),
-            220 => Some(Locale::MsMY),
-            221 => Some(Locale::MtMT),
-            222 => Some(Locale::MyMM),
-            223 => Some(Locale::NanTW),
-            224 => Some(Locale::NanTWLatin),
-            225 => Some(Locale::NbNO),
-            226 => Some(Locale::NdsDE),
-            227 => Some(Locale::NdsNL),
-            228 => Some(Locale::NeNP),
-            229 => Some(Locale::NhnMX),
-            230 => Some(Locale::NiuNU),
-            231 => Some(Locale::NiuNZ),
-            232 => Some(Locale::NlAW),
-            233 => Some(Locale::NlBE),
-            234 => Some(Locale::NlBEEuro),
-            235 => Some(Locale::NlNL),
-            236 => Some(Locale::NlNLEuro),
-            237 => Some(Locale::NnNO),
-            238 => Some(Locale::NrZA),
-            239 => Some(Locale::NsoZA),
-            240 => Some(Locale::OcFR),
-            241 => Some(Locale::OmET),
-            242 => Some(Locale::OmKE),
-            243 => Some(Locale::OrIN),
-            244 => Some(Locale::OsRU),
-            245 => Some(Locale::PaIN),
-            246 => Some(Locale::PaPK),
-            247 => Some(Locale::PapAW),
-            248 => Some(Locale::PapCW),
-            249 => Some(Locale::PlPL),
-            250 => Some(Locale::PsAF),
-            251 => Some(Locale::PtBR),
-            252 => Some(Locale::PtPT),
-            253 => Some(Locale::PtPTEuro),
-            254 => Some(Locale::QuzPE),
-            255 => Some(Locale::RajIN),
-            256 => Some(Locale::RoRO),
-            257 => Some(Locale::RuRU),
-            258 => Some(Locale::RuUA),
-            259 => Some(Locale::RwRW),
-            260 => Some(Locale::SaIN),
-            261 => Some(Locale::SahRU),
-            262 => Some(Locale::SatIN),
-            263 => Some(Locale::ScIT),
-            264 => Some(Locale::SdIN),
-            265 => Some(Locale::SdINDevanagari),
-            266 => Some(Locale::SeNO),
-            267 => Some(Locale::SgsLT),
-            268 => Some(Locale::ShnMM),
-            269 => Some(Locale::ShsCA),
-            270 => Some(Locale::SiLK),
-            271 => Some(Locale::SidET),
-            272 => Some(Locale::SkSK),
-            273 => Some(Locale::SlSI),
-            274 => Some(Locale::SmWS),
-            275 => Some(Locale::SoDJ),
-            276 => Some(Locale::SoET),
-            277 => Some(Locale::SoKE),
-            278 => Some(Locale::SoSO),
-            279 => Some(Locale::SqAL),
-            280 => Some(Locale::SqMK),
-            281 => Some(Locale::SrME),
-            282 => Some(Locale::SrRS),
-            283 => Some(Locale::SrRSLatin),
-            284 => Some(Locale::SsZA),
-            285 => Some(Locale::StZA),
-            286 => Some(Locale::SvFI),
-            287 => Some(Locale::SvFIEuro),
-            288 => Some(Locale::SvSE),
-            289 => Some(Locale::SwKE),
-            290 => Some(Locale::SwTZ),
-            291 => Some(Locale::SzlPL),
-            292 => Some(Locale::TaIN),
-            293 => Some(Locale::TaLK),
-            294 => Some(Locale::TcyIN),
-            295 => Some(Locale::TeIN),
-            296 => Some(Locale::TgTJ),
-            297 => Some(Locale::ThTH),
-            298 => Some(Locale::TheNP),
-            299 => Some(Locale::TiER),
-            300 => Some(Locale::TiET),
-            301 => Some(Locale::TigER),
-            302 => Some(Locale::TkTM),
-            303 => Some(Locale::TlPH),
-            304 => Some(Locale::TnZA),
-            305 => Some(Locale::ToTO),
-            306 => Some(Locale::TpiPG),
-            307 => Some(Locale::TrCY),
-            308 => Some(Locale::TrTR),
-            309 => Some(Locale::TsZA),
-            310 => Some(Locale::TtRU),
-            311 => Some(Locale::TtRUIqtelif),
-            312 => Some(Locale::UgCN),
-            313 => Some(Locale::UkUA),
-            314 => Some(Locale::UnmUS),
-            315 => Some(Locale::UrIN),
-            316 => Some(Locale::UrPK),
-            317 => Some(Locale::UzUZ),
-            318 => Some(Locale::UzUZCyrillic),
-            319 => Some(Locale::VeZA),
-            320 => Some(Locale::ViVN),
-            321 => Some(Locale::WaBE),
-            322 => Some(Locale::WaBEEuro),
-            323 => Some(Locale::WaeCH),
-            324 => Some(Locale::WalET),
-            325 => Some(Locale::WoSN),
-            326 => Some(Locale::XhZA),
-            327 => Some(Locale::YiUS),
-            328 => Some(Locale::YoNG),
-            329 => Some(Locale::YueHK),
-            330 => Some(Locale::YuwPG),
-            331 => Some(Locale::ZhCN),
-            332 => Some(Locale::ZhHK),
-            333 => Some(Locale::ZhSG),
-            334 => Some(Locale::ZhTW),
-            335 => Some(Locale::ZuZA),
+            70 => Some(Locale::DeBE),
+            71 => Some(Locale::En001),
+            72 => Some(Locale::DeCH),
+            73 => Some(Locale::DeDE),
+            74 => Some(Locale::DeIT),
+            75 => Some(Locale::DeLI),
+            76 => Some(Locale::DeLU),
+            77 => Some(Locale::Ar001),
+            78 => Some(Locale::DoiIN),
+            79 => Some(Locale::DsbDE),
+            80 => Some(Locale::DvMV),
+            81 => Some(Locale::DzBT),
+            82 => Some(Locale::ElCY),
+            83 => Some(Locale::ElGR),
+            84 => Some(Locale::EnAG),
+            85 => Some(Locale::EnAU),
+            86 => Some(Locale::EnBW),
+            87 => Some(Locale::EnCA),
+            88 => Some(Locale::EnDK),
+            89 => Some(Locale::EnGB),
+            90 => Some(Locale::EnHK),
+            91 => Some(Locale::EnIE),
+            92 => Some(Locale::EnIL),
+            93 => Some(Locale::EnIN),
+            94 => Some(Locale::EnNG),
+            95 => Some(Locale::EnNZ),
+            96 => Some(Locale::EnPH),
+            97 => Some(Locale::EnSC),
+            98 => Some(Locale::EnSG),
+            99 => Some(Locale::EnZA),
+            100 => Some(Locale::EnZM),
+            101 => Some(Locale::EnZW),
+            102 => Some(Locale::Eo),
+            103 => Some(Locale::EsAR),
+            104 => Some(Locale::EsBO),
+            105 => Some(Locale::EsCL),
+            106 => Some(Locale::EsCO),
+            107 => Some(Locale::EsCR),
+            108 => Some(Locale::EsCU),
+            109 => Some(Locale::EsDO),
+            110 => Some(Locale::EsEC),
+            111 => Some(Locale::EsES),
+            112 => Some(Locale::EsGT),
+            113 => Some(Locale::EsHN),
+            114 => Some(Locale::EsMX),
+            115 => Some(Locale::EsNI),
+            116 => Some(Locale::EsPA),
+            117 => Some(Locale::EsPE),
+            118 => Some(Locale::EsPR),
+            119 => Some(Locale::EsPY),
+            120 => Some(Locale::EsSV),
+            121 => Some(Locale::EsUS),
+            122 => Some(Locale::EsUY),
+            123 => Some(Locale::EsVE),
+            124 => Some(Locale::EtEE),
+            125 => Some(Locale::EuES),
+            126 => Some(Locale::ZhHans),
+            127 => Some(Locale::FaIR),
+            128 => Some(Locale::FfSN),
+            129 => Some(Locale::FiFI),
+            130 => Some(Locale::FilPH),
+            131 => Some(Locale::FoFO),
+            132 => Some(Locale::FrBE),
+            133 => Some(Locale::FrCA),
+            134 => Some(Locale::FrCH),
+            135 => Some(Locale::FrFR),
+            136 => Some(Locale::FrLU),
+            137 => Some(Locale::ZhHant),
+            138 => Some(Locale::FurIT),
+            139 => Some(Locale::FyDE),
+            140 => Some(Locale::FyNL),
+            141 => Some(Locale::GaIE),
+            142 => Some(Locale::ZhHantHK),
+            143 => Some(Locale::GdGB),
+            144 => Some(Locale::GezER),
+            145 => Some(Locale::SrLatnBA),
+            146 => Some(Locale::GezET),
+            147 => Some(Locale::SrLatnME),
+            148 => Some(Locale::GlES),
+            149 => Some(Locale::AzLatnAZ),
+            150 => Some(Locale::GuIN),
+            151 => Some(Locale::GvGB),
+            152 => Some(Locale::HaNG),
+            153 => Some(Locale::HakTW),
+            154 => Some(Locale::HeIL),
+            155 => Some(Locale::HiIN),
+            156 => Some(Locale::HifFJ),
+            157 => Some(Locale::HneIN),
+            158 => Some(Locale::HrHR),
+            159 => Some(Locale::HsbDE),
+            160 => Some(Locale::HtHT),
+            161 => Some(Locale::HuHU),
+            162 => Some(Locale::HyAM),
+            163 => Some(Locale::IaFR),
+            164 => Some(Locale::IdID),
+            165 => Some(Locale::IgNG),
+            166 => Some(Locale::IkCA),
+            167 => Some(Locale::IsIS),
+            168 => Some(Locale::ItCH),
+            169 => Some(Locale::ItIT),
+            170 => Some(Locale::IuCA),
+            171 => Some(Locale::JaJP),
+            172 => Some(Locale::KaGE),
+            173 => Some(Locale::KabDZ),
+            174 => Some(Locale::KkKZ),
+            175 => Some(Locale::KlGL),
+            176 => Some(Locale::KmKH),
+            177 => Some(Locale::KnIN),
+            178 => Some(Locale::KoKR),
+            179 => Some(Locale::KokIN),
+            180 => Some(Locale::KsIN),
+            181 => Some(Locale::KsDevaIN),
+            182 => Some(Locale::KuTR),
+            183 => Some(Locale::KwGB),
+            184 => Some(Locale::KyKG),
+            185 => Some(Locale::LbLU),
+            186 => Some(Locale::LgUG),
+            187 => Some(Locale::LiBE),
+            188 => Some(Locale::LiNL),
+            189 => Some(Locale::LijIT),
+            190 => Some(Locale::LnCD),
+            191 => Some(Locale::LoLA),
+            192 => Some(Locale::LtLT),
+            193 => Some(Locale::LvLV),
+            194 => Some(Locale::LzhTW),
+            195 => Some(Locale::MagIN),
+            196 => Some(Locale::MaiIN),
+            197 => Some(Locale::MaiNP),
+            198 => Some(Locale::MfeMU),
+            199 => Some(Locale::MgMG),
+            200 => Some(Locale::MhrRU),
+            201 => Some(Locale::MiNZ),
+            202 => Some(Locale::MiqNI),
+            203 => Some(Locale::MjwIN),
+            204 => Some(Locale::MkMK),
+            205 => Some(Locale::MlIN),
+            206 => Some(Locale::MnMN),
+            207 => Some(Locale::MniIN),
+            208 => Some(Locale::MnwMM),
+            209 => Some(Locale::MrIN),
+            210 => Some(Locale::MsMY),
+            211 => Some(Locale::MtMT),
+            212 => Some(Locale::MyMM),
+            213 => Some(Locale::NanTW),
+            214 => Some(Locale::NanLatnTW),
+            215 => Some(Locale::NbNO),
+            216 => Some(Locale::NdsDE),
+            217 => Some(Locale::NdsNL),
+            218 => Some(Locale::NeNP),
+            219 => Some(Locale::NhnMX),
+            220 => Some(Locale::NiuNU),
+            221 => Some(Locale::NiuNZ),
+            222 => Some(Locale::NlAW),
+            223 => Some(Locale::NlBE),
+            224 => Some(Locale::NlNL),
+            225 => Some(Locale::NnNO),
+            226 => Some(Locale::NrZA),
+            227 => Some(Locale::NsoZA),
+            228 => Some(Locale::OcFR),
+            229 => Some(Locale::OmET),
+            230 => Some(Locale::OmKE),
+            231 => Some(Locale::OrIN),
+            232 => Some(Locale::OsRU),
+            233 => Some(Locale::PaIN),
+            234 => Some(Locale::PaPK),
+            235 => Some(Locale::PapAW),
+            236 => Some(Locale::PapCW),
+            237 => Some(Locale::PlPL),
+            238 => Some(Locale::PsAF),
+            239 => Some(Locale::PtBR),
+            240 => Some(Locale::PtPT),
+            241 => Some(Locale::QuzPE),
+            242 => Some(Locale::RajIN),
+            243 => Some(Locale::RoRO),
+            244 => Some(Locale::RuRU),
+            245 => Some(Locale::RuUA),
+            246 => Some(Locale::RwRW),
+            247 => Some(Locale::SaIN),
+            248 => Some(Locale::SahRU),
+            249 => Some(Locale::SatIN),
+            250 => Some(Locale::ScIT),
+            251 => Some(Locale::SdIN),
+            252 => Some(Locale::SdDevaIN),
+            253 => Some(Locale::SeNO),
+            254 => Some(Locale::SgsLT),
+            255 => Some(Locale::ShnMM),
+            256 => Some(Locale::ShsCA),
+            257 => Some(Locale::SiLK),
+            258 => Some(Locale::SidET),
+            259 => Some(Locale::SkSK),
+            260 => Some(Locale::SlSI),
+            261 => Some(Locale::SmWS),
+            262 => Some(Locale::SoDJ),
+            263 => Some(Locale::SoET),
+            264 => Some(Locale::SoKE),
+            265 => Some(Locale::SoSO),
+            266 => Some(Locale::SqAL),
+            267 => Some(Locale::SqMK),
+            268 => Some(Locale::SrME),
+            269 => Some(Locale::SrRS),
+            270 => Some(Locale::SrLatnRS),
+            271 => Some(Locale::SsZA),
+            272 => Some(Locale::StZA),
+            273 => Some(Locale::SvFI),
+            274 => Some(Locale::SvSE),
+            275 => Some(Locale::SwKE),
+            276 => Some(Locale::SwTZ),
+            277 => Some(Locale::SzlPL),
+            278 => Some(Locale::TaIN),
+            279 => Some(Locale::TaLK),
+            280 => Some(Locale::TcyIN),
+            281 => Some(Locale::TeIN),
+            282 => Some(Locale::TgTJ),
+            283 => Some(Locale::ThTH),
+            284 => Some(Locale::TheNP),
+            285 => Some(Locale::TiER),
+            286 => Some(Locale::TiET),
+            287 => Some(Locale::TigER),
+            288 => Some(Locale::TkTM),
+            289 => Some(Locale::TlPH),
+            290 => Some(Locale::TnZA),
+            291 => Some(Locale::ToTO),
+            292 => Some(Locale::TpiPG),
+            293 => Some(Locale::TrCY),
+            294 => Some(Locale::TrTR),
+            295 => Some(Locale::TsZA),
+            296 => Some(Locale::TtRU),
+            297 => Some(Locale::TtLatnRU),
+            298 => Some(Locale::UgCN),
+            299 => Some(Locale::UkUA),
+            300 => Some(Locale::UnmUS),
+            301 => Some(Locale::UrIN),
+            302 => Some(Locale::UrPK),
+            303 => Some(Locale::UzUZ),
+            304 => Some(Locale::UzCyrlUZ),
+            305 => Some(Locale::VeZA),
+            306 => Some(Locale::ViVN),
+            307 => Some(Locale::WaBE),
+            308 => Some(Locale::UzLatnUZ),
+            309 => Some(Locale::WaeCH),
+            310 => Some(Locale::WalET),
+            311 => Some(Locale::WoSN),
+            312 => Some(Locale::XhZA),
+            313 => Some(Locale::YiUS),
+            314 => Some(Locale::YoNG),
+            315 => Some(Locale::YueHK),
+            316 => Some(Locale::YuwPG),
+            317 => Some(Locale::ZhCN),
+            318 => Some(Locale::ZhHK),
+            319 => Some(Locale::ZhSG),
+            320 => Some(Locale::ZhTW),
+            321 => Some(Locale::ZuZA),
             _ => None,
         }
     }
 
-    const COUNT: usize = 336;
+    const COUNT: usize = 322;
 }
 
 impl serde::Serialize for Locale {
@@ -5549,13 +8787,15 @@ impl<'de> serde::Deserialize<'de> for Locale {
 
 impl EnumImpl for LogRotateFrequency {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            LogRotateFrequency,
             b"daily" => LogRotateFrequency::Daily,
             b"hourly" => LogRotateFrequency::Hourly,
             b"minutely" => LogRotateFrequency::Minutely,
             b"never" => LogRotateFrequency::Never,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5604,9 +8844,14 @@ impl<'de> serde::Deserialize<'de> for LogRotateFrequency {
 }
 
 impl EnumImpl for LookupStoreType {
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            LookupStoreType,
             b"PostgreSql" => LookupStoreType::PostgreSql,
             b"MySql" => LookupStoreType::MySql,
             b"Sqlite" => LookupStoreType::Sqlite,
@@ -5614,7 +8859,26 @@ impl EnumImpl for LookupStoreType {
             b"Redis" => LookupStoreType::Redis,
             b"RedisCluster" => LookupStoreType::RedisCluster,
             b"RedisSentinel" => LookupStoreType::RedisSentinel,
+            b"Keep" => LookupStoreType::Keep,
         }
+        .copied()
+    }
+
+    // SPDX-SnippetEnd
+    #[cfg(not(feature = "enterprise"))]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            LookupStoreType,
+            b"PostgreSql" => LookupStoreType::PostgreSql,
+            b"MySql" => LookupStoreType::MySql,
+            b"Sqlite" => LookupStoreType::Sqlite,
+            b"Redis" => LookupStoreType::Redis,
+            b"RedisCluster" => LookupStoreType::RedisCluster,
+            b"RedisSentinel" => LookupStoreType::RedisSentinel,
+            b"Keep" => LookupStoreType::Keep,
+        }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5622,10 +8886,16 @@ impl EnumImpl for LookupStoreType {
             LookupStoreType::PostgreSql => "PostgreSql",
             LookupStoreType::MySql => "MySql",
             LookupStoreType::Sqlite => "Sqlite",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             LookupStoreType::Sharded => "Sharded",
+            // SPDX-SnippetEnd
             LookupStoreType::Redis => "Redis",
             LookupStoreType::RedisCluster => "RedisCluster",
             LookupStoreType::RedisSentinel => "RedisSentinel",
+            LookupStoreType::Keep => "Keep",
         }
     }
 
@@ -5638,15 +8908,21 @@ impl EnumImpl for LookupStoreType {
             0 => Some(LookupStoreType::PostgreSql),
             1 => Some(LookupStoreType::MySql),
             2 => Some(LookupStoreType::Sqlite),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             3 => Some(LookupStoreType::Sharded),
+            // SPDX-SnippetEnd
             4 => Some(LookupStoreType::Redis),
             5 => Some(LookupStoreType::RedisCluster),
             6 => Some(LookupStoreType::RedisSentinel),
+            7 => Some(LookupStoreType::Keep),
             _ => None,
         }
     }
 
-    const COUNT: usize = 7;
+    const COUNT: usize = 8;
 }
 
 impl serde::Serialize for LookupStoreType {
@@ -5668,10 +8944,510 @@ impl<'de> serde::Deserialize<'de> for LookupStoreType {
     }
 }
 
+impl EnumImpl for MailRuleAddressOperator {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MailRuleAddressOperator,
+            b"is" => MailRuleAddressOperator::Is,
+            b"contains" => MailRuleAddressOperator::Contains,
+            b"domain" => MailRuleAddressOperator::Domain,
+            b"matches" => MailRuleAddressOperator::Matches,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MailRuleAddressOperator::Is => "is",
+            MailRuleAddressOperator::Contains => "contains",
+            MailRuleAddressOperator::Domain => "domain",
+            MailRuleAddressOperator::Matches => "matches",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MailRuleAddressOperator::Is),
+            1 => Some(MailRuleAddressOperator::Contains),
+            2 => Some(MailRuleAddressOperator::Domain),
+            3 => Some(MailRuleAddressOperator::Matches),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for MailRuleAddressOperator {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MailRuleAddressOperator {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for MailRuleConditionType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MailRuleConditionType,
+            b"From" => MailRuleConditionType::From,
+            b"To" => MailRuleConditionType::To,
+            b"Cc" => MailRuleConditionType::Cc,
+            b"ToOrCc" => MailRuleConditionType::ToOrCc,
+            b"SentToMe" => MailRuleConditionType::SentToMe,
+            b"Subject" => MailRuleConditionType::Subject,
+            b"Body" => MailRuleConditionType::Body,
+            b"Header" => MailRuleConditionType::Header,
+            b"SizeOver" => MailRuleConditionType::SizeOver,
+            b"SizeUnder" => MailRuleConditionType::SizeUnder,
+            b"HasAttachment" => MailRuleConditionType::HasAttachment,
+            b"Importance" => MailRuleConditionType::Importance,
+            b"Sensitivity" => MailRuleConditionType::Sensitivity,
+            b"MessageType" => MailRuleConditionType::MessageType,
+            b"HeaderExists" => MailRuleConditionType::HeaderExists,
+            b"AttachmentName" => MailRuleConditionType::AttachmentName,
+            b"AttachmentType" => MailRuleConditionType::AttachmentType,
+            b"MailingList" => MailRuleConditionType::MailingList,
+            b"RecipientAddress" => MailRuleConditionType::RecipientAddress,
+            b"RecipientDetail" => MailRuleConditionType::RecipientDetail,
+            b"SpamScore" => MailRuleConditionType::SpamScore,
+            b"SubjectOrBody" => MailRuleConditionType::SubjectOrBody,
+            b"ReceivedAfter" => MailRuleConditionType::ReceivedAfter,
+            b"ReceivedBefore" => MailRuleConditionType::ReceivedBefore,
+            b"Schedule" => MailRuleConditionType::Schedule,
+            b"PrivateEvent" => MailRuleConditionType::PrivateEvent,
+            b"Keyword" => MailRuleConditionType::Keyword,
+            b"AnyKeyword" => MailRuleConditionType::AnyKeyword,
+            b"Flagged" => MailRuleConditionType::Flagged,
+            b"IsAway" => MailRuleConditionType::IsAway,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MailRuleConditionType::From => "From",
+            MailRuleConditionType::To => "To",
+            MailRuleConditionType::Cc => "Cc",
+            MailRuleConditionType::ToOrCc => "ToOrCc",
+            MailRuleConditionType::SentToMe => "SentToMe",
+            MailRuleConditionType::Subject => "Subject",
+            MailRuleConditionType::Body => "Body",
+            MailRuleConditionType::Header => "Header",
+            MailRuleConditionType::SizeOver => "SizeOver",
+            MailRuleConditionType::SizeUnder => "SizeUnder",
+            MailRuleConditionType::HasAttachment => "HasAttachment",
+            MailRuleConditionType::Importance => "Importance",
+            MailRuleConditionType::Sensitivity => "Sensitivity",
+            MailRuleConditionType::MessageType => "MessageType",
+            MailRuleConditionType::HeaderExists => "HeaderExists",
+            MailRuleConditionType::AttachmentName => "AttachmentName",
+            MailRuleConditionType::AttachmentType => "AttachmentType",
+            MailRuleConditionType::MailingList => "MailingList",
+            MailRuleConditionType::RecipientAddress => "RecipientAddress",
+            MailRuleConditionType::RecipientDetail => "RecipientDetail",
+            MailRuleConditionType::SpamScore => "SpamScore",
+            MailRuleConditionType::SubjectOrBody => "SubjectOrBody",
+            MailRuleConditionType::ReceivedAfter => "ReceivedAfter",
+            MailRuleConditionType::ReceivedBefore => "ReceivedBefore",
+            MailRuleConditionType::Schedule => "Schedule",
+            MailRuleConditionType::PrivateEvent => "PrivateEvent",
+            MailRuleConditionType::Keyword => "Keyword",
+            MailRuleConditionType::AnyKeyword => "AnyKeyword",
+            MailRuleConditionType::Flagged => "Flagged",
+            MailRuleConditionType::IsAway => "IsAway",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MailRuleConditionType::From),
+            1 => Some(MailRuleConditionType::To),
+            2 => Some(MailRuleConditionType::Cc),
+            3 => Some(MailRuleConditionType::ToOrCc),
+            4 => Some(MailRuleConditionType::SentToMe),
+            5 => Some(MailRuleConditionType::Subject),
+            6 => Some(MailRuleConditionType::Body),
+            7 => Some(MailRuleConditionType::Header),
+            8 => Some(MailRuleConditionType::SizeOver),
+            9 => Some(MailRuleConditionType::SizeUnder),
+            10 => Some(MailRuleConditionType::HasAttachment),
+            11 => Some(MailRuleConditionType::Importance),
+            12 => Some(MailRuleConditionType::Sensitivity),
+            13 => Some(MailRuleConditionType::MessageType),
+            14 => Some(MailRuleConditionType::HeaderExists),
+            15 => Some(MailRuleConditionType::AttachmentName),
+            16 => Some(MailRuleConditionType::AttachmentType),
+            17 => Some(MailRuleConditionType::MailingList),
+            18 => Some(MailRuleConditionType::RecipientAddress),
+            19 => Some(MailRuleConditionType::RecipientDetail),
+            20 => Some(MailRuleConditionType::SpamScore),
+            21 => Some(MailRuleConditionType::SubjectOrBody),
+            22 => Some(MailRuleConditionType::ReceivedAfter),
+            23 => Some(MailRuleConditionType::ReceivedBefore),
+            24 => Some(MailRuleConditionType::Schedule),
+            25 => Some(MailRuleConditionType::PrivateEvent),
+            26 => Some(MailRuleConditionType::Keyword),
+            27 => Some(MailRuleConditionType::AnyKeyword),
+            28 => Some(MailRuleConditionType::Flagged),
+            29 => Some(MailRuleConditionType::IsAway),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 30;
+}
+
+impl serde::Serialize for MailRuleConditionType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MailRuleConditionType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for MailRuleImportanceLevel {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MailRuleImportanceLevel,
+            b"low" => MailRuleImportanceLevel::Low,
+            b"normal" => MailRuleImportanceLevel::Normal,
+            b"high" => MailRuleImportanceLevel::High,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MailRuleImportanceLevel::Low => "low",
+            MailRuleImportanceLevel::Normal => "normal",
+            MailRuleImportanceLevel::High => "high",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MailRuleImportanceLevel::Low),
+            1 => Some(MailRuleImportanceLevel::Normal),
+            2 => Some(MailRuleImportanceLevel::High),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for MailRuleImportanceLevel {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MailRuleImportanceLevel {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for MailRuleMessageKind {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MailRuleMessageKind,
+            b"meetingRequest" => MailRuleMessageKind::MeetingRequest,
+            b"meetingResponse" => MailRuleMessageKind::MeetingResponse,
+            b"meetingCancellation" => MailRuleMessageKind::MeetingCancellation,
+            b"nonDeliveryReport" => MailRuleMessageKind::NonDeliveryReport,
+            b"readReceipt" => MailRuleMessageKind::ReadReceipt,
+            b"automaticReply" => MailRuleMessageKind::AutomaticReply,
+            b"signed" => MailRuleMessageKind::Signed,
+            b"encrypted" => MailRuleMessageKind::Encrypted,
+            b"automaticForward" => MailRuleMessageKind::AutomaticForward,
+            b"voicemail" => MailRuleMessageKind::Voicemail,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MailRuleMessageKind::MeetingRequest => "meetingRequest",
+            MailRuleMessageKind::MeetingResponse => "meetingResponse",
+            MailRuleMessageKind::MeetingCancellation => "meetingCancellation",
+            MailRuleMessageKind::NonDeliveryReport => "nonDeliveryReport",
+            MailRuleMessageKind::ReadReceipt => "readReceipt",
+            MailRuleMessageKind::AutomaticReply => "automaticReply",
+            MailRuleMessageKind::Signed => "signed",
+            MailRuleMessageKind::Encrypted => "encrypted",
+            MailRuleMessageKind::AutomaticForward => "automaticForward",
+            MailRuleMessageKind::Voicemail => "voicemail",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MailRuleMessageKind::MeetingRequest),
+            1 => Some(MailRuleMessageKind::MeetingResponse),
+            2 => Some(MailRuleMessageKind::MeetingCancellation),
+            3 => Some(MailRuleMessageKind::NonDeliveryReport),
+            4 => Some(MailRuleMessageKind::ReadReceipt),
+            5 => Some(MailRuleMessageKind::AutomaticReply),
+            6 => Some(MailRuleMessageKind::Signed),
+            7 => Some(MailRuleMessageKind::Encrypted),
+            8 => Some(MailRuleMessageKind::AutomaticForward),
+            9 => Some(MailRuleMessageKind::Voicemail),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 10;
+}
+
+impl serde::Serialize for MailRuleMessageKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MailRuleMessageKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for MailRuleSensitivityLevel {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MailRuleSensitivityLevel,
+            b"normal" => MailRuleSensitivityLevel::Normal,
+            b"personal" => MailRuleSensitivityLevel::Personal,
+            b"private" => MailRuleSensitivityLevel::Private,
+            b"confidential" => MailRuleSensitivityLevel::Confidential,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MailRuleSensitivityLevel::Normal => "normal",
+            MailRuleSensitivityLevel::Personal => "personal",
+            MailRuleSensitivityLevel::Private => "private",
+            MailRuleSensitivityLevel::Confidential => "confidential",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MailRuleSensitivityLevel::Normal),
+            1 => Some(MailRuleSensitivityLevel::Personal),
+            2 => Some(MailRuleSensitivityLevel::Private),
+            3 => Some(MailRuleSensitivityLevel::Confidential),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for MailRuleSensitivityLevel {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MailRuleSensitivityLevel {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for MailRuleSentToMePlacement {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MailRuleSentToMePlacement,
+            b"to" => MailRuleSentToMePlacement::To,
+            b"cc" => MailRuleSentToMePlacement::Cc,
+            b"toOrCc" => MailRuleSentToMePlacement::ToOrCc,
+            b"notTo" => MailRuleSentToMePlacement::NotTo,
+            b"onlyTo" => MailRuleSentToMePlacement::OnlyTo,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MailRuleSentToMePlacement::To => "to",
+            MailRuleSentToMePlacement::Cc => "cc",
+            MailRuleSentToMePlacement::ToOrCc => "toOrCc",
+            MailRuleSentToMePlacement::NotTo => "notTo",
+            MailRuleSentToMePlacement::OnlyTo => "onlyTo",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MailRuleSentToMePlacement::To),
+            1 => Some(MailRuleSentToMePlacement::Cc),
+            2 => Some(MailRuleSentToMePlacement::ToOrCc),
+            3 => Some(MailRuleSentToMePlacement::NotTo),
+            4 => Some(MailRuleSentToMePlacement::OnlyTo),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for MailRuleSentToMePlacement {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MailRuleSentToMePlacement {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for MailRuleTextOperator {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MailRuleTextOperator,
+            b"contains" => MailRuleTextOperator::Contains,
+            b"is" => MailRuleTextOperator::Is,
+            b"matches" => MailRuleTextOperator::Matches,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MailRuleTextOperator::Contains => "contains",
+            MailRuleTextOperator::Is => "is",
+            MailRuleTextOperator::Matches => "matches",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MailRuleTextOperator::Contains),
+            1 => Some(MailRuleTextOperator::Is),
+            2 => Some(MailRuleTextOperator::Matches),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for MailRuleTextOperator {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MailRuleTextOperator {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for MessageFlag {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MessageFlag,
             b"authenticated" => MessageFlag::Authenticated,
             b"unauthenticated" => MessageFlag::Unauthenticated,
             b"unauthenticatedDmarc" => MessageFlag::UnauthenticatedDmarc,
@@ -5679,6 +9455,7 @@ impl EnumImpl for MessageFlag {
             b"report" => MessageFlag::Report,
             b"autogenerated" => MessageFlag::Autogenerated,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5730,14 +9507,161 @@ impl<'de> serde::Deserialize<'de> for MessageFlag {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
+impl EnumImpl for MessagingGatewayType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MessagingGatewayType,
+            b"Twilio" => MessagingGatewayType::Twilio,
+            b"Http" => MessagingGatewayType::Http,
+            b"Telegram" => MessagingGatewayType::Telegram,
+            b"Matrix" => MessagingGatewayType::Matrix,
+            b"WhatsApp" => MessagingGatewayType::WhatsApp,
+            b"Slack" => MessagingGatewayType::Slack,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MessagingGatewayType::Twilio => "Twilio",
+            MessagingGatewayType::Http => "Http",
+            MessagingGatewayType::Telegram => "Telegram",
+            MessagingGatewayType::Matrix => "Matrix",
+            MessagingGatewayType::WhatsApp => "WhatsApp",
+            MessagingGatewayType::Slack => "Slack",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MessagingGatewayType::Twilio),
+            1 => Some(MessagingGatewayType::Http),
+            2 => Some(MessagingGatewayType::Telegram),
+            3 => Some(MessagingGatewayType::Matrix),
+            4 => Some(MessagingGatewayType::WhatsApp),
+            5 => Some(MessagingGatewayType::Slack),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 6;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for MessagingGatewayType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for MessagingGatewayType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetEnd
+impl EnumImpl for MetadataDataType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MetadataDataType,
+            b"Email" => MetadataDataType::Email,
+            b"Mailbox" => MetadataDataType::Mailbox,
+            b"SieveScript" => MetadataDataType::SieveScript,
+            b"Calendar" => MetadataDataType::Calendar,
+            b"CalendarEvent" => MetadataDataType::CalendarEvent,
+            b"AddressBook" => MetadataDataType::AddressBook,
+            b"ContactCard" => MetadataDataType::ContactCard,
+            b"FileNode" => MetadataDataType::FileNode,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MetadataDataType::Email => "Email",
+            MetadataDataType::Mailbox => "Mailbox",
+            MetadataDataType::SieveScript => "SieveScript",
+            MetadataDataType::Calendar => "Calendar",
+            MetadataDataType::CalendarEvent => "CalendarEvent",
+            MetadataDataType::AddressBook => "AddressBook",
+            MetadataDataType::ContactCard => "ContactCard",
+            MetadataDataType::FileNode => "FileNode",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MetadataDataType::Email),
+            1 => Some(MetadataDataType::Mailbox),
+            2 => Some(MetadataDataType::SieveScript),
+            3 => Some(MetadataDataType::Calendar),
+            4 => Some(MetadataDataType::CalendarEvent),
+            5 => Some(MetadataDataType::AddressBook),
+            6 => Some(MetadataDataType::ContactCard),
+            7 => Some(MetadataDataType::FileNode),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 8;
+}
+
+impl serde::Serialize for MetadataDataType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MetadataDataType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for MetricType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MetricType,
             b"Counter" => MetricType::Counter,
             b"Gauge" => MetricType::Gauge,
             b"Histogram" => MetricType::Histogram,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5764,6 +9688,7 @@ impl EnumImpl for MetricType {
     const COUNT: usize = 3;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for MetricType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -5773,6 +9698,7 @@ impl serde::Serialize for MetricType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for MetricType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -5783,14 +9709,17 @@ impl<'de> serde::Deserialize<'de> for MetricType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for MetricsOtelType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MetricsOtelType,
             b"Disabled" => MetricsOtelType::Disabled,
             b"Http" => MetricsOtelType::Http,
             b"Grpc" => MetricsOtelType::Grpc,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5838,11 +9767,13 @@ impl<'de> serde::Deserialize<'de> for MetricsOtelType {
 
 impl EnumImpl for MetricsPrometheusType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MetricsPrometheusType,
             b"Disabled" => MetricsPrometheusType::Disabled,
             b"Enabled" => MetricsPrometheusType::Enabled,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5886,16 +9817,22 @@ impl<'de> serde::Deserialize<'de> for MetricsPrometheusType {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for MetricsStoreType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MetricsStoreType,
             b"Disabled" => MetricsStoreType::Disabled,
             b"Default" => MetricsStoreType::Default,
             b"FoundationDb" => MetricsStoreType::FoundationDb,
             b"PostgreSql" => MetricsStoreType::PostgreSql,
             b"MySql" => MetricsStoreType::MySql,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5926,6 +9863,7 @@ impl EnumImpl for MetricsStoreType {
     const COUNT: usize = 5;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for MetricsStoreType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -5935,6 +9873,7 @@ impl serde::Serialize for MetricsStoreType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for MetricsStoreType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -5945,13 +9884,16 @@ impl<'de> serde::Deserialize<'de> for MetricsStoreType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for MilterVersion {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MilterVersion,
             b"v2" => MilterVersion::V2,
             b"v6" => MilterVersion::V6,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -5997,8 +9939,9 @@ impl<'de> serde::Deserialize<'de> for MilterVersion {
 
 impl EnumImpl for ModelSize {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ModelSize,
             b"16" => ModelSize::V16,
             b"17" => ModelSize::V17,
             b"18" => ModelSize::V18,
@@ -6013,6 +9956,7 @@ impl EnumImpl for ModelSize {
             b"27" => ModelSize::V27,
             b"28" => ModelSize::V28,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6080,11 +10024,13 @@ impl<'de> serde::Deserialize<'de> for ModelSize {
 
 impl EnumImpl for MtaDeliveryExpirationType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaDeliveryExpirationType,
             b"Ttl" => MtaDeliveryExpirationType::Ttl,
             b"Attempts" => MtaDeliveryExpirationType::Attempts,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6130,11 +10076,13 @@ impl<'de> serde::Deserialize<'de> for MtaDeliveryExpirationType {
 
 impl EnumImpl for MtaDeliveryScheduleIntervalsOrDefaultType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaDeliveryScheduleIntervalsOrDefaultType,
             b"Default" => MtaDeliveryScheduleIntervalsOrDefaultType::Default,
             b"Custom" => MtaDeliveryScheduleIntervalsOrDefaultType::Custom,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6180,8 +10128,9 @@ impl<'de> serde::Deserialize<'de> for MtaDeliveryScheduleIntervalsOrDefaultType 
 
 impl EnumImpl for MtaInboundThrottleKey {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaInboundThrottleKey,
             b"listener" => MtaInboundThrottleKey::Listener,
             b"remoteIp" => MtaInboundThrottleKey::RemoteIp,
             b"localIp" => MtaInboundThrottleKey::LocalIp,
@@ -6192,6 +10141,7 @@ impl EnumImpl for MtaInboundThrottleKey {
             b"rcpt" => MtaInboundThrottleKey::Rcpt,
             b"rcptDomain" => MtaInboundThrottleKey::RcptDomain,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6251,13 +10201,15 @@ impl<'de> serde::Deserialize<'de> for MtaInboundThrottleKey {
 
 impl EnumImpl for MtaIpStrategy {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaIpStrategy,
             b"v4ThenV6" => MtaIpStrategy::V4ThenV6,
             b"v6ThenV4" => MtaIpStrategy::V6ThenV4,
             b"v4Only" => MtaIpStrategy::V4Only,
             b"v6Only" => MtaIpStrategy::V6Only,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6307,8 +10259,9 @@ impl<'de> serde::Deserialize<'de> for MtaIpStrategy {
 
 impl EnumImpl for MtaOutboundThrottleKey {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaOutboundThrottleKey,
             b"mx" => MtaOutboundThrottleKey::Mx,
             b"remoteIp" => MtaOutboundThrottleKey::RemoteIp,
             b"localIp" => MtaOutboundThrottleKey::LocalIp,
@@ -6316,6 +10269,7 @@ impl EnumImpl for MtaOutboundThrottleKey {
             b"senderDomain" => MtaOutboundThrottleKey::SenderDomain,
             b"rcptDomain" => MtaOutboundThrottleKey::RcptDomain,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6369,11 +10323,13 @@ impl<'de> serde::Deserialize<'de> for MtaOutboundThrottleKey {
 
 impl EnumImpl for MtaProtocol {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaProtocol,
             b"smtp" => MtaProtocol::Smtp,
             b"lmtp" => MtaProtocol::Lmtp,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6419,13 +10375,15 @@ impl<'de> serde::Deserialize<'de> for MtaProtocol {
 
 impl EnumImpl for MtaQueueQuotaKey {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaQueueQuotaKey,
             b"sender" => MtaQueueQuotaKey::Sender,
             b"senderDomain" => MtaQueueQuotaKey::SenderDomain,
             b"rcpt" => MtaQueueQuotaKey::Rcpt,
             b"rcptDomain" => MtaQueueQuotaKey::RcptDomain,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6473,14 +10431,74 @@ impl<'de> serde::Deserialize<'de> for MtaQueueQuotaKey {
     }
 }
 
+impl EnumImpl for MtaRelayAuthType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            MtaRelayAuthType,
+            b"None" => MtaRelayAuthType::None,
+            b"Basic" => MtaRelayAuthType::Basic,
+            b"OAuthToken" => MtaRelayAuthType::OAuthToken,
+            b"OAuthClient" => MtaRelayAuthType::OAuthClient,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            MtaRelayAuthType::None => "None",
+            MtaRelayAuthType::Basic => "Basic",
+            MtaRelayAuthType::OAuthToken => "OAuthToken",
+            MtaRelayAuthType::OAuthClient => "OAuthClient",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(MtaRelayAuthType::None),
+            1 => Some(MtaRelayAuthType::Basic),
+            2 => Some(MtaRelayAuthType::OAuthToken),
+            3 => Some(MtaRelayAuthType::OAuthClient),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for MtaRelayAuthType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MtaRelayAuthType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for MtaRequiredOrOptional {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaRequiredOrOptional,
             b"optional" => MtaRequiredOrOptional::Optional,
             b"require" => MtaRequiredOrOptional::Require,
             b"disable" => MtaRequiredOrOptional::Disable,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6528,12 +10546,14 @@ impl<'de> serde::Deserialize<'de> for MtaRequiredOrOptional {
 
 impl EnumImpl for MtaRouteType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaRouteType,
             b"Mx" => MtaRouteType::Mx,
             b"Relay" => MtaRouteType::Relay,
             b"Local" => MtaRouteType::Local,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6581,8 +10601,9 @@ impl<'de> serde::Deserialize<'de> for MtaRouteType {
 
 impl EnumImpl for MtaStage {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            MtaStage,
             b"connect" => MtaStage::Connect,
             b"ehlo" => MtaStage::Ehlo,
             b"auth" => MtaStage::Auth,
@@ -6590,6 +10611,7 @@ impl EnumImpl for MtaStage {
             b"rcpt" => MtaStage::Rcpt,
             b"data" => MtaStage::Data,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6643,8 +10665,9 @@ impl<'de> serde::Deserialize<'de> for MtaStage {
 
 impl EnumImpl for NetworkListenerProtocol {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            NetworkListenerProtocol,
             b"smtp" => NetworkListenerProtocol::Smtp,
             b"lmtp" => NetworkListenerProtocol::Lmtp,
             b"http" => NetworkListenerProtocol::Http,
@@ -6652,6 +10675,7 @@ impl EnumImpl for NetworkListenerProtocol {
             b"pop3" => NetworkListenerProtocol::Pop3,
             b"manageSieve" => NetworkListenerProtocol::ManageSieve,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6703,10 +10727,411 @@ impl<'de> serde::Deserialize<'de> for NetworkListenerProtocol {
     }
 }
 
+impl EnumImpl for OAuthClientKind {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            OAuthClientKind,
+            b"registered" => OAuthClientKind::Registered,
+            b"dynamic" => OAuthClientKind::Dynamic,
+            b"metadataDocument" => OAuthClientKind::MetadataDocument,
+            b"firstParty" => OAuthClientKind::FirstParty,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            OAuthClientKind::Registered => "registered",
+            OAuthClientKind::Dynamic => "dynamic",
+            OAuthClientKind::MetadataDocument => "metadataDocument",
+            OAuthClientKind::FirstParty => "firstParty",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(OAuthClientKind::Registered),
+            1 => Some(OAuthClientKind::Dynamic),
+            2 => Some(OAuthClientKind::MetadataDocument),
+            3 => Some(OAuthClientKind::FirstParty),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for OAuthClientKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OAuthClientKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for OAuthClientMetadataPolicy {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            OAuthClientMetadataPolicy,
+            b"disabled" => OAuthClientMetadataPolicy::Disabled,
+            b"sameDomain" => OAuthClientMetadataPolicy::SameDomain,
+            b"any" => OAuthClientMetadataPolicy::Any,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            OAuthClientMetadataPolicy::Disabled => "disabled",
+            OAuthClientMetadataPolicy::SameDomain => "sameDomain",
+            OAuthClientMetadataPolicy::Any => "any",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(OAuthClientMetadataPolicy::Disabled),
+            1 => Some(OAuthClientMetadataPolicy::SameDomain),
+            2 => Some(OAuthClientMetadataPolicy::Any),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for OAuthClientMetadataPolicy {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OAuthClientMetadataPolicy {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for OAuthGrantType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            OAuthGrantType,
+            b"authorizationCode" => OAuthGrantType::AuthorizationCode,
+            b"refreshToken" => OAuthGrantType::RefreshToken,
+            b"deviceCode" => OAuthGrantType::DeviceCode,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            OAuthGrantType::AuthorizationCode => "authorizationCode",
+            OAuthGrantType::RefreshToken => "refreshToken",
+            OAuthGrantType::DeviceCode => "deviceCode",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(OAuthGrantType::AuthorizationCode),
+            1 => Some(OAuthGrantType::RefreshToken),
+            2 => Some(OAuthGrantType::DeviceCode),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for OAuthGrantType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OAuthGrantType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for OAuthScope {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            OAuthScope,
+            b"mail" => OAuthScope::Mail,
+            b"contacts" => OAuthScope::Contacts,
+            b"calendars" => OAuthScope::Calendars,
+            b"files" => OAuthScope::Files,
+            b"full" => OAuthScope::Full,
+            b"security" => OAuthScope::Security,
+            b"settings" => OAuthScope::Settings,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            OAuthScope::Mail => "mail",
+            OAuthScope::Contacts => "contacts",
+            OAuthScope::Calendars => "calendars",
+            OAuthScope::Files => "files",
+            OAuthScope::Full => "full",
+            OAuthScope::Security => "security",
+            OAuthScope::Settings => "settings",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(OAuthScope::Mail),
+            1 => Some(OAuthScope::Contacts),
+            2 => Some(OAuthScope::Calendars),
+            3 => Some(OAuthScope::Files),
+            4 => Some(OAuthScope::Full),
+            5 => Some(OAuthScope::Security),
+            6 => Some(OAuthScope::Settings),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 7;
+}
+
+impl serde::Serialize for OAuthScope {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OAuthScope {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for OidcIntrospectionAuth {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            OidcIntrospectionAuth,
+            b"clientSecretBasic" => OidcIntrospectionAuth::ClientSecretBasic,
+            b"clientSecretPost" => OidcIntrospectionAuth::ClientSecretPost,
+            b"none" => OidcIntrospectionAuth::None,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            OidcIntrospectionAuth::ClientSecretBasic => "clientSecretBasic",
+            OidcIntrospectionAuth::ClientSecretPost => "clientSecretPost",
+            OidcIntrospectionAuth::None => "none",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(OidcIntrospectionAuth::ClientSecretBasic),
+            1 => Some(OidcIntrospectionAuth::ClientSecretPost),
+            2 => Some(OidcIntrospectionAuth::None),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for OidcIntrospectionAuth {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OidcIntrospectionAuth {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for OidcOpaqueTokenValidation {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            OidcOpaqueTokenValidation,
+            b"none" => OidcOpaqueTokenValidation::None,
+            b"userInfo" => OidcOpaqueTokenValidation::UserInfo,
+            b"introspection" => OidcOpaqueTokenValidation::Introspection,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            OidcOpaqueTokenValidation::None => "none",
+            OidcOpaqueTokenValidation::UserInfo => "userInfo",
+            OidcOpaqueTokenValidation::Introspection => "introspection",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(OidcOpaqueTokenValidation::None),
+            1 => Some(OidcOpaqueTokenValidation::UserInfo),
+            2 => Some(OidcOpaqueTokenValidation::Introspection),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for OidcOpaqueTokenValidation {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OidcOpaqueTokenValidation {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for OidcUnscopedTokenPolicy {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            OidcUnscopedTokenPolicy,
+            b"reject" => OidcUnscopedTokenPolicy::Reject,
+            b"interoperable" => OidcUnscopedTokenPolicy::Interoperable,
+            b"full" => OidcUnscopedTokenPolicy::Full,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            OidcUnscopedTokenPolicy::Reject => "reject",
+            OidcUnscopedTokenPolicy::Interoperable => "interoperable",
+            OidcUnscopedTokenPolicy::Full => "full",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(OidcUnscopedTokenPolicy::Reject),
+            1 => Some(OidcUnscopedTokenPolicy::Interoperable),
+            2 => Some(OidcUnscopedTokenPolicy::Full),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for OidcUnscopedTokenPolicy {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OidcUnscopedTokenPolicy {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for OvhEndpoint {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            OvhEndpoint,
             b"ovh-eu" => OvhEndpoint::OvhEu,
             b"ovh-ca" => OvhEndpoint::OvhCa,
             b"kimsufi-eu" => OvhEndpoint::KimsufiEu,
@@ -6714,6 +11139,7 @@ impl EnumImpl for OvhEndpoint {
             b"soyoustart-eu" => OvhEndpoint::SoyoustartEu,
             b"soyoustart-ca" => OvhEndpoint::SoyoustartCa,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6765,15 +11191,131 @@ impl<'de> serde::Deserialize<'de> for OvhEndpoint {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
+impl EnumImpl for PagerDutyRegion {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PagerDutyRegion,
+            b"us" => PagerDutyRegion::Us,
+            b"eu" => PagerDutyRegion::Eu,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PagerDutyRegion::Us => "us",
+            PagerDutyRegion::Eu => "eu",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PagerDutyRegion::Us),
+            1 => Some(PagerDutyRegion::Eu),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for PagerDutyRegion {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for PagerDutyRegion {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetEnd
+impl EnumImpl for PasskeyAlgorithm {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PasskeyAlgorithm,
+            b"es256" => PasskeyAlgorithm::Es256,
+            b"ed25519" => PasskeyAlgorithm::Ed25519,
+            b"rs256" => PasskeyAlgorithm::Rs256,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PasskeyAlgorithm::Es256 => "es256",
+            PasskeyAlgorithm::Ed25519 => "ed25519",
+            PasskeyAlgorithm::Rs256 => "rs256",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PasskeyAlgorithm::Es256),
+            1 => Some(PasskeyAlgorithm::Ed25519),
+            2 => Some(PasskeyAlgorithm::Rs256),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for PasskeyAlgorithm {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PasskeyAlgorithm {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for PasswordHashAlgorithm {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            PasswordHashAlgorithm,
             b"argon2id" => PasswordHashAlgorithm::Argon2id,
             b"bcrypt" => PasswordHashAlgorithm::Bcrypt,
             b"scrypt" => PasswordHashAlgorithm::Scrypt,
             b"pbkdf2" => PasswordHashAlgorithm::Pbkdf2,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6823,14 +11365,16 @@ impl<'de> serde::Deserialize<'de> for PasswordHashAlgorithm {
 
 impl EnumImpl for PasswordStrength {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            PasswordStrength,
             b"zero" => PasswordStrength::Zero,
             b"one" => PasswordStrength::One,
             b"two" => PasswordStrength::Two,
             b"three" => PasswordStrength::Three,
             b"four" => PasswordStrength::Four,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -6881,6 +11425,10 @@ impl<'de> serde::Deserialize<'de> for PasswordStrength {
 }
 
 impl EnumImpl for Permission {
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     fn parse(value: &str) -> Option<Self> {
         hashify::map! {
             value.as_bytes(),
@@ -6897,6 +11445,11 @@ impl EnumImpl for Permission {
             b"calendarAlarmsSend" => Permission::CalendarAlarmsSend,
             b"calendarSchedulingSend" => Permission::CalendarSchedulingSend,
             b"calendarSchedulingReceive" => Permission::CalendarSchedulingReceive,
+            b"calendarBookingPublish" => Permission::CalendarBookingPublish,
+            b"calendarBookingManageTemplates" => Permission::CalendarBookingManageTemplates,
+            b"calendarPollPublicLink" => Permission::CalendarPollPublicLink,
+            b"calendarPollInvite" => Permission::CalendarPollInvite,
+            b"calendarLinkPublish" => Permission::CalendarLinkPublish,
             b"jmapPushSubscriptionGet" => Permission::JmapPushSubscriptionGet,
             b"jmapPushSubscriptionCreate" => Permission::JmapPushSubscriptionCreate,
             b"jmapPushSubscriptionUpdate" => Permission::JmapPushSubscriptionUpdate,
@@ -6948,9 +11501,6 @@ impl EnumImpl for Permission {
             b"jmapPrincipalChanges" => Permission::JmapPrincipalChanges,
             b"jmapPrincipalQueryChanges" => Permission::JmapPrincipalQueryChanges,
             b"jmapPrincipalGetAvailability" => Permission::JmapPrincipalGetAvailability,
-            b"jmapPrincipalCreate" => Permission::JmapPrincipalCreate,
-            b"jmapPrincipalUpdate" => Permission::JmapPrincipalUpdate,
-            b"jmapPrincipalDestroy" => Permission::JmapPrincipalDestroy,
             b"jmapQuotaGet" => Permission::JmapQuotaGet,
             b"jmapQuotaChanges" => Permission::JmapQuotaChanges,
             b"jmapQuotaQuery" => Permission::JmapQuotaQuery,
@@ -7015,6 +11565,9 @@ impl EnumImpl for Permission {
             b"jmapParticipantIdentityUpdate" => Permission::JmapParticipantIdentityUpdate,
             b"jmapParticipantIdentityDestroy" => Permission::JmapParticipantIdentityDestroy,
             b"jmapCoreEcho" => Permission::JmapCoreEcho,
+            b"jmapMetadataGet" => Permission::JmapMetadataGet,
+            b"jmapMetadataSet" => Permission::JmapMetadataSet,
+            b"jmapMetadataPrivate" => Permission::JmapMetadataPrivate,
             b"imapAuthenticate" => Permission::ImapAuthenticate,
             b"imapAclGet" => Permission::ImapAclGet,
             b"imapAclSet" => Permission::ImapAclSet,
@@ -7043,6 +11596,9 @@ impl EnumImpl for Permission {
             b"imapStore" => Permission::ImapStore,
             b"imapSubscribe" => Permission::ImapSubscribe,
             b"imapThread" => Permission::ImapThread,
+            b"imapMetadataGet" => Permission::ImapMetadataGet,
+            b"imapMetadataSet" => Permission::ImapMetadataSet,
+            b"imapMetadataPrivate" => Permission::ImapMetadataPrivate,
             b"pop3Authenticate" => Permission::Pop3Authenticate,
             b"pop3List" => Permission::Pop3List,
             b"pop3Uidl" => Permission::Pop3Uidl,
@@ -7100,11 +11656,10 @@ impl EnumImpl for Permission {
             b"davCalQuery" => Permission::DavCalQuery,
             b"davCalMultiGet" => Permission::DavCalMultiGet,
             b"davCalFreeBusyQuery" => Permission::DavCalFreeBusyQuery,
-            b"oAuthClientRegistration" => Permission::OAuthClientRegistration,
-            b"oAuthClientOverride" => Permission::OAuthClientOverride,
             b"liveTracing" => Permission::LiveTracing,
             b"liveMetrics" => Permission::LiveMetrics,
             b"liveDeliveryTest" => Permission::LiveDeliveryTest,
+            b"scimAccess" => Permission::ScimAccess,
             b"sysAccountGet" => Permission::SysAccountGet,
             b"sysAccountCreate" => Permission::SysAccountCreate,
             b"sysAccountUpdate" => Permission::SysAccountUpdate,
@@ -7130,11 +11685,7 @@ impl EnumImpl for Permission {
             b"actionInvalidateNegativeCaches" => Permission::ActionInvalidateNegativeCaches,
             b"actionPauseMtaQueue" => Permission::ActionPauseMtaQueue,
             b"actionResumeMtaQueue" => Permission::ActionResumeMtaQueue,
-            b"sysActionGet" => Permission::SysActionGet,
             b"sysActionCreate" => Permission::SysActionCreate,
-            b"sysActionUpdate" => Permission::SysActionUpdate,
-            b"sysActionDestroy" => Permission::SysActionDestroy,
-            b"sysActionQuery" => Permission::SysActionQuery,
             b"sysAddressBookGet" => Permission::SysAddressBookGet,
             b"sysAddressBookUpdate" => Permission::SysAddressBookUpdate,
             b"sysAiModelGet" => Permission::SysAiModelGet,
@@ -7168,13 +11719,10 @@ impl EnumImpl for Permission {
             b"sysApplicationDestroy" => Permission::SysApplicationDestroy,
             b"sysApplicationQuery" => Permission::SysApplicationQuery,
             b"sysArchivedItemGet" => Permission::SysArchivedItemGet,
-            b"sysArchivedItemCreate" => Permission::SysArchivedItemCreate,
             b"sysArchivedItemUpdate" => Permission::SysArchivedItemUpdate,
             b"sysArchivedItemDestroy" => Permission::SysArchivedItemDestroy,
             b"sysArchivedItemQuery" => Permission::SysArchivedItemQuery,
             b"sysArfExternalReportGet" => Permission::SysArfExternalReportGet,
-            b"sysArfExternalReportCreate" => Permission::SysArfExternalReportCreate,
-            b"sysArfExternalReportUpdate" => Permission::SysArfExternalReportUpdate,
             b"sysArfExternalReportDestroy" => Permission::SysArfExternalReportDestroy,
             b"sysArfExternalReportQuery" => Permission::SysArfExternalReportQuery,
             b"sysAsnGet" => Permission::SysAsnGet,
@@ -7188,25 +11736,49 @@ impl EnumImpl for Permission {
             b"sysBlockedIpUpdate" => Permission::SysBlockedIpUpdate,
             b"sysBlockedIpDestroy" => Permission::SysBlockedIpDestroy,
             b"sysBlockedIpQuery" => Permission::SysBlockedIpQuery,
+            b"sysBlockedSenderGet" => Permission::SysBlockedSenderGet,
+            b"sysBlockedSenderCreate" => Permission::SysBlockedSenderCreate,
+            b"sysBlockedSenderDestroy" => Permission::SysBlockedSenderDestroy,
+            b"sysBlockedSenderQuery" => Permission::SysBlockedSenderQuery,
+            b"sysBookingGet" => Permission::SysBookingGet,
+            b"sysBookingCreate" => Permission::SysBookingCreate,
+            b"sysBookingUpdate" => Permission::SysBookingUpdate,
+            b"sysBookingDestroy" => Permission::SysBookingDestroy,
+            b"sysBookingQuery" => Permission::SysBookingQuery,
+            b"sysBookingPageGet" => Permission::SysBookingPageGet,
+            b"sysBookingPageCreate" => Permission::SysBookingPageCreate,
+            b"sysBookingPageUpdate" => Permission::SysBookingPageUpdate,
+            b"sysBookingPageDestroy" => Permission::SysBookingPageDestroy,
+            b"sysBookingPageQuery" => Permission::SysBookingPageQuery,
+            b"sysBookingProfileGet" => Permission::SysBookingProfileGet,
+            b"sysBookingProfileUpdate" => Permission::SysBookingProfileUpdate,
+            b"sysBookingSlotGet" => Permission::SysBookingSlotGet,
+            b"sysBookingSlotQuery" => Permission::SysBookingSlotQuery,
             b"sysBootstrapGet" => Permission::SysBootstrapGet,
             b"sysBootstrapUpdate" => Permission::SysBootstrapUpdate,
+            b"sysBrandingGet" => Permission::SysBrandingGet,
+            b"sysBrandingUpdate" => Permission::SysBrandingUpdate,
             b"sysCacheGet" => Permission::SysCacheGet,
             b"sysCacheUpdate" => Permission::SysCacheUpdate,
             b"sysCalendarGet" => Permission::SysCalendarGet,
             b"sysCalendarUpdate" => Permission::SysCalendarUpdate,
             b"sysCalendarAlarmGet" => Permission::SysCalendarAlarmGet,
             b"sysCalendarAlarmUpdate" => Permission::SysCalendarAlarmUpdate,
+            b"sysCalendarLinkGet" => Permission::SysCalendarLinkGet,
+            b"sysCalendarLinkCreate" => Permission::SysCalendarLinkCreate,
+            b"sysCalendarLinkUpdate" => Permission::SysCalendarLinkUpdate,
+            b"sysCalendarLinkDestroy" => Permission::SysCalendarLinkDestroy,
+            b"sysCalendarLinkQuery" => Permission::SysCalendarLinkQuery,
             b"sysCalendarSchedulingGet" => Permission::SysCalendarSchedulingGet,
             b"sysCalendarSchedulingUpdate" => Permission::SysCalendarSchedulingUpdate,
+            b"sysCalendarSettingsGet" => Permission::SysCalendarSettingsGet,
+            b"sysCalendarSettingsUpdate" => Permission::SysCalendarSettingsUpdate,
             b"sysCertificateGet" => Permission::SysCertificateGet,
             b"sysCertificateCreate" => Permission::SysCertificateCreate,
             b"sysCertificateUpdate" => Permission::SysCertificateUpdate,
             b"sysCertificateDestroy" => Permission::SysCertificateDestroy,
             b"sysCertificateQuery" => Permission::SysCertificateQuery,
             b"sysClusterNodeGet" => Permission::SysClusterNodeGet,
-            b"sysClusterNodeCreate" => Permission::SysClusterNodeCreate,
-            b"sysClusterNodeUpdate" => Permission::SysClusterNodeUpdate,
-            b"sysClusterNodeDestroy" => Permission::SysClusterNodeDestroy,
             b"sysClusterNodeQuery" => Permission::SysClusterNodeQuery,
             b"sysClusterRoleGet" => Permission::SysClusterRoleGet,
             b"sysClusterRoleCreate" => Permission::SysClusterRoleCreate,
@@ -7232,12 +11804,9 @@ impl EnumImpl for Permission {
             b"sysDkimSignatureDestroy" => Permission::SysDkimSignatureDestroy,
             b"sysDkimSignatureQuery" => Permission::SysDkimSignatureQuery,
             b"sysDmarcExternalReportGet" => Permission::SysDmarcExternalReportGet,
-            b"sysDmarcExternalReportCreate" => Permission::SysDmarcExternalReportCreate,
-            b"sysDmarcExternalReportUpdate" => Permission::SysDmarcExternalReportUpdate,
             b"sysDmarcExternalReportDestroy" => Permission::SysDmarcExternalReportDestroy,
             b"sysDmarcExternalReportQuery" => Permission::SysDmarcExternalReportQuery,
             b"sysDmarcInternalReportGet" => Permission::SysDmarcInternalReportGet,
-            b"sysDmarcInternalReportCreate" => Permission::SysDmarcInternalReportCreate,
             b"sysDmarcInternalReportUpdate" => Permission::SysDmarcInternalReportUpdate,
             b"sysDmarcInternalReportDestroy" => Permission::SysDmarcInternalReportDestroy,
             b"sysDmarcInternalReportQuery" => Permission::SysDmarcInternalReportQuery,
@@ -7259,6 +11828,8 @@ impl EnumImpl for Permission {
             b"sysDsnReportSettingsUpdate" => Permission::SysDsnReportSettingsUpdate,
             b"sysEmailGet" => Permission::SysEmailGet,
             b"sysEmailUpdate" => Permission::SysEmailUpdate,
+            b"sysEncryptionGet" => Permission::SysEncryptionGet,
+            b"sysEncryptionUpdate" => Permission::SysEncryptionUpdate,
             b"sysEnterpriseGet" => Permission::SysEnterpriseGet,
             b"sysEnterpriseUpdate" => Permission::SysEnterpriseUpdate,
             b"sysEventTracingLevelGet" => Permission::SysEventTracingLevelGet,
@@ -7266,6 +11837,13 @@ impl EnumImpl for Permission {
             b"sysEventTracingLevelUpdate" => Permission::SysEventTracingLevelUpdate,
             b"sysEventTracingLevelDestroy" => Permission::SysEventTracingLevelDestroy,
             b"sysEventTracingLevelQuery" => Permission::SysEventTracingLevelQuery,
+            b"sysExchangeGet" => Permission::SysExchangeGet,
+            b"sysExchangeUpdate" => Permission::SysExchangeUpdate,
+            b"sysExternalPublicKeyGet" => Permission::SysExternalPublicKeyGet,
+            b"sysExternalPublicKeyCreate" => Permission::SysExternalPublicKeyCreate,
+            b"sysExternalPublicKeyUpdate" => Permission::SysExternalPublicKeyUpdate,
+            b"sysExternalPublicKeyDestroy" => Permission::SysExternalPublicKeyDestroy,
+            b"sysExternalPublicKeyQuery" => Permission::SysExternalPublicKeyQuery,
             b"sysFileStorageGet" => Permission::SysFileStorageGet,
             b"sysFileStorageUpdate" => Permission::SysFileStorageUpdate,
             b"sysHttpGet" => Permission::SysHttpGet,
@@ -7281,13 +11859,18 @@ impl EnumImpl for Permission {
             b"sysImapUpdate" => Permission::SysImapUpdate,
             b"sysInMemoryStoreGet" => Permission::SysInMemoryStoreGet,
             b"sysInMemoryStoreUpdate" => Permission::SysInMemoryStoreUpdate,
+            b"sysIndexQueueStatusGet" => Permission::SysIndexQueueStatusGet,
+            b"sysIndexQueueStatusUpdate" => Permission::SysIndexQueueStatusUpdate,
+            b"sysIndexQueueStatusQuery" => Permission::SysIndexQueueStatusQuery,
             b"sysJmapGet" => Permission::SysJmapGet,
             b"sysJmapUpdate" => Permission::SysJmapUpdate,
             b"sysLogGet" => Permission::SysLogGet,
-            b"sysLogCreate" => Permission::SysLogCreate,
-            b"sysLogUpdate" => Permission::SysLogUpdate,
-            b"sysLogDestroy" => Permission::SysLogDestroy,
             b"sysLogQuery" => Permission::SysLogQuery,
+            b"sysMailRuleGet" => Permission::SysMailRuleGet,
+            b"sysMailRuleCreate" => Permission::SysMailRuleCreate,
+            b"sysMailRuleUpdate" => Permission::SysMailRuleUpdate,
+            b"sysMailRuleDestroy" => Permission::SysMailRuleDestroy,
+            b"sysMailRuleQuery" => Permission::SysMailRuleQuery,
             b"sysMailingListGet" => Permission::SysMailingListGet,
             b"sysMailingListCreate" => Permission::SysMailingListCreate,
             b"sysMailingListUpdate" => Permission::SysMailingListUpdate,
@@ -7308,10 +11891,14 @@ impl EnumImpl for Permission {
             b"sysMemoryLookupKeyValueUpdate" => Permission::SysMemoryLookupKeyValueUpdate,
             b"sysMemoryLookupKeyValueDestroy" => Permission::SysMemoryLookupKeyValueDestroy,
             b"sysMemoryLookupKeyValueQuery" => Permission::SysMemoryLookupKeyValueQuery,
+            b"sysMessagingGatewayGet" => Permission::SysMessagingGatewayGet,
+            b"sysMessagingGatewayCreate" => Permission::SysMessagingGatewayCreate,
+            b"sysMessagingGatewayUpdate" => Permission::SysMessagingGatewayUpdate,
+            b"sysMessagingGatewayDestroy" => Permission::SysMessagingGatewayDestroy,
+            b"sysMessagingGatewayQuery" => Permission::SysMessagingGatewayQuery,
+            b"sysMetadataGet" => Permission::SysMetadataGet,
+            b"sysMetadataUpdate" => Permission::SysMetadataUpdate,
             b"sysMetricGet" => Permission::SysMetricGet,
-            b"sysMetricCreate" => Permission::SysMetricCreate,
-            b"sysMetricUpdate" => Permission::SysMetricUpdate,
-            b"sysMetricDestroy" => Permission::SysMetricDestroy,
             b"sysMetricQuery" => Permission::SysMetricQuery,
             b"sysMetricsGet" => Permission::SysMetricsGet,
             b"sysMetricsUpdate" => Permission::SysMetricsUpdate,
@@ -7397,15 +11984,37 @@ impl EnumImpl for Permission {
             b"sysOAuthClientUpdate" => Permission::SysOAuthClientUpdate,
             b"sysOAuthClientDestroy" => Permission::SysOAuthClientDestroy,
             b"sysOAuthClientQuery" => Permission::SysOAuthClientQuery,
+            b"sysOAuthGrantGet" => Permission::SysOAuthGrantGet,
+            b"sysOAuthGrantDestroy" => Permission::SysOAuthGrantDestroy,
+            b"sysOAuthGrantQuery" => Permission::SysOAuthGrantQuery,
             b"sysOidcProviderGet" => Permission::SysOidcProviderGet,
             b"sysOidcProviderUpdate" => Permission::SysOidcProviderUpdate,
+            b"sysPasskeyGet" => Permission::SysPasskeyGet,
+            b"sysPasskeyCreate" => Permission::SysPasskeyCreate,
+            b"sysPasskeyUpdate" => Permission::SysPasskeyUpdate,
+            b"sysPasskeyDestroy" => Permission::SysPasskeyDestroy,
+            b"sysPasskeyQuery" => Permission::SysPasskeyQuery,
+            b"sysPollGet" => Permission::SysPollGet,
+            b"sysPollCreate" => Permission::SysPollCreate,
+            b"sysPollUpdate" => Permission::SysPollUpdate,
+            b"sysPollDestroy" => Permission::SysPollDestroy,
+            b"sysPollQuery" => Permission::SysPollQuery,
+            b"sysPollResponseGet" => Permission::SysPollResponseGet,
+            b"sysPollResponseCreate" => Permission::SysPollResponseCreate,
+            b"sysPollResponseUpdate" => Permission::SysPollResponseUpdate,
+            b"sysPollResponseDestroy" => Permission::SysPollResponseDestroy,
+            b"sysPollResponseQuery" => Permission::SysPollResponseQuery,
             b"sysPublicKeyGet" => Permission::SysPublicKeyGet,
             b"sysPublicKeyCreate" => Permission::SysPublicKeyCreate,
             b"sysPublicKeyUpdate" => Permission::SysPublicKeyUpdate,
             b"sysPublicKeyDestroy" => Permission::SysPublicKeyDestroy,
             b"sysPublicKeyQuery" => Permission::SysPublicKeyQuery,
+            b"sysPublicOptOutGet" => Permission::SysPublicOptOutGet,
+            b"sysPublicOptOutCreate" => Permission::SysPublicOptOutCreate,
+            b"sysPublicOptOutUpdate" => Permission::SysPublicOptOutUpdate,
+            b"sysPublicOptOutDestroy" => Permission::SysPublicOptOutDestroy,
+            b"sysPublicOptOutQuery" => Permission::SysPublicOptOutQuery,
             b"sysQueuedMessageGet" => Permission::SysQueuedMessageGet,
-            b"sysQueuedMessageCreate" => Permission::SysQueuedMessageCreate,
             b"sysQueuedMessageUpdate" => Permission::SysQueuedMessageUpdate,
             b"sysQueuedMessageDestroy" => Permission::SysQueuedMessageDestroy,
             b"sysQueuedMessageQuery" => Permission::SysQueuedMessageQuery,
@@ -7416,6 +12025,10 @@ impl EnumImpl for Permission {
             b"sysRoleUpdate" => Permission::SysRoleUpdate,
             b"sysRoleDestroy" => Permission::SysRoleDestroy,
             b"sysRoleQuery" => Permission::SysRoleQuery,
+            b"sysSafeSenderGet" => Permission::SysSafeSenderGet,
+            b"sysSafeSenderCreate" => Permission::SysSafeSenderCreate,
+            b"sysSafeSenderDestroy" => Permission::SysSafeSenderDestroy,
+            b"sysSafeSenderQuery" => Permission::SysSafeSenderQuery,
             b"sysSearchGet" => Permission::SysSearchGet,
             b"sysSearchUpdate" => Permission::SysSearchUpdate,
             b"sysSearchStoreGet" => Permission::SysSearchStoreGet,
@@ -7440,6 +12053,13 @@ impl EnumImpl for Permission {
             b"sysSieveUserScriptUpdate" => Permission::SysSieveUserScriptUpdate,
             b"sysSieveUserScriptDestroy" => Permission::SysSieveUserScriptDestroy,
             b"sysSieveUserScriptQuery" => Permission::SysSieveUserScriptQuery,
+            b"sysSmimeTrustAnchorGet" => Permission::SysSmimeTrustAnchorGet,
+            b"sysSmimeTrustAnchorCreate" => Permission::SysSmimeTrustAnchorCreate,
+            b"sysSmimeTrustAnchorUpdate" => Permission::SysSmimeTrustAnchorUpdate,
+            b"sysSmimeTrustAnchorDestroy" => Permission::SysSmimeTrustAnchorDestroy,
+            b"sysSmimeTrustAnchorQuery" => Permission::SysSmimeTrustAnchorQuery,
+            b"sysSpamAiGet" => Permission::SysSpamAiGet,
+            b"sysSpamAiUpdate" => Permission::SysSpamAiUpdate,
             b"sysSpamClassifierGet" => Permission::SysSpamClassifierGet,
             b"sysSpamClassifierUpdate" => Permission::SysSpamClassifierUpdate,
             b"sysSpamDnsblServerGet" => Permission::SysSpamDnsblServerGet,
@@ -7454,8 +12074,6 @@ impl EnumImpl for Permission {
             b"sysSpamFileExtensionUpdate" => Permission::SysSpamFileExtensionUpdate,
             b"sysSpamFileExtensionDestroy" => Permission::SysSpamFileExtensionDestroy,
             b"sysSpamFileExtensionQuery" => Permission::SysSpamFileExtensionQuery,
-            b"sysSpamLlmGet" => Permission::SysSpamLlmGet,
-            b"sysSpamLlmUpdate" => Permission::SysSpamLlmUpdate,
             b"sysSpamPyzorGet" => Permission::SysSpamPyzorGet,
             b"sysSpamPyzorUpdate" => Permission::SysSpamPyzorUpdate,
             b"sysSpamRuleGet" => Permission::SysSpamRuleGet,
@@ -7472,7 +12090,6 @@ impl EnumImpl for Permission {
             b"sysSpamTagQuery" => Permission::SysSpamTagQuery,
             b"sysSpamTrainingSampleGet" => Permission::SysSpamTrainingSampleGet,
             b"sysSpamTrainingSampleCreate" => Permission::SysSpamTrainingSampleCreate,
-            b"sysSpamTrainingSampleUpdate" => Permission::SysSpamTrainingSampleUpdate,
             b"sysSpamTrainingSampleDestroy" => Permission::SysSpamTrainingSampleDestroy,
             b"sysSpamTrainingSampleQuery" => Permission::SysSpamTrainingSampleQuery,
             b"sysSpfReportSettingsGet" => Permission::SysSpfReportSettingsGet,
@@ -7482,11 +12099,13 @@ impl EnumImpl for Permission {
             b"sysStoreLookupUpdate" => Permission::SysStoreLookupUpdate,
             b"sysStoreLookupDestroy" => Permission::SysStoreLookupDestroy,
             b"sysStoreLookupQuery" => Permission::SysStoreLookupQuery,
+            b"sysSymmetricKeyGet" => Permission::SysSymmetricKeyGet,
+            b"sysSymmetricKeyCreate" => Permission::SysSymmetricKeyCreate,
+            b"sysSymmetricKeyUpdate" => Permission::SysSymmetricKeyUpdate,
+            b"sysSymmetricKeyDestroy" => Permission::SysSymmetricKeyDestroy,
+            b"sysSymmetricKeyQuery" => Permission::SysSymmetricKeyQuery,
             b"sysSystemSettingsGet" => Permission::SysSystemSettingsGet,
             b"sysSystemSettingsUpdate" => Permission::SysSystemSettingsUpdate,
-            b"taskIndexDocument" => Permission::TaskIndexDocument,
-            b"taskUnindexDocument" => Permission::TaskUnindexDocument,
-            b"taskIndexTrace" => Permission::TaskIndexTrace,
             b"taskCalendarAlarmEmail" => Permission::TaskCalendarAlarmEmail,
             b"taskCalendarAlarmNotification" => Permission::TaskCalendarAlarmNotification,
             b"taskCalendarItipMessage" => Permission::TaskCalendarItipMessage,
@@ -7502,6 +12121,14 @@ impl EnumImpl for Permission {
             b"taskAcmeRenewal" => Permission::TaskAcmeRenewal,
             b"taskDkimManagement" => Permission::TaskDkimManagement,
             b"taskDnsManagement" => Permission::TaskDnsManagement,
+            b"taskShareRevokeCleanup" => Permission::TaskShareRevokeCleanup,
+            b"taskDmarcReportWindow" => Permission::TaskDmarcReportWindow,
+            b"taskTlsReportWindow" => Permission::TaskTlsReportWindow,
+            b"taskExternalPublicKeyMaintenance" => Permission::TaskExternalPublicKeyMaintenance,
+            b"taskBlobRecode" => Permission::TaskBlobRecode,
+            b"taskBookingMessage" => Permission::TaskBookingMessage,
+            b"taskBookingTimeout" => Permission::TaskBookingTimeout,
+            b"taskPollMessage" => Permission::TaskPollMessage,
             b"sysTaskGet" => Permission::SysTaskGet,
             b"sysTaskCreate" => Permission::SysTaskCreate,
             b"sysTaskUpdate" => Permission::SysTaskUpdate,
@@ -7515,21 +12142,15 @@ impl EnumImpl for Permission {
             b"sysTenantDestroy" => Permission::SysTenantDestroy,
             b"sysTenantQuery" => Permission::SysTenantQuery,
             b"sysTlsExternalReportGet" => Permission::SysTlsExternalReportGet,
-            b"sysTlsExternalReportCreate" => Permission::SysTlsExternalReportCreate,
-            b"sysTlsExternalReportUpdate" => Permission::SysTlsExternalReportUpdate,
             b"sysTlsExternalReportDestroy" => Permission::SysTlsExternalReportDestroy,
             b"sysTlsExternalReportQuery" => Permission::SysTlsExternalReportQuery,
             b"sysTlsInternalReportGet" => Permission::SysTlsInternalReportGet,
-            b"sysTlsInternalReportCreate" => Permission::SysTlsInternalReportCreate,
             b"sysTlsInternalReportUpdate" => Permission::SysTlsInternalReportUpdate,
             b"sysTlsInternalReportDestroy" => Permission::SysTlsInternalReportDestroy,
             b"sysTlsInternalReportQuery" => Permission::SysTlsInternalReportQuery,
             b"sysTlsReportSettingsGet" => Permission::SysTlsReportSettingsGet,
             b"sysTlsReportSettingsUpdate" => Permission::SysTlsReportSettingsUpdate,
             b"sysTraceGet" => Permission::SysTraceGet,
-            b"sysTraceCreate" => Permission::SysTraceCreate,
-            b"sysTraceUpdate" => Permission::SysTraceUpdate,
-            b"sysTraceDestroy" => Permission::SysTraceDestroy,
             b"sysTraceQuery" => Permission::SysTraceQuery,
             b"sysTracerGet" => Permission::SysTracerGet,
             b"sysTracerCreate" => Permission::SysTracerCreate,
@@ -7538,6 +12159,717 @@ impl EnumImpl for Permission {
             b"sysTracerQuery" => Permission::SysTracerQuery,
             b"sysTracingStoreGet" => Permission::SysTracingStoreGet,
             b"sysTracingStoreUpdate" => Permission::SysTracingStoreUpdate,
+            b"sysVideoProviderGet" => Permission::SysVideoProviderGet,
+            b"sysVideoProviderCreate" => Permission::SysVideoProviderCreate,
+            b"sysVideoProviderUpdate" => Permission::SysVideoProviderUpdate,
+            b"sysVideoProviderDestroy" => Permission::SysVideoProviderDestroy,
+            b"sysVideoProviderQuery" => Permission::SysVideoProviderQuery,
+            b"sysWebDavGet" => Permission::SysWebDavGet,
+            b"sysWebDavUpdate" => Permission::SysWebDavUpdate,
+            b"sysWebHookGet" => Permission::SysWebHookGet,
+            b"sysWebHookCreate" => Permission::SysWebHookCreate,
+            b"sysWebHookUpdate" => Permission::SysWebHookUpdate,
+            b"sysWebHookDestroy" => Permission::SysWebHookDestroy,
+            b"sysWebHookQuery" => Permission::SysWebHookQuery,
+        }
+        .copied()
+    }
+
+    // SPDX-SnippetEnd
+    #[cfg(not(feature = "enterprise"))]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            Permission,
+            b"authenticate" => Permission::Authenticate,
+            b"authenticateWithAlias" => Permission::AuthenticateWithAlias,
+            b"impersonate" => Permission::Impersonate,
+            b"unlimitedRequests" => Permission::UnlimitedRequests,
+            b"unlimitedUploads" => Permission::UnlimitedUploads,
+            b"fetchAnyBlob" => Permission::FetchAnyBlob,
+            b"emailSend" => Permission::EmailSend,
+            b"emailReceive" => Permission::EmailReceive,
+            b"calendarAlarmsSend" => Permission::CalendarAlarmsSend,
+            b"calendarSchedulingSend" => Permission::CalendarSchedulingSend,
+            b"calendarSchedulingReceive" => Permission::CalendarSchedulingReceive,
+            b"calendarBookingPublish" => Permission::CalendarBookingPublish,
+            b"calendarBookingManageTemplates" => Permission::CalendarBookingManageTemplates,
+            b"calendarPollPublicLink" => Permission::CalendarPollPublicLink,
+            b"calendarPollInvite" => Permission::CalendarPollInvite,
+            b"calendarLinkPublish" => Permission::CalendarLinkPublish,
+            b"jmapPushSubscriptionGet" => Permission::JmapPushSubscriptionGet,
+            b"jmapPushSubscriptionCreate" => Permission::JmapPushSubscriptionCreate,
+            b"jmapPushSubscriptionUpdate" => Permission::JmapPushSubscriptionUpdate,
+            b"jmapPushSubscriptionDestroy" => Permission::JmapPushSubscriptionDestroy,
+            b"jmapMailboxGet" => Permission::JmapMailboxGet,
+            b"jmapMailboxChanges" => Permission::JmapMailboxChanges,
+            b"jmapMailboxQuery" => Permission::JmapMailboxQuery,
+            b"jmapMailboxQueryChanges" => Permission::JmapMailboxQueryChanges,
+            b"jmapMailboxCreate" => Permission::JmapMailboxCreate,
+            b"jmapMailboxUpdate" => Permission::JmapMailboxUpdate,
+            b"jmapMailboxDestroy" => Permission::JmapMailboxDestroy,
+            b"jmapThreadGet" => Permission::JmapThreadGet,
+            b"jmapThreadChanges" => Permission::JmapThreadChanges,
+            b"jmapEmailGet" => Permission::JmapEmailGet,
+            b"jmapEmailChanges" => Permission::JmapEmailChanges,
+            b"jmapEmailQuery" => Permission::JmapEmailQuery,
+            b"jmapEmailQueryChanges" => Permission::JmapEmailQueryChanges,
+            b"jmapEmailCreate" => Permission::JmapEmailCreate,
+            b"jmapEmailUpdate" => Permission::JmapEmailUpdate,
+            b"jmapEmailDestroy" => Permission::JmapEmailDestroy,
+            b"jmapEmailCopy" => Permission::JmapEmailCopy,
+            b"jmapEmailImport" => Permission::JmapEmailImport,
+            b"jmapEmailParse" => Permission::JmapEmailParse,
+            b"jmapSearchSnippetGet" => Permission::JmapSearchSnippetGet,
+            b"jmapIdentityGet" => Permission::JmapIdentityGet,
+            b"jmapIdentityChanges" => Permission::JmapIdentityChanges,
+            b"jmapIdentityCreate" => Permission::JmapIdentityCreate,
+            b"jmapIdentityUpdate" => Permission::JmapIdentityUpdate,
+            b"jmapIdentityDestroy" => Permission::JmapIdentityDestroy,
+            b"jmapEmailSubmissionGet" => Permission::JmapEmailSubmissionGet,
+            b"jmapEmailSubmissionChanges" => Permission::JmapEmailSubmissionChanges,
+            b"jmapEmailSubmissionQuery" => Permission::JmapEmailSubmissionQuery,
+            b"jmapEmailSubmissionQueryChanges" => Permission::JmapEmailSubmissionQueryChanges,
+            b"jmapEmailSubmissionCreate" => Permission::JmapEmailSubmissionCreate,
+            b"jmapEmailSubmissionUpdate" => Permission::JmapEmailSubmissionUpdate,
+            b"jmapEmailSubmissionDestroy" => Permission::JmapEmailSubmissionDestroy,
+            b"jmapVacationResponseGet" => Permission::JmapVacationResponseGet,
+            b"jmapVacationResponseCreate" => Permission::JmapVacationResponseCreate,
+            b"jmapVacationResponseUpdate" => Permission::JmapVacationResponseUpdate,
+            b"jmapVacationResponseDestroy" => Permission::JmapVacationResponseDestroy,
+            b"jmapSieveScriptGet" => Permission::JmapSieveScriptGet,
+            b"jmapSieveScriptQuery" => Permission::JmapSieveScriptQuery,
+            b"jmapSieveScriptValidate" => Permission::JmapSieveScriptValidate,
+            b"jmapSieveScriptCreate" => Permission::JmapSieveScriptCreate,
+            b"jmapSieveScriptUpdate" => Permission::JmapSieveScriptUpdate,
+            b"jmapSieveScriptDestroy" => Permission::JmapSieveScriptDestroy,
+            b"jmapPrincipalGet" => Permission::JmapPrincipalGet,
+            b"jmapPrincipalQuery" => Permission::JmapPrincipalQuery,
+            b"jmapPrincipalChanges" => Permission::JmapPrincipalChanges,
+            b"jmapPrincipalQueryChanges" => Permission::JmapPrincipalQueryChanges,
+            b"jmapPrincipalGetAvailability" => Permission::JmapPrincipalGetAvailability,
+            b"jmapQuotaGet" => Permission::JmapQuotaGet,
+            b"jmapQuotaChanges" => Permission::JmapQuotaChanges,
+            b"jmapQuotaQuery" => Permission::JmapQuotaQuery,
+            b"jmapQuotaQueryChanges" => Permission::JmapQuotaQueryChanges,
+            b"jmapBlobGet" => Permission::JmapBlobGet,
+            b"jmapBlobCopy" => Permission::JmapBlobCopy,
+            b"jmapBlobLookup" => Permission::JmapBlobLookup,
+            b"jmapBlobUpload" => Permission::JmapBlobUpload,
+            b"jmapAddressBookGet" => Permission::JmapAddressBookGet,
+            b"jmapAddressBookChanges" => Permission::JmapAddressBookChanges,
+            b"jmapAddressBookCreate" => Permission::JmapAddressBookCreate,
+            b"jmapAddressBookUpdate" => Permission::JmapAddressBookUpdate,
+            b"jmapAddressBookDestroy" => Permission::JmapAddressBookDestroy,
+            b"jmapContactCardGet" => Permission::JmapContactCardGet,
+            b"jmapContactCardChanges" => Permission::JmapContactCardChanges,
+            b"jmapContactCardQuery" => Permission::JmapContactCardQuery,
+            b"jmapContactCardQueryChanges" => Permission::JmapContactCardQueryChanges,
+            b"jmapContactCardCreate" => Permission::JmapContactCardCreate,
+            b"jmapContactCardUpdate" => Permission::JmapContactCardUpdate,
+            b"jmapContactCardDestroy" => Permission::JmapContactCardDestroy,
+            b"jmapContactCardCopy" => Permission::JmapContactCardCopy,
+            b"jmapContactCardParse" => Permission::JmapContactCardParse,
+            b"jmapFileNodeGet" => Permission::JmapFileNodeGet,
+            b"jmapFileNodeChanges" => Permission::JmapFileNodeChanges,
+            b"jmapFileNodeQuery" => Permission::JmapFileNodeQuery,
+            b"jmapFileNodeQueryChanges" => Permission::JmapFileNodeQueryChanges,
+            b"jmapFileNodeCreate" => Permission::JmapFileNodeCreate,
+            b"jmapFileNodeUpdate" => Permission::JmapFileNodeUpdate,
+            b"jmapFileNodeDestroy" => Permission::JmapFileNodeDestroy,
+            b"jmapFileNodeCopy" => Permission::JmapFileNodeCopy,
+            b"jmapShareNotificationGet" => Permission::JmapShareNotificationGet,
+            b"jmapShareNotificationChanges" => Permission::JmapShareNotificationChanges,
+            b"jmapShareNotificationQuery" => Permission::JmapShareNotificationQuery,
+            b"jmapShareNotificationQueryChanges" => Permission::JmapShareNotificationQueryChanges,
+            b"jmapShareNotificationCreate" => Permission::JmapShareNotificationCreate,
+            b"jmapShareNotificationUpdate" => Permission::JmapShareNotificationUpdate,
+            b"jmapShareNotificationDestroy" => Permission::JmapShareNotificationDestroy,
+            b"jmapCalendarGet" => Permission::JmapCalendarGet,
+            b"jmapCalendarChanges" => Permission::JmapCalendarChanges,
+            b"jmapCalendarCreate" => Permission::JmapCalendarCreate,
+            b"jmapCalendarUpdate" => Permission::JmapCalendarUpdate,
+            b"jmapCalendarDestroy" => Permission::JmapCalendarDestroy,
+            b"jmapCalendarEventGet" => Permission::JmapCalendarEventGet,
+            b"jmapCalendarEventChanges" => Permission::JmapCalendarEventChanges,
+            b"jmapCalendarEventQuery" => Permission::JmapCalendarEventQuery,
+            b"jmapCalendarEventQueryChanges" => Permission::JmapCalendarEventQueryChanges,
+            b"jmapCalendarEventCreate" => Permission::JmapCalendarEventCreate,
+            b"jmapCalendarEventUpdate" => Permission::JmapCalendarEventUpdate,
+            b"jmapCalendarEventDestroy" => Permission::JmapCalendarEventDestroy,
+            b"jmapCalendarEventCopy" => Permission::JmapCalendarEventCopy,
+            b"jmapCalendarEventParse" => Permission::JmapCalendarEventParse,
+            b"jmapCalendarEventNotificationGet" => Permission::JmapCalendarEventNotificationGet,
+            b"jmapCalendarEventNotificationChanges" => Permission::JmapCalendarEventNotificationChanges,
+            b"jmapCalendarEventNotificationQuery" => Permission::JmapCalendarEventNotificationQuery,
+            b"jmapCalendarEventNotificationQueryChanges" => Permission::JmapCalendarEventNotificationQueryChanges,
+            b"jmapCalendarEventNotificationCreate" => Permission::JmapCalendarEventNotificationCreate,
+            b"jmapCalendarEventNotificationUpdate" => Permission::JmapCalendarEventNotificationUpdate,
+            b"jmapCalendarEventNotificationDestroy" => Permission::JmapCalendarEventNotificationDestroy,
+            b"jmapParticipantIdentityGet" => Permission::JmapParticipantIdentityGet,
+            b"jmapParticipantIdentityChanges" => Permission::JmapParticipantIdentityChanges,
+            b"jmapParticipantIdentityCreate" => Permission::JmapParticipantIdentityCreate,
+            b"jmapParticipantIdentityUpdate" => Permission::JmapParticipantIdentityUpdate,
+            b"jmapParticipantIdentityDestroy" => Permission::JmapParticipantIdentityDestroy,
+            b"jmapCoreEcho" => Permission::JmapCoreEcho,
+            b"jmapMetadataGet" => Permission::JmapMetadataGet,
+            b"jmapMetadataSet" => Permission::JmapMetadataSet,
+            b"jmapMetadataPrivate" => Permission::JmapMetadataPrivate,
+            b"imapAuthenticate" => Permission::ImapAuthenticate,
+            b"imapAclGet" => Permission::ImapAclGet,
+            b"imapAclSet" => Permission::ImapAclSet,
+            b"imapMyRights" => Permission::ImapMyRights,
+            b"imapListRights" => Permission::ImapListRights,
+            b"imapAppend" => Permission::ImapAppend,
+            b"imapCapability" => Permission::ImapCapability,
+            b"imapId" => Permission::ImapId,
+            b"imapCopy" => Permission::ImapCopy,
+            b"imapMove" => Permission::ImapMove,
+            b"imapCreate" => Permission::ImapCreate,
+            b"imapDelete" => Permission::ImapDelete,
+            b"imapEnable" => Permission::ImapEnable,
+            b"imapExpunge" => Permission::ImapExpunge,
+            b"imapFetch" => Permission::ImapFetch,
+            b"imapIdle" => Permission::ImapIdle,
+            b"imapList" => Permission::ImapList,
+            b"imapLsub" => Permission::ImapLsub,
+            b"imapNamespace" => Permission::ImapNamespace,
+            b"imapRename" => Permission::ImapRename,
+            b"imapSearch" => Permission::ImapSearch,
+            b"imapSort" => Permission::ImapSort,
+            b"imapSelect" => Permission::ImapSelect,
+            b"imapExamine" => Permission::ImapExamine,
+            b"imapStatus" => Permission::ImapStatus,
+            b"imapStore" => Permission::ImapStore,
+            b"imapSubscribe" => Permission::ImapSubscribe,
+            b"imapThread" => Permission::ImapThread,
+            b"imapMetadataGet" => Permission::ImapMetadataGet,
+            b"imapMetadataSet" => Permission::ImapMetadataSet,
+            b"imapMetadataPrivate" => Permission::ImapMetadataPrivate,
+            b"pop3Authenticate" => Permission::Pop3Authenticate,
+            b"pop3List" => Permission::Pop3List,
+            b"pop3Uidl" => Permission::Pop3Uidl,
+            b"pop3Stat" => Permission::Pop3Stat,
+            b"pop3Retr" => Permission::Pop3Retr,
+            b"pop3Dele" => Permission::Pop3Dele,
+            b"sieveAuthenticate" => Permission::SieveAuthenticate,
+            b"sieveListScripts" => Permission::SieveListScripts,
+            b"sieveSetActive" => Permission::SieveSetActive,
+            b"sieveGetScript" => Permission::SieveGetScript,
+            b"sievePutScript" => Permission::SievePutScript,
+            b"sieveDeleteScript" => Permission::SieveDeleteScript,
+            b"sieveRenameScript" => Permission::SieveRenameScript,
+            b"sieveCheckScript" => Permission::SieveCheckScript,
+            b"sieveHaveSpace" => Permission::SieveHaveSpace,
+            b"davSyncCollection" => Permission::DavSyncCollection,
+            b"davExpandProperty" => Permission::DavExpandProperty,
+            b"davPrincipalAcl" => Permission::DavPrincipalAcl,
+            b"davPrincipalList" => Permission::DavPrincipalList,
+            b"davPrincipalMatch" => Permission::DavPrincipalMatch,
+            b"davPrincipalSearch" => Permission::DavPrincipalSearch,
+            b"davPrincipalSearchPropSet" => Permission::DavPrincipalSearchPropSet,
+            b"davFilePropFind" => Permission::DavFilePropFind,
+            b"davFilePropPatch" => Permission::DavFilePropPatch,
+            b"davFileGet" => Permission::DavFileGet,
+            b"davFileMkCol" => Permission::DavFileMkCol,
+            b"davFileDelete" => Permission::DavFileDelete,
+            b"davFilePut" => Permission::DavFilePut,
+            b"davFileCopy" => Permission::DavFileCopy,
+            b"davFileMove" => Permission::DavFileMove,
+            b"davFileLock" => Permission::DavFileLock,
+            b"davFileAcl" => Permission::DavFileAcl,
+            b"davCardPropFind" => Permission::DavCardPropFind,
+            b"davCardPropPatch" => Permission::DavCardPropPatch,
+            b"davCardGet" => Permission::DavCardGet,
+            b"davCardMkCol" => Permission::DavCardMkCol,
+            b"davCardDelete" => Permission::DavCardDelete,
+            b"davCardPut" => Permission::DavCardPut,
+            b"davCardCopy" => Permission::DavCardCopy,
+            b"davCardMove" => Permission::DavCardMove,
+            b"davCardLock" => Permission::DavCardLock,
+            b"davCardAcl" => Permission::DavCardAcl,
+            b"davCardQuery" => Permission::DavCardQuery,
+            b"davCardMultiGet" => Permission::DavCardMultiGet,
+            b"davCalPropFind" => Permission::DavCalPropFind,
+            b"davCalPropPatch" => Permission::DavCalPropPatch,
+            b"davCalGet" => Permission::DavCalGet,
+            b"davCalMkCol" => Permission::DavCalMkCol,
+            b"davCalDelete" => Permission::DavCalDelete,
+            b"davCalPut" => Permission::DavCalPut,
+            b"davCalCopy" => Permission::DavCalCopy,
+            b"davCalMove" => Permission::DavCalMove,
+            b"davCalLock" => Permission::DavCalLock,
+            b"davCalAcl" => Permission::DavCalAcl,
+            b"davCalQuery" => Permission::DavCalQuery,
+            b"davCalMultiGet" => Permission::DavCalMultiGet,
+            b"davCalFreeBusyQuery" => Permission::DavCalFreeBusyQuery,
+            b"liveDeliveryTest" => Permission::LiveDeliveryTest,
+            b"sysAccountGet" => Permission::SysAccountGet,
+            b"sysAccountCreate" => Permission::SysAccountCreate,
+            b"sysAccountUpdate" => Permission::SysAccountUpdate,
+            b"sysAccountDestroy" => Permission::SysAccountDestroy,
+            b"sysAccountQuery" => Permission::SysAccountQuery,
+            b"sysAccountPasswordGet" => Permission::SysAccountPasswordGet,
+            b"sysAccountPasswordUpdate" => Permission::SysAccountPasswordUpdate,
+            b"sysAccountSettingsGet" => Permission::SysAccountSettingsGet,
+            b"sysAccountSettingsUpdate" => Permission::SysAccountSettingsUpdate,
+            b"sysAcmeProviderGet" => Permission::SysAcmeProviderGet,
+            b"sysAcmeProviderCreate" => Permission::SysAcmeProviderCreate,
+            b"sysAcmeProviderUpdate" => Permission::SysAcmeProviderUpdate,
+            b"sysAcmeProviderDestroy" => Permission::SysAcmeProviderDestroy,
+            b"sysAcmeProviderQuery" => Permission::SysAcmeProviderQuery,
+            b"actionReloadSettings" => Permission::ActionReloadSettings,
+            b"actionReloadTlsCertificates" => Permission::ActionReloadTlsCertificates,
+            b"actionReloadLookupStores" => Permission::ActionReloadLookupStores,
+            b"actionReloadBlockedIps" => Permission::ActionReloadBlockedIps,
+            b"actionUpdateApps" => Permission::ActionUpdateApps,
+            b"actionTroubleshootDmarc" => Permission::ActionTroubleshootDmarc,
+            b"actionClassifySpam" => Permission::ActionClassifySpam,
+            b"actionInvalidateCaches" => Permission::ActionInvalidateCaches,
+            b"actionInvalidateNegativeCaches" => Permission::ActionInvalidateNegativeCaches,
+            b"actionPauseMtaQueue" => Permission::ActionPauseMtaQueue,
+            b"actionResumeMtaQueue" => Permission::ActionResumeMtaQueue,
+            b"sysActionCreate" => Permission::SysActionCreate,
+            b"sysAddressBookGet" => Permission::SysAddressBookGet,
+            b"sysAddressBookUpdate" => Permission::SysAddressBookUpdate,
+            b"sysAllowedIpGet" => Permission::SysAllowedIpGet,
+            b"sysAllowedIpCreate" => Permission::SysAllowedIpCreate,
+            b"sysAllowedIpUpdate" => Permission::SysAllowedIpUpdate,
+            b"sysAllowedIpDestroy" => Permission::SysAllowedIpDestroy,
+            b"sysAllowedIpQuery" => Permission::SysAllowedIpQuery,
+            b"sysApiKeyGet" => Permission::SysApiKeyGet,
+            b"sysApiKeyCreate" => Permission::SysApiKeyCreate,
+            b"sysApiKeyUpdate" => Permission::SysApiKeyUpdate,
+            b"sysApiKeyDestroy" => Permission::SysApiKeyDestroy,
+            b"sysApiKeyQuery" => Permission::SysApiKeyQuery,
+            b"sysAppPasswordGet" => Permission::SysAppPasswordGet,
+            b"sysAppPasswordCreate" => Permission::SysAppPasswordCreate,
+            b"sysAppPasswordUpdate" => Permission::SysAppPasswordUpdate,
+            b"sysAppPasswordDestroy" => Permission::SysAppPasswordDestroy,
+            b"sysAppPasswordQuery" => Permission::SysAppPasswordQuery,
+            b"sysApplicationGet" => Permission::SysApplicationGet,
+            b"sysApplicationCreate" => Permission::SysApplicationCreate,
+            b"sysApplicationUpdate" => Permission::SysApplicationUpdate,
+            b"sysApplicationDestroy" => Permission::SysApplicationDestroy,
+            b"sysApplicationQuery" => Permission::SysApplicationQuery,
+            b"sysArfExternalReportGet" => Permission::SysArfExternalReportGet,
+            b"sysArfExternalReportDestroy" => Permission::SysArfExternalReportDestroy,
+            b"sysArfExternalReportQuery" => Permission::SysArfExternalReportQuery,
+            b"sysAsnGet" => Permission::SysAsnGet,
+            b"sysAsnUpdate" => Permission::SysAsnUpdate,
+            b"sysAuthenticationGet" => Permission::SysAuthenticationGet,
+            b"sysAuthenticationUpdate" => Permission::SysAuthenticationUpdate,
+            b"sysBlobStoreGet" => Permission::SysBlobStoreGet,
+            b"sysBlobStoreUpdate" => Permission::SysBlobStoreUpdate,
+            b"sysBlockedIpGet" => Permission::SysBlockedIpGet,
+            b"sysBlockedIpCreate" => Permission::SysBlockedIpCreate,
+            b"sysBlockedIpUpdate" => Permission::SysBlockedIpUpdate,
+            b"sysBlockedIpDestroy" => Permission::SysBlockedIpDestroy,
+            b"sysBlockedIpQuery" => Permission::SysBlockedIpQuery,
+            b"sysBlockedSenderGet" => Permission::SysBlockedSenderGet,
+            b"sysBlockedSenderCreate" => Permission::SysBlockedSenderCreate,
+            b"sysBlockedSenderDestroy" => Permission::SysBlockedSenderDestroy,
+            b"sysBlockedSenderQuery" => Permission::SysBlockedSenderQuery,
+            b"sysBookingGet" => Permission::SysBookingGet,
+            b"sysBookingCreate" => Permission::SysBookingCreate,
+            b"sysBookingUpdate" => Permission::SysBookingUpdate,
+            b"sysBookingDestroy" => Permission::SysBookingDestroy,
+            b"sysBookingQuery" => Permission::SysBookingQuery,
+            b"sysBookingPageGet" => Permission::SysBookingPageGet,
+            b"sysBookingPageCreate" => Permission::SysBookingPageCreate,
+            b"sysBookingPageUpdate" => Permission::SysBookingPageUpdate,
+            b"sysBookingPageDestroy" => Permission::SysBookingPageDestroy,
+            b"sysBookingPageQuery" => Permission::SysBookingPageQuery,
+            b"sysBookingProfileGet" => Permission::SysBookingProfileGet,
+            b"sysBookingProfileUpdate" => Permission::SysBookingProfileUpdate,
+            b"sysBookingSlotGet" => Permission::SysBookingSlotGet,
+            b"sysBookingSlotQuery" => Permission::SysBookingSlotQuery,
+            b"sysBootstrapGet" => Permission::SysBootstrapGet,
+            b"sysBootstrapUpdate" => Permission::SysBootstrapUpdate,
+            b"sysBrandingGet" => Permission::SysBrandingGet,
+            b"sysBrandingUpdate" => Permission::SysBrandingUpdate,
+            b"sysCacheGet" => Permission::SysCacheGet,
+            b"sysCacheUpdate" => Permission::SysCacheUpdate,
+            b"sysCalendarGet" => Permission::SysCalendarGet,
+            b"sysCalendarUpdate" => Permission::SysCalendarUpdate,
+            b"sysCalendarAlarmGet" => Permission::SysCalendarAlarmGet,
+            b"sysCalendarAlarmUpdate" => Permission::SysCalendarAlarmUpdate,
+            b"sysCalendarLinkGet" => Permission::SysCalendarLinkGet,
+            b"sysCalendarLinkCreate" => Permission::SysCalendarLinkCreate,
+            b"sysCalendarLinkUpdate" => Permission::SysCalendarLinkUpdate,
+            b"sysCalendarLinkDestroy" => Permission::SysCalendarLinkDestroy,
+            b"sysCalendarLinkQuery" => Permission::SysCalendarLinkQuery,
+            b"sysCalendarSchedulingGet" => Permission::SysCalendarSchedulingGet,
+            b"sysCalendarSchedulingUpdate" => Permission::SysCalendarSchedulingUpdate,
+            b"sysCalendarSettingsGet" => Permission::SysCalendarSettingsGet,
+            b"sysCalendarSettingsUpdate" => Permission::SysCalendarSettingsUpdate,
+            b"sysCertificateGet" => Permission::SysCertificateGet,
+            b"sysCertificateCreate" => Permission::SysCertificateCreate,
+            b"sysCertificateUpdate" => Permission::SysCertificateUpdate,
+            b"sysCertificateDestroy" => Permission::SysCertificateDestroy,
+            b"sysCertificateQuery" => Permission::SysCertificateQuery,
+            b"sysClusterNodeGet" => Permission::SysClusterNodeGet,
+            b"sysClusterNodeQuery" => Permission::SysClusterNodeQuery,
+            b"sysClusterRoleGet" => Permission::SysClusterRoleGet,
+            b"sysClusterRoleCreate" => Permission::SysClusterRoleCreate,
+            b"sysClusterRoleUpdate" => Permission::SysClusterRoleUpdate,
+            b"sysClusterRoleDestroy" => Permission::SysClusterRoleDestroy,
+            b"sysClusterRoleQuery" => Permission::SysClusterRoleQuery,
+            b"sysCoordinatorGet" => Permission::SysCoordinatorGet,
+            b"sysCoordinatorUpdate" => Permission::SysCoordinatorUpdate,
+            b"sysDataRetentionGet" => Permission::SysDataRetentionGet,
+            b"sysDataRetentionUpdate" => Permission::SysDataRetentionUpdate,
+            b"sysDataStoreGet" => Permission::SysDataStoreGet,
+            b"sysDataStoreUpdate" => Permission::SysDataStoreUpdate,
+            b"sysDirectoryGet" => Permission::SysDirectoryGet,
+            b"sysDirectoryCreate" => Permission::SysDirectoryCreate,
+            b"sysDirectoryUpdate" => Permission::SysDirectoryUpdate,
+            b"sysDirectoryDestroy" => Permission::SysDirectoryDestroy,
+            b"sysDirectoryQuery" => Permission::SysDirectoryQuery,
+            b"sysDkimReportSettingsGet" => Permission::SysDkimReportSettingsGet,
+            b"sysDkimReportSettingsUpdate" => Permission::SysDkimReportSettingsUpdate,
+            b"sysDkimSignatureGet" => Permission::SysDkimSignatureGet,
+            b"sysDkimSignatureCreate" => Permission::SysDkimSignatureCreate,
+            b"sysDkimSignatureUpdate" => Permission::SysDkimSignatureUpdate,
+            b"sysDkimSignatureDestroy" => Permission::SysDkimSignatureDestroy,
+            b"sysDkimSignatureQuery" => Permission::SysDkimSignatureQuery,
+            b"sysDmarcExternalReportGet" => Permission::SysDmarcExternalReportGet,
+            b"sysDmarcExternalReportDestroy" => Permission::SysDmarcExternalReportDestroy,
+            b"sysDmarcExternalReportQuery" => Permission::SysDmarcExternalReportQuery,
+            b"sysDmarcInternalReportGet" => Permission::SysDmarcInternalReportGet,
+            b"sysDmarcInternalReportUpdate" => Permission::SysDmarcInternalReportUpdate,
+            b"sysDmarcInternalReportDestroy" => Permission::SysDmarcInternalReportDestroy,
+            b"sysDmarcInternalReportQuery" => Permission::SysDmarcInternalReportQuery,
+            b"sysDmarcReportSettingsGet" => Permission::SysDmarcReportSettingsGet,
+            b"sysDmarcReportSettingsUpdate" => Permission::SysDmarcReportSettingsUpdate,
+            b"sysDnsResolverGet" => Permission::SysDnsResolverGet,
+            b"sysDnsResolverUpdate" => Permission::SysDnsResolverUpdate,
+            b"sysDnsServerGet" => Permission::SysDnsServerGet,
+            b"sysDnsServerCreate" => Permission::SysDnsServerCreate,
+            b"sysDnsServerUpdate" => Permission::SysDnsServerUpdate,
+            b"sysDnsServerDestroy" => Permission::SysDnsServerDestroy,
+            b"sysDnsServerQuery" => Permission::SysDnsServerQuery,
+            b"sysDomainGet" => Permission::SysDomainGet,
+            b"sysDomainCreate" => Permission::SysDomainCreate,
+            b"sysDomainUpdate" => Permission::SysDomainUpdate,
+            b"sysDomainDestroy" => Permission::SysDomainDestroy,
+            b"sysDomainQuery" => Permission::SysDomainQuery,
+            b"sysDsnReportSettingsGet" => Permission::SysDsnReportSettingsGet,
+            b"sysDsnReportSettingsUpdate" => Permission::SysDsnReportSettingsUpdate,
+            b"sysEmailGet" => Permission::SysEmailGet,
+            b"sysEmailUpdate" => Permission::SysEmailUpdate,
+            b"sysEncryptionGet" => Permission::SysEncryptionGet,
+            b"sysEncryptionUpdate" => Permission::SysEncryptionUpdate,
+            b"sysEventTracingLevelGet" => Permission::SysEventTracingLevelGet,
+            b"sysEventTracingLevelCreate" => Permission::SysEventTracingLevelCreate,
+            b"sysEventTracingLevelUpdate" => Permission::SysEventTracingLevelUpdate,
+            b"sysEventTracingLevelDestroy" => Permission::SysEventTracingLevelDestroy,
+            b"sysEventTracingLevelQuery" => Permission::SysEventTracingLevelQuery,
+            b"sysExchangeGet" => Permission::SysExchangeGet,
+            b"sysExchangeUpdate" => Permission::SysExchangeUpdate,
+            b"sysExternalPublicKeyGet" => Permission::SysExternalPublicKeyGet,
+            b"sysExternalPublicKeyCreate" => Permission::SysExternalPublicKeyCreate,
+            b"sysExternalPublicKeyUpdate" => Permission::SysExternalPublicKeyUpdate,
+            b"sysExternalPublicKeyDestroy" => Permission::SysExternalPublicKeyDestroy,
+            b"sysExternalPublicKeyQuery" => Permission::SysExternalPublicKeyQuery,
+            b"sysFileStorageGet" => Permission::SysFileStorageGet,
+            b"sysFileStorageUpdate" => Permission::SysFileStorageUpdate,
+            b"sysHttpGet" => Permission::SysHttpGet,
+            b"sysHttpUpdate" => Permission::SysHttpUpdate,
+            b"sysHttpFormGet" => Permission::SysHttpFormGet,
+            b"sysHttpFormUpdate" => Permission::SysHttpFormUpdate,
+            b"sysHttpLookupGet" => Permission::SysHttpLookupGet,
+            b"sysHttpLookupCreate" => Permission::SysHttpLookupCreate,
+            b"sysHttpLookupUpdate" => Permission::SysHttpLookupUpdate,
+            b"sysHttpLookupDestroy" => Permission::SysHttpLookupDestroy,
+            b"sysHttpLookupQuery" => Permission::SysHttpLookupQuery,
+            b"sysImapGet" => Permission::SysImapGet,
+            b"sysImapUpdate" => Permission::SysImapUpdate,
+            b"sysInMemoryStoreGet" => Permission::SysInMemoryStoreGet,
+            b"sysInMemoryStoreUpdate" => Permission::SysInMemoryStoreUpdate,
+            b"sysIndexQueueStatusGet" => Permission::SysIndexQueueStatusGet,
+            b"sysIndexQueueStatusUpdate" => Permission::SysIndexQueueStatusUpdate,
+            b"sysIndexQueueStatusQuery" => Permission::SysIndexQueueStatusQuery,
+            b"sysJmapGet" => Permission::SysJmapGet,
+            b"sysJmapUpdate" => Permission::SysJmapUpdate,
+            b"sysLogGet" => Permission::SysLogGet,
+            b"sysLogQuery" => Permission::SysLogQuery,
+            b"sysMailRuleGet" => Permission::SysMailRuleGet,
+            b"sysMailRuleCreate" => Permission::SysMailRuleCreate,
+            b"sysMailRuleUpdate" => Permission::SysMailRuleUpdate,
+            b"sysMailRuleDestroy" => Permission::SysMailRuleDestroy,
+            b"sysMailRuleQuery" => Permission::SysMailRuleQuery,
+            b"sysMailingListGet" => Permission::SysMailingListGet,
+            b"sysMailingListCreate" => Permission::SysMailingListCreate,
+            b"sysMailingListUpdate" => Permission::SysMailingListUpdate,
+            b"sysMailingListDestroy" => Permission::SysMailingListDestroy,
+            b"sysMailingListQuery" => Permission::SysMailingListQuery,
+            b"sysMaskedEmailGet" => Permission::SysMaskedEmailGet,
+            b"sysMaskedEmailCreate" => Permission::SysMaskedEmailCreate,
+            b"sysMaskedEmailUpdate" => Permission::SysMaskedEmailUpdate,
+            b"sysMaskedEmailDestroy" => Permission::SysMaskedEmailDestroy,
+            b"sysMaskedEmailQuery" => Permission::SysMaskedEmailQuery,
+            b"sysMemoryLookupKeyGet" => Permission::SysMemoryLookupKeyGet,
+            b"sysMemoryLookupKeyCreate" => Permission::SysMemoryLookupKeyCreate,
+            b"sysMemoryLookupKeyUpdate" => Permission::SysMemoryLookupKeyUpdate,
+            b"sysMemoryLookupKeyDestroy" => Permission::SysMemoryLookupKeyDestroy,
+            b"sysMemoryLookupKeyQuery" => Permission::SysMemoryLookupKeyQuery,
+            b"sysMemoryLookupKeyValueGet" => Permission::SysMemoryLookupKeyValueGet,
+            b"sysMemoryLookupKeyValueCreate" => Permission::SysMemoryLookupKeyValueCreate,
+            b"sysMemoryLookupKeyValueUpdate" => Permission::SysMemoryLookupKeyValueUpdate,
+            b"sysMemoryLookupKeyValueDestroy" => Permission::SysMemoryLookupKeyValueDestroy,
+            b"sysMemoryLookupKeyValueQuery" => Permission::SysMemoryLookupKeyValueQuery,
+            b"sysMetadataGet" => Permission::SysMetadataGet,
+            b"sysMetadataUpdate" => Permission::SysMetadataUpdate,
+            b"sysMetricsGet" => Permission::SysMetricsGet,
+            b"sysMetricsUpdate" => Permission::SysMetricsUpdate,
+            b"sysMtaConnectionStrategyGet" => Permission::SysMtaConnectionStrategyGet,
+            b"sysMtaConnectionStrategyCreate" => Permission::SysMtaConnectionStrategyCreate,
+            b"sysMtaConnectionStrategyUpdate" => Permission::SysMtaConnectionStrategyUpdate,
+            b"sysMtaConnectionStrategyDestroy" => Permission::SysMtaConnectionStrategyDestroy,
+            b"sysMtaConnectionStrategyQuery" => Permission::SysMtaConnectionStrategyQuery,
+            b"sysMtaDeliveryScheduleGet" => Permission::SysMtaDeliveryScheduleGet,
+            b"sysMtaDeliveryScheduleCreate" => Permission::SysMtaDeliveryScheduleCreate,
+            b"sysMtaDeliveryScheduleUpdate" => Permission::SysMtaDeliveryScheduleUpdate,
+            b"sysMtaDeliveryScheduleDestroy" => Permission::SysMtaDeliveryScheduleDestroy,
+            b"sysMtaDeliveryScheduleQuery" => Permission::SysMtaDeliveryScheduleQuery,
+            b"sysMtaExtensionsGet" => Permission::SysMtaExtensionsGet,
+            b"sysMtaExtensionsUpdate" => Permission::SysMtaExtensionsUpdate,
+            b"sysMtaHookGet" => Permission::SysMtaHookGet,
+            b"sysMtaHookCreate" => Permission::SysMtaHookCreate,
+            b"sysMtaHookUpdate" => Permission::SysMtaHookUpdate,
+            b"sysMtaHookDestroy" => Permission::SysMtaHookDestroy,
+            b"sysMtaHookQuery" => Permission::SysMtaHookQuery,
+            b"sysMtaInboundSessionGet" => Permission::SysMtaInboundSessionGet,
+            b"sysMtaInboundSessionUpdate" => Permission::SysMtaInboundSessionUpdate,
+            b"sysMtaInboundThrottleGet" => Permission::SysMtaInboundThrottleGet,
+            b"sysMtaInboundThrottleCreate" => Permission::SysMtaInboundThrottleCreate,
+            b"sysMtaInboundThrottleUpdate" => Permission::SysMtaInboundThrottleUpdate,
+            b"sysMtaInboundThrottleDestroy" => Permission::SysMtaInboundThrottleDestroy,
+            b"sysMtaInboundThrottleQuery" => Permission::SysMtaInboundThrottleQuery,
+            b"sysMtaMilterGet" => Permission::SysMtaMilterGet,
+            b"sysMtaMilterCreate" => Permission::SysMtaMilterCreate,
+            b"sysMtaMilterUpdate" => Permission::SysMtaMilterUpdate,
+            b"sysMtaMilterDestroy" => Permission::SysMtaMilterDestroy,
+            b"sysMtaMilterQuery" => Permission::SysMtaMilterQuery,
+            b"sysMtaOutboundStrategyGet" => Permission::SysMtaOutboundStrategyGet,
+            b"sysMtaOutboundStrategyUpdate" => Permission::SysMtaOutboundStrategyUpdate,
+            b"sysMtaOutboundThrottleGet" => Permission::SysMtaOutboundThrottleGet,
+            b"sysMtaOutboundThrottleCreate" => Permission::SysMtaOutboundThrottleCreate,
+            b"sysMtaOutboundThrottleUpdate" => Permission::SysMtaOutboundThrottleUpdate,
+            b"sysMtaOutboundThrottleDestroy" => Permission::SysMtaOutboundThrottleDestroy,
+            b"sysMtaOutboundThrottleQuery" => Permission::SysMtaOutboundThrottleQuery,
+            b"sysMtaQueueQuotaGet" => Permission::SysMtaQueueQuotaGet,
+            b"sysMtaQueueQuotaCreate" => Permission::SysMtaQueueQuotaCreate,
+            b"sysMtaQueueQuotaUpdate" => Permission::SysMtaQueueQuotaUpdate,
+            b"sysMtaQueueQuotaDestroy" => Permission::SysMtaQueueQuotaDestroy,
+            b"sysMtaQueueQuotaQuery" => Permission::SysMtaQueueQuotaQuery,
+            b"sysMtaRouteGet" => Permission::SysMtaRouteGet,
+            b"sysMtaRouteCreate" => Permission::SysMtaRouteCreate,
+            b"sysMtaRouteUpdate" => Permission::SysMtaRouteUpdate,
+            b"sysMtaRouteDestroy" => Permission::SysMtaRouteDestroy,
+            b"sysMtaRouteQuery" => Permission::SysMtaRouteQuery,
+            b"sysMtaStageAuthGet" => Permission::SysMtaStageAuthGet,
+            b"sysMtaStageAuthUpdate" => Permission::SysMtaStageAuthUpdate,
+            b"sysMtaStageConnectGet" => Permission::SysMtaStageConnectGet,
+            b"sysMtaStageConnectUpdate" => Permission::SysMtaStageConnectUpdate,
+            b"sysMtaStageDataGet" => Permission::SysMtaStageDataGet,
+            b"sysMtaStageDataUpdate" => Permission::SysMtaStageDataUpdate,
+            b"sysMtaStageEhloGet" => Permission::SysMtaStageEhloGet,
+            b"sysMtaStageEhloUpdate" => Permission::SysMtaStageEhloUpdate,
+            b"sysMtaStageMailGet" => Permission::SysMtaStageMailGet,
+            b"sysMtaStageMailUpdate" => Permission::SysMtaStageMailUpdate,
+            b"sysMtaStageRcptGet" => Permission::SysMtaStageRcptGet,
+            b"sysMtaStageRcptUpdate" => Permission::SysMtaStageRcptUpdate,
+            b"sysMtaStsGet" => Permission::SysMtaStsGet,
+            b"sysMtaStsUpdate" => Permission::SysMtaStsUpdate,
+            b"sysMtaTlsStrategyGet" => Permission::SysMtaTlsStrategyGet,
+            b"sysMtaTlsStrategyCreate" => Permission::SysMtaTlsStrategyCreate,
+            b"sysMtaTlsStrategyUpdate" => Permission::SysMtaTlsStrategyUpdate,
+            b"sysMtaTlsStrategyDestroy" => Permission::SysMtaTlsStrategyDestroy,
+            b"sysMtaTlsStrategyQuery" => Permission::SysMtaTlsStrategyQuery,
+            b"sysMtaVirtualQueueGet" => Permission::SysMtaVirtualQueueGet,
+            b"sysMtaVirtualQueueCreate" => Permission::SysMtaVirtualQueueCreate,
+            b"sysMtaVirtualQueueUpdate" => Permission::SysMtaVirtualQueueUpdate,
+            b"sysMtaVirtualQueueDestroy" => Permission::SysMtaVirtualQueueDestroy,
+            b"sysMtaVirtualQueueQuery" => Permission::SysMtaVirtualQueueQuery,
+            b"sysNetworkListenerGet" => Permission::SysNetworkListenerGet,
+            b"sysNetworkListenerCreate" => Permission::SysNetworkListenerCreate,
+            b"sysNetworkListenerUpdate" => Permission::SysNetworkListenerUpdate,
+            b"sysNetworkListenerDestroy" => Permission::SysNetworkListenerDestroy,
+            b"sysNetworkListenerQuery" => Permission::SysNetworkListenerQuery,
+            b"sysOAuthClientGet" => Permission::SysOAuthClientGet,
+            b"sysOAuthClientCreate" => Permission::SysOAuthClientCreate,
+            b"sysOAuthClientUpdate" => Permission::SysOAuthClientUpdate,
+            b"sysOAuthClientDestroy" => Permission::SysOAuthClientDestroy,
+            b"sysOAuthClientQuery" => Permission::SysOAuthClientQuery,
+            b"sysOAuthGrantGet" => Permission::SysOAuthGrantGet,
+            b"sysOAuthGrantDestroy" => Permission::SysOAuthGrantDestroy,
+            b"sysOAuthGrantQuery" => Permission::SysOAuthGrantQuery,
+            b"sysOidcProviderGet" => Permission::SysOidcProviderGet,
+            b"sysOidcProviderUpdate" => Permission::SysOidcProviderUpdate,
+            b"sysPasskeyGet" => Permission::SysPasskeyGet,
+            b"sysPasskeyCreate" => Permission::SysPasskeyCreate,
+            b"sysPasskeyUpdate" => Permission::SysPasskeyUpdate,
+            b"sysPasskeyDestroy" => Permission::SysPasskeyDestroy,
+            b"sysPasskeyQuery" => Permission::SysPasskeyQuery,
+            b"sysPollGet" => Permission::SysPollGet,
+            b"sysPollCreate" => Permission::SysPollCreate,
+            b"sysPollUpdate" => Permission::SysPollUpdate,
+            b"sysPollDestroy" => Permission::SysPollDestroy,
+            b"sysPollQuery" => Permission::SysPollQuery,
+            b"sysPollResponseGet" => Permission::SysPollResponseGet,
+            b"sysPollResponseCreate" => Permission::SysPollResponseCreate,
+            b"sysPollResponseUpdate" => Permission::SysPollResponseUpdate,
+            b"sysPollResponseDestroy" => Permission::SysPollResponseDestroy,
+            b"sysPollResponseQuery" => Permission::SysPollResponseQuery,
+            b"sysPublicKeyGet" => Permission::SysPublicKeyGet,
+            b"sysPublicKeyCreate" => Permission::SysPublicKeyCreate,
+            b"sysPublicKeyUpdate" => Permission::SysPublicKeyUpdate,
+            b"sysPublicKeyDestroy" => Permission::SysPublicKeyDestroy,
+            b"sysPublicKeyQuery" => Permission::SysPublicKeyQuery,
+            b"sysPublicOptOutGet" => Permission::SysPublicOptOutGet,
+            b"sysPublicOptOutCreate" => Permission::SysPublicOptOutCreate,
+            b"sysPublicOptOutUpdate" => Permission::SysPublicOptOutUpdate,
+            b"sysPublicOptOutDestroy" => Permission::SysPublicOptOutDestroy,
+            b"sysPublicOptOutQuery" => Permission::SysPublicOptOutQuery,
+            b"sysQueuedMessageGet" => Permission::SysQueuedMessageGet,
+            b"sysQueuedMessageUpdate" => Permission::SysQueuedMessageUpdate,
+            b"sysQueuedMessageDestroy" => Permission::SysQueuedMessageDestroy,
+            b"sysQueuedMessageQuery" => Permission::SysQueuedMessageQuery,
+            b"sysReportSettingsGet" => Permission::SysReportSettingsGet,
+            b"sysReportSettingsUpdate" => Permission::SysReportSettingsUpdate,
+            b"sysRoleGet" => Permission::SysRoleGet,
+            b"sysRoleCreate" => Permission::SysRoleCreate,
+            b"sysRoleUpdate" => Permission::SysRoleUpdate,
+            b"sysRoleDestroy" => Permission::SysRoleDestroy,
+            b"sysRoleQuery" => Permission::SysRoleQuery,
+            b"sysSafeSenderGet" => Permission::SysSafeSenderGet,
+            b"sysSafeSenderCreate" => Permission::SysSafeSenderCreate,
+            b"sysSafeSenderDestroy" => Permission::SysSafeSenderDestroy,
+            b"sysSafeSenderQuery" => Permission::SysSafeSenderQuery,
+            b"sysSearchGet" => Permission::SysSearchGet,
+            b"sysSearchUpdate" => Permission::SysSearchUpdate,
+            b"sysSearchStoreGet" => Permission::SysSearchStoreGet,
+            b"sysSearchStoreUpdate" => Permission::SysSearchStoreUpdate,
+            b"sysSecurityGet" => Permission::SysSecurityGet,
+            b"sysSecurityUpdate" => Permission::SysSecurityUpdate,
+            b"sysSenderAuthGet" => Permission::SysSenderAuthGet,
+            b"sysSenderAuthUpdate" => Permission::SysSenderAuthUpdate,
+            b"sysSharingGet" => Permission::SysSharingGet,
+            b"sysSharingUpdate" => Permission::SysSharingUpdate,
+            b"sysSieveSystemInterpreterGet" => Permission::SysSieveSystemInterpreterGet,
+            b"sysSieveSystemInterpreterUpdate" => Permission::SysSieveSystemInterpreterUpdate,
+            b"sysSieveSystemScriptGet" => Permission::SysSieveSystemScriptGet,
+            b"sysSieveSystemScriptCreate" => Permission::SysSieveSystemScriptCreate,
+            b"sysSieveSystemScriptUpdate" => Permission::SysSieveSystemScriptUpdate,
+            b"sysSieveSystemScriptDestroy" => Permission::SysSieveSystemScriptDestroy,
+            b"sysSieveSystemScriptQuery" => Permission::SysSieveSystemScriptQuery,
+            b"sysSieveUserInterpreterGet" => Permission::SysSieveUserInterpreterGet,
+            b"sysSieveUserInterpreterUpdate" => Permission::SysSieveUserInterpreterUpdate,
+            b"sysSieveUserScriptGet" => Permission::SysSieveUserScriptGet,
+            b"sysSieveUserScriptCreate" => Permission::SysSieveUserScriptCreate,
+            b"sysSieveUserScriptUpdate" => Permission::SysSieveUserScriptUpdate,
+            b"sysSieveUserScriptDestroy" => Permission::SysSieveUserScriptDestroy,
+            b"sysSieveUserScriptQuery" => Permission::SysSieveUserScriptQuery,
+            b"sysSmimeTrustAnchorGet" => Permission::SysSmimeTrustAnchorGet,
+            b"sysSmimeTrustAnchorCreate" => Permission::SysSmimeTrustAnchorCreate,
+            b"sysSmimeTrustAnchorUpdate" => Permission::SysSmimeTrustAnchorUpdate,
+            b"sysSmimeTrustAnchorDestroy" => Permission::SysSmimeTrustAnchorDestroy,
+            b"sysSmimeTrustAnchorQuery" => Permission::SysSmimeTrustAnchorQuery,
+            b"sysSpamClassifierGet" => Permission::SysSpamClassifierGet,
+            b"sysSpamClassifierUpdate" => Permission::SysSpamClassifierUpdate,
+            b"sysSpamDnsblServerGet" => Permission::SysSpamDnsblServerGet,
+            b"sysSpamDnsblServerCreate" => Permission::SysSpamDnsblServerCreate,
+            b"sysSpamDnsblServerUpdate" => Permission::SysSpamDnsblServerUpdate,
+            b"sysSpamDnsblServerDestroy" => Permission::SysSpamDnsblServerDestroy,
+            b"sysSpamDnsblServerQuery" => Permission::SysSpamDnsblServerQuery,
+            b"sysSpamDnsblSettingsGet" => Permission::SysSpamDnsblSettingsGet,
+            b"sysSpamDnsblSettingsUpdate" => Permission::SysSpamDnsblSettingsUpdate,
+            b"sysSpamFileExtensionGet" => Permission::SysSpamFileExtensionGet,
+            b"sysSpamFileExtensionCreate" => Permission::SysSpamFileExtensionCreate,
+            b"sysSpamFileExtensionUpdate" => Permission::SysSpamFileExtensionUpdate,
+            b"sysSpamFileExtensionDestroy" => Permission::SysSpamFileExtensionDestroy,
+            b"sysSpamFileExtensionQuery" => Permission::SysSpamFileExtensionQuery,
+            b"sysSpamPyzorGet" => Permission::SysSpamPyzorGet,
+            b"sysSpamPyzorUpdate" => Permission::SysSpamPyzorUpdate,
+            b"sysSpamRuleGet" => Permission::SysSpamRuleGet,
+            b"sysSpamRuleCreate" => Permission::SysSpamRuleCreate,
+            b"sysSpamRuleUpdate" => Permission::SysSpamRuleUpdate,
+            b"sysSpamRuleDestroy" => Permission::SysSpamRuleDestroy,
+            b"sysSpamRuleQuery" => Permission::SysSpamRuleQuery,
+            b"sysSpamSettingsGet" => Permission::SysSpamSettingsGet,
+            b"sysSpamSettingsUpdate" => Permission::SysSpamSettingsUpdate,
+            b"sysSpamTagGet" => Permission::SysSpamTagGet,
+            b"sysSpamTagCreate" => Permission::SysSpamTagCreate,
+            b"sysSpamTagUpdate" => Permission::SysSpamTagUpdate,
+            b"sysSpamTagDestroy" => Permission::SysSpamTagDestroy,
+            b"sysSpamTagQuery" => Permission::SysSpamTagQuery,
+            b"sysSpamTrainingSampleGet" => Permission::SysSpamTrainingSampleGet,
+            b"sysSpamTrainingSampleCreate" => Permission::SysSpamTrainingSampleCreate,
+            b"sysSpamTrainingSampleDestroy" => Permission::SysSpamTrainingSampleDestroy,
+            b"sysSpamTrainingSampleQuery" => Permission::SysSpamTrainingSampleQuery,
+            b"sysSpfReportSettingsGet" => Permission::SysSpfReportSettingsGet,
+            b"sysSpfReportSettingsUpdate" => Permission::SysSpfReportSettingsUpdate,
+            b"sysStoreLookupGet" => Permission::SysStoreLookupGet,
+            b"sysStoreLookupCreate" => Permission::SysStoreLookupCreate,
+            b"sysStoreLookupUpdate" => Permission::SysStoreLookupUpdate,
+            b"sysStoreLookupDestroy" => Permission::SysStoreLookupDestroy,
+            b"sysStoreLookupQuery" => Permission::SysStoreLookupQuery,
+            b"sysSymmetricKeyGet" => Permission::SysSymmetricKeyGet,
+            b"sysSymmetricKeyCreate" => Permission::SysSymmetricKeyCreate,
+            b"sysSymmetricKeyUpdate" => Permission::SysSymmetricKeyUpdate,
+            b"sysSymmetricKeyDestroy" => Permission::SysSymmetricKeyDestroy,
+            b"sysSymmetricKeyQuery" => Permission::SysSymmetricKeyQuery,
+            b"sysSystemSettingsGet" => Permission::SysSystemSettingsGet,
+            b"sysSystemSettingsUpdate" => Permission::SysSystemSettingsUpdate,
+            b"taskCalendarAlarmEmail" => Permission::TaskCalendarAlarmEmail,
+            b"taskCalendarAlarmNotification" => Permission::TaskCalendarAlarmNotification,
+            b"taskCalendarItipMessage" => Permission::TaskCalendarItipMessage,
+            b"taskMergeThreads" => Permission::TaskMergeThreads,
+            b"taskDmarcReport" => Permission::TaskDmarcReport,
+            b"taskTlsReport" => Permission::TaskTlsReport,
+            b"taskDestroyAccount" => Permission::TaskDestroyAccount,
+            b"taskAccountMaintenance" => Permission::TaskAccountMaintenance,
+            b"taskStoreMaintenance" => Permission::TaskStoreMaintenance,
+            b"taskSpamFilterMaintenance" => Permission::TaskSpamFilterMaintenance,
+            b"taskAcmeRenewal" => Permission::TaskAcmeRenewal,
+            b"taskDkimManagement" => Permission::TaskDkimManagement,
+            b"taskDnsManagement" => Permission::TaskDnsManagement,
+            b"taskShareRevokeCleanup" => Permission::TaskShareRevokeCleanup,
+            b"taskDmarcReportWindow" => Permission::TaskDmarcReportWindow,
+            b"taskTlsReportWindow" => Permission::TaskTlsReportWindow,
+            b"taskExternalPublicKeyMaintenance" => Permission::TaskExternalPublicKeyMaintenance,
+            b"taskBlobRecode" => Permission::TaskBlobRecode,
+            b"taskBookingMessage" => Permission::TaskBookingMessage,
+            b"taskBookingTimeout" => Permission::TaskBookingTimeout,
+            b"taskPollMessage" => Permission::TaskPollMessage,
+            b"sysTaskGet" => Permission::SysTaskGet,
+            b"sysTaskCreate" => Permission::SysTaskCreate,
+            b"sysTaskUpdate" => Permission::SysTaskUpdate,
+            b"sysTaskDestroy" => Permission::SysTaskDestroy,
+            b"sysTaskQuery" => Permission::SysTaskQuery,
+            b"sysTaskManagerGet" => Permission::SysTaskManagerGet,
+            b"sysTaskManagerUpdate" => Permission::SysTaskManagerUpdate,
+            b"sysTlsExternalReportGet" => Permission::SysTlsExternalReportGet,
+            b"sysTlsExternalReportDestroy" => Permission::SysTlsExternalReportDestroy,
+            b"sysTlsExternalReportQuery" => Permission::SysTlsExternalReportQuery,
+            b"sysTlsInternalReportGet" => Permission::SysTlsInternalReportGet,
+            b"sysTlsInternalReportUpdate" => Permission::SysTlsInternalReportUpdate,
+            b"sysTlsInternalReportDestroy" => Permission::SysTlsInternalReportDestroy,
+            b"sysTlsInternalReportQuery" => Permission::SysTlsInternalReportQuery,
+            b"sysTlsReportSettingsGet" => Permission::SysTlsReportSettingsGet,
+            b"sysTlsReportSettingsUpdate" => Permission::SysTlsReportSettingsUpdate,
+            b"sysTracerGet" => Permission::SysTracerGet,
+            b"sysTracerCreate" => Permission::SysTracerCreate,
+            b"sysTracerUpdate" => Permission::SysTracerUpdate,
+            b"sysTracerDestroy" => Permission::SysTracerDestroy,
+            b"sysTracerQuery" => Permission::SysTracerQuery,
+            b"sysVideoProviderGet" => Permission::SysVideoProviderGet,
+            b"sysVideoProviderCreate" => Permission::SysVideoProviderCreate,
+            b"sysVideoProviderUpdate" => Permission::SysVideoProviderUpdate,
+            b"sysVideoProviderDestroy" => Permission::SysVideoProviderDestroy,
+            b"sysVideoProviderQuery" => Permission::SysVideoProviderQuery,
             b"sysWebDavGet" => Permission::SysWebDavGet,
             b"sysWebDavUpdate" => Permission::SysWebDavUpdate,
             b"sysWebHookGet" => Permission::SysWebHookGet,
@@ -7553,7 +12885,12 @@ impl EnumImpl for Permission {
         match self {
             Permission::Authenticate => "authenticate",
             Permission::AuthenticateWithAlias => "authenticateWithAlias",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::InteractAi => "interactAi",
+            // SPDX-SnippetEnd
             Permission::Impersonate => "impersonate",
             Permission::UnlimitedRequests => "unlimitedRequests",
             Permission::UnlimitedUploads => "unlimitedUploads",
@@ -7563,6 +12900,11 @@ impl EnumImpl for Permission {
             Permission::CalendarAlarmsSend => "calendarAlarmsSend",
             Permission::CalendarSchedulingSend => "calendarSchedulingSend",
             Permission::CalendarSchedulingReceive => "calendarSchedulingReceive",
+            Permission::CalendarBookingPublish => "calendarBookingPublish",
+            Permission::CalendarBookingManageTemplates => "calendarBookingManageTemplates",
+            Permission::CalendarPollPublicLink => "calendarPollPublicLink",
+            Permission::CalendarPollInvite => "calendarPollInvite",
+            Permission::CalendarLinkPublish => "calendarLinkPublish",
             Permission::JmapPushSubscriptionGet => "jmapPushSubscriptionGet",
             Permission::JmapPushSubscriptionCreate => "jmapPushSubscriptionCreate",
             Permission::JmapPushSubscriptionUpdate => "jmapPushSubscriptionUpdate",
@@ -7614,9 +12956,6 @@ impl EnumImpl for Permission {
             Permission::JmapPrincipalChanges => "jmapPrincipalChanges",
             Permission::JmapPrincipalQueryChanges => "jmapPrincipalQueryChanges",
             Permission::JmapPrincipalGetAvailability => "jmapPrincipalGetAvailability",
-            Permission::JmapPrincipalCreate => "jmapPrincipalCreate",
-            Permission::JmapPrincipalUpdate => "jmapPrincipalUpdate",
-            Permission::JmapPrincipalDestroy => "jmapPrincipalDestroy",
             Permission::JmapQuotaGet => "jmapQuotaGet",
             Permission::JmapQuotaChanges => "jmapQuotaChanges",
             Permission::JmapQuotaQuery => "jmapQuotaQuery",
@@ -7691,6 +13030,9 @@ impl EnumImpl for Permission {
             Permission::JmapParticipantIdentityUpdate => "jmapParticipantIdentityUpdate",
             Permission::JmapParticipantIdentityDestroy => "jmapParticipantIdentityDestroy",
             Permission::JmapCoreEcho => "jmapCoreEcho",
+            Permission::JmapMetadataGet => "jmapMetadataGet",
+            Permission::JmapMetadataSet => "jmapMetadataSet",
+            Permission::JmapMetadataPrivate => "jmapMetadataPrivate",
             Permission::ImapAuthenticate => "imapAuthenticate",
             Permission::ImapAclGet => "imapAclGet",
             Permission::ImapAclSet => "imapAclSet",
@@ -7719,6 +13061,9 @@ impl EnumImpl for Permission {
             Permission::ImapStore => "imapStore",
             Permission::ImapSubscribe => "imapSubscribe",
             Permission::ImapThread => "imapThread",
+            Permission::ImapMetadataGet => "imapMetadataGet",
+            Permission::ImapMetadataSet => "imapMetadataSet",
+            Permission::ImapMetadataPrivate => "imapMetadataPrivate",
             Permission::Pop3Authenticate => "pop3Authenticate",
             Permission::Pop3List => "pop3List",
             Permission::Pop3Uidl => "pop3Uidl",
@@ -7776,11 +13121,21 @@ impl EnumImpl for Permission {
             Permission::DavCalQuery => "davCalQuery",
             Permission::DavCalMultiGet => "davCalMultiGet",
             Permission::DavCalFreeBusyQuery => "davCalFreeBusyQuery",
-            Permission::OAuthClientRegistration => "oAuthClientRegistration",
-            Permission::OAuthClientOverride => "oAuthClientOverride",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::LiveTracing => "liveTracing",
+            #[cfg(feature = "enterprise")]
             Permission::LiveMetrics => "liveMetrics",
+            // SPDX-SnippetEnd
             Permission::LiveDeliveryTest => "liveDeliveryTest",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            Permission::ScimAccess => "scimAccess",
+            // SPDX-SnippetEnd
             Permission::SysAccountGet => "sysAccountGet",
             Permission::SysAccountCreate => "sysAccountCreate",
             Permission::SysAccountUpdate => "sysAccountUpdate",
@@ -7806,23 +13161,33 @@ impl EnumImpl for Permission {
             Permission::ActionInvalidateNegativeCaches => "actionInvalidateNegativeCaches",
             Permission::ActionPauseMtaQueue => "actionPauseMtaQueue",
             Permission::ActionResumeMtaQueue => "actionResumeMtaQueue",
-            Permission::SysActionGet => "sysActionGet",
             Permission::SysActionCreate => "sysActionCreate",
-            Permission::SysActionUpdate => "sysActionUpdate",
-            Permission::SysActionDestroy => "sysActionDestroy",
-            Permission::SysActionQuery => "sysActionQuery",
             Permission::SysAddressBookGet => "sysAddressBookGet",
             Permission::SysAddressBookUpdate => "sysAddressBookUpdate",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysAiModelGet => "sysAiModelGet",
+            #[cfg(feature = "enterprise")]
             Permission::SysAiModelCreate => "sysAiModelCreate",
+            #[cfg(feature = "enterprise")]
             Permission::SysAiModelUpdate => "sysAiModelUpdate",
+            #[cfg(feature = "enterprise")]
             Permission::SysAiModelDestroy => "sysAiModelDestroy",
+            #[cfg(feature = "enterprise")]
             Permission::SysAiModelQuery => "sysAiModelQuery",
+            #[cfg(feature = "enterprise")]
             Permission::SysAlertGet => "sysAlertGet",
+            #[cfg(feature = "enterprise")]
             Permission::SysAlertCreate => "sysAlertCreate",
+            #[cfg(feature = "enterprise")]
             Permission::SysAlertUpdate => "sysAlertUpdate",
+            #[cfg(feature = "enterprise")]
             Permission::SysAlertDestroy => "sysAlertDestroy",
+            #[cfg(feature = "enterprise")]
             Permission::SysAlertQuery => "sysAlertQuery",
+            // SPDX-SnippetEnd
             Permission::SysAllowedIpGet => "sysAllowedIpGet",
             Permission::SysAllowedIpCreate => "sysAllowedIpCreate",
             Permission::SysAllowedIpUpdate => "sysAllowedIpUpdate",
@@ -7843,14 +13208,19 @@ impl EnumImpl for Permission {
             Permission::SysApplicationUpdate => "sysApplicationUpdate",
             Permission::SysApplicationDestroy => "sysApplicationDestroy",
             Permission::SysApplicationQuery => "sysApplicationQuery",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysArchivedItemGet => "sysArchivedItemGet",
-            Permission::SysArchivedItemCreate => "sysArchivedItemCreate",
+            #[cfg(feature = "enterprise")]
             Permission::SysArchivedItemUpdate => "sysArchivedItemUpdate",
+            #[cfg(feature = "enterprise")]
             Permission::SysArchivedItemDestroy => "sysArchivedItemDestroy",
+            #[cfg(feature = "enterprise")]
             Permission::SysArchivedItemQuery => "sysArchivedItemQuery",
+            // SPDX-SnippetEnd
             Permission::SysArfExternalReportGet => "sysArfExternalReportGet",
-            Permission::SysArfExternalReportCreate => "sysArfExternalReportCreate",
-            Permission::SysArfExternalReportUpdate => "sysArfExternalReportUpdate",
             Permission::SysArfExternalReportDestroy => "sysArfExternalReportDestroy",
             Permission::SysArfExternalReportQuery => "sysArfExternalReportQuery",
             Permission::SysAsnGet => "sysAsnGet",
@@ -7864,25 +13234,49 @@ impl EnumImpl for Permission {
             Permission::SysBlockedIpUpdate => "sysBlockedIpUpdate",
             Permission::SysBlockedIpDestroy => "sysBlockedIpDestroy",
             Permission::SysBlockedIpQuery => "sysBlockedIpQuery",
+            Permission::SysBlockedSenderGet => "sysBlockedSenderGet",
+            Permission::SysBlockedSenderCreate => "sysBlockedSenderCreate",
+            Permission::SysBlockedSenderDestroy => "sysBlockedSenderDestroy",
+            Permission::SysBlockedSenderQuery => "sysBlockedSenderQuery",
+            Permission::SysBookingGet => "sysBookingGet",
+            Permission::SysBookingCreate => "sysBookingCreate",
+            Permission::SysBookingUpdate => "sysBookingUpdate",
+            Permission::SysBookingDestroy => "sysBookingDestroy",
+            Permission::SysBookingQuery => "sysBookingQuery",
+            Permission::SysBookingPageGet => "sysBookingPageGet",
+            Permission::SysBookingPageCreate => "sysBookingPageCreate",
+            Permission::SysBookingPageUpdate => "sysBookingPageUpdate",
+            Permission::SysBookingPageDestroy => "sysBookingPageDestroy",
+            Permission::SysBookingPageQuery => "sysBookingPageQuery",
+            Permission::SysBookingProfileGet => "sysBookingProfileGet",
+            Permission::SysBookingProfileUpdate => "sysBookingProfileUpdate",
+            Permission::SysBookingSlotGet => "sysBookingSlotGet",
+            Permission::SysBookingSlotQuery => "sysBookingSlotQuery",
             Permission::SysBootstrapGet => "sysBootstrapGet",
             Permission::SysBootstrapUpdate => "sysBootstrapUpdate",
+            Permission::SysBrandingGet => "sysBrandingGet",
+            Permission::SysBrandingUpdate => "sysBrandingUpdate",
             Permission::SysCacheGet => "sysCacheGet",
             Permission::SysCacheUpdate => "sysCacheUpdate",
             Permission::SysCalendarGet => "sysCalendarGet",
             Permission::SysCalendarUpdate => "sysCalendarUpdate",
             Permission::SysCalendarAlarmGet => "sysCalendarAlarmGet",
             Permission::SysCalendarAlarmUpdate => "sysCalendarAlarmUpdate",
+            Permission::SysCalendarLinkGet => "sysCalendarLinkGet",
+            Permission::SysCalendarLinkCreate => "sysCalendarLinkCreate",
+            Permission::SysCalendarLinkUpdate => "sysCalendarLinkUpdate",
+            Permission::SysCalendarLinkDestroy => "sysCalendarLinkDestroy",
+            Permission::SysCalendarLinkQuery => "sysCalendarLinkQuery",
             Permission::SysCalendarSchedulingGet => "sysCalendarSchedulingGet",
             Permission::SysCalendarSchedulingUpdate => "sysCalendarSchedulingUpdate",
+            Permission::SysCalendarSettingsGet => "sysCalendarSettingsGet",
+            Permission::SysCalendarSettingsUpdate => "sysCalendarSettingsUpdate",
             Permission::SysCertificateGet => "sysCertificateGet",
             Permission::SysCertificateCreate => "sysCertificateCreate",
             Permission::SysCertificateUpdate => "sysCertificateUpdate",
             Permission::SysCertificateDestroy => "sysCertificateDestroy",
             Permission::SysCertificateQuery => "sysCertificateQuery",
             Permission::SysClusterNodeGet => "sysClusterNodeGet",
-            Permission::SysClusterNodeCreate => "sysClusterNodeCreate",
-            Permission::SysClusterNodeUpdate => "sysClusterNodeUpdate",
-            Permission::SysClusterNodeDestroy => "sysClusterNodeDestroy",
             Permission::SysClusterNodeQuery => "sysClusterNodeQuery",
             Permission::SysClusterRoleGet => "sysClusterRoleGet",
             Permission::SysClusterRoleCreate => "sysClusterRoleCreate",
@@ -7908,12 +13302,9 @@ impl EnumImpl for Permission {
             Permission::SysDkimSignatureDestroy => "sysDkimSignatureDestroy",
             Permission::SysDkimSignatureQuery => "sysDkimSignatureQuery",
             Permission::SysDmarcExternalReportGet => "sysDmarcExternalReportGet",
-            Permission::SysDmarcExternalReportCreate => "sysDmarcExternalReportCreate",
-            Permission::SysDmarcExternalReportUpdate => "sysDmarcExternalReportUpdate",
             Permission::SysDmarcExternalReportDestroy => "sysDmarcExternalReportDestroy",
             Permission::SysDmarcExternalReportQuery => "sysDmarcExternalReportQuery",
             Permission::SysDmarcInternalReportGet => "sysDmarcInternalReportGet",
-            Permission::SysDmarcInternalReportCreate => "sysDmarcInternalReportCreate",
             Permission::SysDmarcInternalReportUpdate => "sysDmarcInternalReportUpdate",
             Permission::SysDmarcInternalReportDestroy => "sysDmarcInternalReportDestroy",
             Permission::SysDmarcInternalReportQuery => "sysDmarcInternalReportQuery",
@@ -7935,13 +13326,28 @@ impl EnumImpl for Permission {
             Permission::SysDsnReportSettingsUpdate => "sysDsnReportSettingsUpdate",
             Permission::SysEmailGet => "sysEmailGet",
             Permission::SysEmailUpdate => "sysEmailUpdate",
+            Permission::SysEncryptionGet => "sysEncryptionGet",
+            Permission::SysEncryptionUpdate => "sysEncryptionUpdate",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysEnterpriseGet => "sysEnterpriseGet",
+            #[cfg(feature = "enterprise")]
             Permission::SysEnterpriseUpdate => "sysEnterpriseUpdate",
+            // SPDX-SnippetEnd
             Permission::SysEventTracingLevelGet => "sysEventTracingLevelGet",
             Permission::SysEventTracingLevelCreate => "sysEventTracingLevelCreate",
             Permission::SysEventTracingLevelUpdate => "sysEventTracingLevelUpdate",
             Permission::SysEventTracingLevelDestroy => "sysEventTracingLevelDestroy",
             Permission::SysEventTracingLevelQuery => "sysEventTracingLevelQuery",
+            Permission::SysExchangeGet => "sysExchangeGet",
+            Permission::SysExchangeUpdate => "sysExchangeUpdate",
+            Permission::SysExternalPublicKeyGet => "sysExternalPublicKeyGet",
+            Permission::SysExternalPublicKeyCreate => "sysExternalPublicKeyCreate",
+            Permission::SysExternalPublicKeyUpdate => "sysExternalPublicKeyUpdate",
+            Permission::SysExternalPublicKeyDestroy => "sysExternalPublicKeyDestroy",
+            Permission::SysExternalPublicKeyQuery => "sysExternalPublicKeyQuery",
             Permission::SysFileStorageGet => "sysFileStorageGet",
             Permission::SysFileStorageUpdate => "sysFileStorageUpdate",
             Permission::SysHttpGet => "sysHttpGet",
@@ -7957,13 +13363,18 @@ impl EnumImpl for Permission {
             Permission::SysImapUpdate => "sysImapUpdate",
             Permission::SysInMemoryStoreGet => "sysInMemoryStoreGet",
             Permission::SysInMemoryStoreUpdate => "sysInMemoryStoreUpdate",
+            Permission::SysIndexQueueStatusGet => "sysIndexQueueStatusGet",
+            Permission::SysIndexQueueStatusUpdate => "sysIndexQueueStatusUpdate",
+            Permission::SysIndexQueueStatusQuery => "sysIndexQueueStatusQuery",
             Permission::SysJmapGet => "sysJmapGet",
             Permission::SysJmapUpdate => "sysJmapUpdate",
             Permission::SysLogGet => "sysLogGet",
-            Permission::SysLogCreate => "sysLogCreate",
-            Permission::SysLogUpdate => "sysLogUpdate",
-            Permission::SysLogDestroy => "sysLogDestroy",
             Permission::SysLogQuery => "sysLogQuery",
+            Permission::SysMailRuleGet => "sysMailRuleGet",
+            Permission::SysMailRuleCreate => "sysMailRuleCreate",
+            Permission::SysMailRuleUpdate => "sysMailRuleUpdate",
+            Permission::SysMailRuleDestroy => "sysMailRuleDestroy",
+            Permission::SysMailRuleQuery => "sysMailRuleQuery",
             Permission::SysMailingListGet => "sysMailingListGet",
             Permission::SysMailingListCreate => "sysMailingListCreate",
             Permission::SysMailingListUpdate => "sysMailingListUpdate",
@@ -7984,15 +13395,40 @@ impl EnumImpl for Permission {
             Permission::SysMemoryLookupKeyValueUpdate => "sysMemoryLookupKeyValueUpdate",
             Permission::SysMemoryLookupKeyValueDestroy => "sysMemoryLookupKeyValueDestroy",
             Permission::SysMemoryLookupKeyValueQuery => "sysMemoryLookupKeyValueQuery",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            Permission::SysMessagingGatewayGet => "sysMessagingGatewayGet",
+            #[cfg(feature = "enterprise")]
+            Permission::SysMessagingGatewayCreate => "sysMessagingGatewayCreate",
+            #[cfg(feature = "enterprise")]
+            Permission::SysMessagingGatewayUpdate => "sysMessagingGatewayUpdate",
+            #[cfg(feature = "enterprise")]
+            Permission::SysMessagingGatewayDestroy => "sysMessagingGatewayDestroy",
+            #[cfg(feature = "enterprise")]
+            Permission::SysMessagingGatewayQuery => "sysMessagingGatewayQuery",
+            // SPDX-SnippetEnd
+            Permission::SysMetadataGet => "sysMetadataGet",
+            Permission::SysMetadataUpdate => "sysMetadataUpdate",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysMetricGet => "sysMetricGet",
-            Permission::SysMetricCreate => "sysMetricCreate",
-            Permission::SysMetricUpdate => "sysMetricUpdate",
-            Permission::SysMetricDestroy => "sysMetricDestroy",
+            #[cfg(feature = "enterprise")]
             Permission::SysMetricQuery => "sysMetricQuery",
+            // SPDX-SnippetEnd
             Permission::SysMetricsGet => "sysMetricsGet",
             Permission::SysMetricsUpdate => "sysMetricsUpdate",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysMetricsStoreGet => "sysMetricsStoreGet",
+            #[cfg(feature = "enterprise")]
             Permission::SysMetricsStoreUpdate => "sysMetricsStoreUpdate",
+            // SPDX-SnippetEnd
             Permission::SysMtaConnectionStrategyGet => "sysMtaConnectionStrategyGet",
             Permission::SysMtaConnectionStrategyCreate => "sysMtaConnectionStrategyCreate",
             Permission::SysMtaConnectionStrategyUpdate => "sysMtaConnectionStrategyUpdate",
@@ -8073,15 +13509,37 @@ impl EnumImpl for Permission {
             Permission::SysOAuthClientUpdate => "sysOAuthClientUpdate",
             Permission::SysOAuthClientDestroy => "sysOAuthClientDestroy",
             Permission::SysOAuthClientQuery => "sysOAuthClientQuery",
+            Permission::SysOAuthGrantGet => "sysOAuthGrantGet",
+            Permission::SysOAuthGrantDestroy => "sysOAuthGrantDestroy",
+            Permission::SysOAuthGrantQuery => "sysOAuthGrantQuery",
             Permission::SysOidcProviderGet => "sysOidcProviderGet",
             Permission::SysOidcProviderUpdate => "sysOidcProviderUpdate",
+            Permission::SysPasskeyGet => "sysPasskeyGet",
+            Permission::SysPasskeyCreate => "sysPasskeyCreate",
+            Permission::SysPasskeyUpdate => "sysPasskeyUpdate",
+            Permission::SysPasskeyDestroy => "sysPasskeyDestroy",
+            Permission::SysPasskeyQuery => "sysPasskeyQuery",
+            Permission::SysPollGet => "sysPollGet",
+            Permission::SysPollCreate => "sysPollCreate",
+            Permission::SysPollUpdate => "sysPollUpdate",
+            Permission::SysPollDestroy => "sysPollDestroy",
+            Permission::SysPollQuery => "sysPollQuery",
+            Permission::SysPollResponseGet => "sysPollResponseGet",
+            Permission::SysPollResponseCreate => "sysPollResponseCreate",
+            Permission::SysPollResponseUpdate => "sysPollResponseUpdate",
+            Permission::SysPollResponseDestroy => "sysPollResponseDestroy",
+            Permission::SysPollResponseQuery => "sysPollResponseQuery",
             Permission::SysPublicKeyGet => "sysPublicKeyGet",
             Permission::SysPublicKeyCreate => "sysPublicKeyCreate",
             Permission::SysPublicKeyUpdate => "sysPublicKeyUpdate",
             Permission::SysPublicKeyDestroy => "sysPublicKeyDestroy",
             Permission::SysPublicKeyQuery => "sysPublicKeyQuery",
+            Permission::SysPublicOptOutGet => "sysPublicOptOutGet",
+            Permission::SysPublicOptOutCreate => "sysPublicOptOutCreate",
+            Permission::SysPublicOptOutUpdate => "sysPublicOptOutUpdate",
+            Permission::SysPublicOptOutDestroy => "sysPublicOptOutDestroy",
+            Permission::SysPublicOptOutQuery => "sysPublicOptOutQuery",
             Permission::SysQueuedMessageGet => "sysQueuedMessageGet",
-            Permission::SysQueuedMessageCreate => "sysQueuedMessageCreate",
             Permission::SysQueuedMessageUpdate => "sysQueuedMessageUpdate",
             Permission::SysQueuedMessageDestroy => "sysQueuedMessageDestroy",
             Permission::SysQueuedMessageQuery => "sysQueuedMessageQuery",
@@ -8092,6 +13550,10 @@ impl EnumImpl for Permission {
             Permission::SysRoleUpdate => "sysRoleUpdate",
             Permission::SysRoleDestroy => "sysRoleDestroy",
             Permission::SysRoleQuery => "sysRoleQuery",
+            Permission::SysSafeSenderGet => "sysSafeSenderGet",
+            Permission::SysSafeSenderCreate => "sysSafeSenderCreate",
+            Permission::SysSafeSenderDestroy => "sysSafeSenderDestroy",
+            Permission::SysSafeSenderQuery => "sysSafeSenderQuery",
             Permission::SysSearchGet => "sysSearchGet",
             Permission::SysSearchUpdate => "sysSearchUpdate",
             Permission::SysSearchStoreGet => "sysSearchStoreGet",
@@ -8116,6 +13578,19 @@ impl EnumImpl for Permission {
             Permission::SysSieveUserScriptUpdate => "sysSieveUserScriptUpdate",
             Permission::SysSieveUserScriptDestroy => "sysSieveUserScriptDestroy",
             Permission::SysSieveUserScriptQuery => "sysSieveUserScriptQuery",
+            Permission::SysSmimeTrustAnchorGet => "sysSmimeTrustAnchorGet",
+            Permission::SysSmimeTrustAnchorCreate => "sysSmimeTrustAnchorCreate",
+            Permission::SysSmimeTrustAnchorUpdate => "sysSmimeTrustAnchorUpdate",
+            Permission::SysSmimeTrustAnchorDestroy => "sysSmimeTrustAnchorDestroy",
+            Permission::SysSmimeTrustAnchorQuery => "sysSmimeTrustAnchorQuery",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            Permission::SysSpamAiGet => "sysSpamAiGet",
+            #[cfg(feature = "enterprise")]
+            Permission::SysSpamAiUpdate => "sysSpamAiUpdate",
+            // SPDX-SnippetEnd
             Permission::SysSpamClassifierGet => "sysSpamClassifierGet",
             Permission::SysSpamClassifierUpdate => "sysSpamClassifierUpdate",
             Permission::SysSpamDnsblServerGet => "sysSpamDnsblServerGet",
@@ -8130,8 +13605,6 @@ impl EnumImpl for Permission {
             Permission::SysSpamFileExtensionUpdate => "sysSpamFileExtensionUpdate",
             Permission::SysSpamFileExtensionDestroy => "sysSpamFileExtensionDestroy",
             Permission::SysSpamFileExtensionQuery => "sysSpamFileExtensionQuery",
-            Permission::SysSpamLlmGet => "sysSpamLlmGet",
-            Permission::SysSpamLlmUpdate => "sysSpamLlmUpdate",
             Permission::SysSpamPyzorGet => "sysSpamPyzorGet",
             Permission::SysSpamPyzorUpdate => "sysSpamPyzorUpdate",
             Permission::SysSpamRuleGet => "sysSpamRuleGet",
@@ -8148,7 +13621,6 @@ impl EnumImpl for Permission {
             Permission::SysSpamTagQuery => "sysSpamTagQuery",
             Permission::SysSpamTrainingSampleGet => "sysSpamTrainingSampleGet",
             Permission::SysSpamTrainingSampleCreate => "sysSpamTrainingSampleCreate",
-            Permission::SysSpamTrainingSampleUpdate => "sysSpamTrainingSampleUpdate",
             Permission::SysSpamTrainingSampleDestroy => "sysSpamTrainingSampleDestroy",
             Permission::SysSpamTrainingSampleQuery => "sysSpamTrainingSampleQuery",
             Permission::SysSpfReportSettingsGet => "sysSpfReportSettingsGet",
@@ -8158,26 +13630,46 @@ impl EnumImpl for Permission {
             Permission::SysStoreLookupUpdate => "sysStoreLookupUpdate",
             Permission::SysStoreLookupDestroy => "sysStoreLookupDestroy",
             Permission::SysStoreLookupQuery => "sysStoreLookupQuery",
+            Permission::SysSymmetricKeyGet => "sysSymmetricKeyGet",
+            Permission::SysSymmetricKeyCreate => "sysSymmetricKeyCreate",
+            Permission::SysSymmetricKeyUpdate => "sysSymmetricKeyUpdate",
+            Permission::SysSymmetricKeyDestroy => "sysSymmetricKeyDestroy",
+            Permission::SysSymmetricKeyQuery => "sysSymmetricKeyQuery",
             Permission::SysSystemSettingsGet => "sysSystemSettingsGet",
             Permission::SysSystemSettingsUpdate => "sysSystemSettingsUpdate",
-            Permission::TaskIndexDocument => "taskIndexDocument",
-            Permission::TaskUnindexDocument => "taskUnindexDocument",
-            Permission::TaskIndexTrace => "taskIndexTrace",
             Permission::TaskCalendarAlarmEmail => "taskCalendarAlarmEmail",
             Permission::TaskCalendarAlarmNotification => "taskCalendarAlarmNotification",
             Permission::TaskCalendarItipMessage => "taskCalendarItipMessage",
             Permission::TaskMergeThreads => "taskMergeThreads",
             Permission::TaskDmarcReport => "taskDmarcReport",
             Permission::TaskTlsReport => "taskTlsReport",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::TaskRestoreArchivedItem => "taskRestoreArchivedItem",
+            // SPDX-SnippetEnd
             Permission::TaskDestroyAccount => "taskDestroyAccount",
             Permission::TaskAccountMaintenance => "taskAccountMaintenance",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::TaskTenantMaintenance => "taskTenantMaintenance",
+            // SPDX-SnippetEnd
             Permission::TaskStoreMaintenance => "taskStoreMaintenance",
             Permission::TaskSpamFilterMaintenance => "taskSpamFilterMaintenance",
             Permission::TaskAcmeRenewal => "taskAcmeRenewal",
             Permission::TaskDkimManagement => "taskDkimManagement",
             Permission::TaskDnsManagement => "taskDnsManagement",
+            Permission::TaskShareRevokeCleanup => "taskShareRevokeCleanup",
+            Permission::TaskDmarcReportWindow => "taskDmarcReportWindow",
+            Permission::TaskTlsReportWindow => "taskTlsReportWindow",
+            Permission::TaskExternalPublicKeyMaintenance => "taskExternalPublicKeyMaintenance",
+            Permission::TaskBlobRecode => "taskBlobRecode",
+            Permission::TaskBookingMessage => "taskBookingMessage",
+            Permission::TaskBookingTimeout => "taskBookingTimeout",
+            Permission::TaskPollMessage => "taskPollMessage",
             Permission::SysTaskGet => "sysTaskGet",
             Permission::SysTaskCreate => "sysTaskCreate",
             Permission::SysTaskUpdate => "sysTaskUpdate",
@@ -8185,35 +13677,55 @@ impl EnumImpl for Permission {
             Permission::SysTaskQuery => "sysTaskQuery",
             Permission::SysTaskManagerGet => "sysTaskManagerGet",
             Permission::SysTaskManagerUpdate => "sysTaskManagerUpdate",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysTenantGet => "sysTenantGet",
+            #[cfg(feature = "enterprise")]
             Permission::SysTenantCreate => "sysTenantCreate",
+            #[cfg(feature = "enterprise")]
             Permission::SysTenantUpdate => "sysTenantUpdate",
+            #[cfg(feature = "enterprise")]
             Permission::SysTenantDestroy => "sysTenantDestroy",
+            #[cfg(feature = "enterprise")]
             Permission::SysTenantQuery => "sysTenantQuery",
+            // SPDX-SnippetEnd
             Permission::SysTlsExternalReportGet => "sysTlsExternalReportGet",
-            Permission::SysTlsExternalReportCreate => "sysTlsExternalReportCreate",
-            Permission::SysTlsExternalReportUpdate => "sysTlsExternalReportUpdate",
             Permission::SysTlsExternalReportDestroy => "sysTlsExternalReportDestroy",
             Permission::SysTlsExternalReportQuery => "sysTlsExternalReportQuery",
             Permission::SysTlsInternalReportGet => "sysTlsInternalReportGet",
-            Permission::SysTlsInternalReportCreate => "sysTlsInternalReportCreate",
             Permission::SysTlsInternalReportUpdate => "sysTlsInternalReportUpdate",
             Permission::SysTlsInternalReportDestroy => "sysTlsInternalReportDestroy",
             Permission::SysTlsInternalReportQuery => "sysTlsInternalReportQuery",
             Permission::SysTlsReportSettingsGet => "sysTlsReportSettingsGet",
             Permission::SysTlsReportSettingsUpdate => "sysTlsReportSettingsUpdate",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysTraceGet => "sysTraceGet",
-            Permission::SysTraceCreate => "sysTraceCreate",
-            Permission::SysTraceUpdate => "sysTraceUpdate",
-            Permission::SysTraceDestroy => "sysTraceDestroy",
+            #[cfg(feature = "enterprise")]
             Permission::SysTraceQuery => "sysTraceQuery",
+            // SPDX-SnippetEnd
             Permission::SysTracerGet => "sysTracerGet",
             Permission::SysTracerCreate => "sysTracerCreate",
             Permission::SysTracerUpdate => "sysTracerUpdate",
             Permission::SysTracerDestroy => "sysTracerDestroy",
             Permission::SysTracerQuery => "sysTracerQuery",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             Permission::SysTracingStoreGet => "sysTracingStoreGet",
+            #[cfg(feature = "enterprise")]
             Permission::SysTracingStoreUpdate => "sysTracingStoreUpdate",
+            // SPDX-SnippetEnd
+            Permission::SysVideoProviderGet => "sysVideoProviderGet",
+            Permission::SysVideoProviderCreate => "sysVideoProviderCreate",
+            Permission::SysVideoProviderUpdate => "sysVideoProviderUpdate",
+            Permission::SysVideoProviderDestroy => "sysVideoProviderDestroy",
+            Permission::SysVideoProviderQuery => "sysVideoProviderQuery",
             Permission::SysWebDavGet => "sysWebDavGet",
             Permission::SysWebDavUpdate => "sysWebDavUpdate",
             Permission::SysWebHookGet => "sysWebHookGet",
@@ -8232,7 +13744,12 @@ impl EnumImpl for Permission {
         match id {
             0 => Some(Permission::Authenticate),
             1 => Some(Permission::AuthenticateWithAlias),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             2 => Some(Permission::InteractAi),
+            // SPDX-SnippetEnd
             3 => Some(Permission::Impersonate),
             4 => Some(Permission::UnlimitedRequests),
             5 => Some(Permission::UnlimitedUploads),
@@ -8242,6 +13759,11 @@ impl EnumImpl for Permission {
             9 => Some(Permission::CalendarAlarmsSend),
             10 => Some(Permission::CalendarSchedulingSend),
             11 => Some(Permission::CalendarSchedulingReceive),
+            691 => Some(Permission::CalendarBookingPublish),
+            692 => Some(Permission::CalendarBookingManageTemplates),
+            693 => Some(Permission::CalendarPollPublicLink),
+            694 => Some(Permission::CalendarPollInvite),
+            732 => Some(Permission::CalendarLinkPublish),
             12 => Some(Permission::JmapPushSubscriptionGet),
             13 => Some(Permission::JmapPushSubscriptionCreate),
             14 => Some(Permission::JmapPushSubscriptionUpdate),
@@ -8293,608 +13815,1623 @@ impl EnumImpl for Permission {
             60 => Some(Permission::JmapPrincipalChanges),
             61 => Some(Permission::JmapPrincipalQueryChanges),
             62 => Some(Permission::JmapPrincipalGetAvailability),
-            63 => Some(Permission::JmapPrincipalCreate),
-            64 => Some(Permission::JmapPrincipalUpdate),
-            65 => Some(Permission::JmapPrincipalDestroy),
-            66 => Some(Permission::JmapQuotaGet),
-            67 => Some(Permission::JmapQuotaChanges),
-            68 => Some(Permission::JmapQuotaQuery),
-            69 => Some(Permission::JmapQuotaQueryChanges),
-            70 => Some(Permission::JmapBlobGet),
-            71 => Some(Permission::JmapBlobCopy),
-            72 => Some(Permission::JmapBlobLookup),
-            73 => Some(Permission::JmapBlobUpload),
-            74 => Some(Permission::JmapAddressBookGet),
-            75 => Some(Permission::JmapAddressBookChanges),
-            76 => Some(Permission::JmapAddressBookCreate),
-            77 => Some(Permission::JmapAddressBookUpdate),
-            78 => Some(Permission::JmapAddressBookDestroy),
-            79 => Some(Permission::JmapContactCardGet),
-            80 => Some(Permission::JmapContactCardChanges),
-            81 => Some(Permission::JmapContactCardQuery),
-            82 => Some(Permission::JmapContactCardQueryChanges),
-            83 => Some(Permission::JmapContactCardCreate),
-            84 => Some(Permission::JmapContactCardUpdate),
-            85 => Some(Permission::JmapContactCardDestroy),
-            86 => Some(Permission::JmapContactCardCopy),
-            87 => Some(Permission::JmapContactCardParse),
-            88 => Some(Permission::JmapFileNodeGet),
-            89 => Some(Permission::JmapFileNodeChanges),
-            90 => Some(Permission::JmapFileNodeQuery),
-            91 => Some(Permission::JmapFileNodeQueryChanges),
-            92 => Some(Permission::JmapFileNodeCreate),
-            93 => Some(Permission::JmapFileNodeUpdate),
-            94 => Some(Permission::JmapFileNodeDestroy),
-            659 => Some(Permission::JmapFileNodeCopy),
-            95 => Some(Permission::JmapShareNotificationGet),
-            96 => Some(Permission::JmapShareNotificationChanges),
-            97 => Some(Permission::JmapShareNotificationQuery),
-            98 => Some(Permission::JmapShareNotificationQueryChanges),
-            99 => Some(Permission::JmapShareNotificationCreate),
-            100 => Some(Permission::JmapShareNotificationUpdate),
-            101 => Some(Permission::JmapShareNotificationDestroy),
-            102 => Some(Permission::JmapCalendarGet),
-            103 => Some(Permission::JmapCalendarChanges),
-            104 => Some(Permission::JmapCalendarCreate),
-            105 => Some(Permission::JmapCalendarUpdate),
-            106 => Some(Permission::JmapCalendarDestroy),
-            107 => Some(Permission::JmapCalendarEventGet),
-            108 => Some(Permission::JmapCalendarEventChanges),
-            109 => Some(Permission::JmapCalendarEventQuery),
-            110 => Some(Permission::JmapCalendarEventQueryChanges),
-            111 => Some(Permission::JmapCalendarEventCreate),
-            112 => Some(Permission::JmapCalendarEventUpdate),
-            113 => Some(Permission::JmapCalendarEventDestroy),
-            114 => Some(Permission::JmapCalendarEventCopy),
-            115 => Some(Permission::JmapCalendarEventParse),
-            116 => Some(Permission::JmapCalendarEventNotificationGet),
-            117 => Some(Permission::JmapCalendarEventNotificationChanges),
-            118 => Some(Permission::JmapCalendarEventNotificationQuery),
-            119 => Some(Permission::JmapCalendarEventNotificationQueryChanges),
-            120 => Some(Permission::JmapCalendarEventNotificationCreate),
-            121 => Some(Permission::JmapCalendarEventNotificationUpdate),
-            122 => Some(Permission::JmapCalendarEventNotificationDestroy),
-            123 => Some(Permission::JmapParticipantIdentityGet),
-            124 => Some(Permission::JmapParticipantIdentityChanges),
-            125 => Some(Permission::JmapParticipantIdentityCreate),
-            126 => Some(Permission::JmapParticipantIdentityUpdate),
-            127 => Some(Permission::JmapParticipantIdentityDestroy),
-            128 => Some(Permission::JmapCoreEcho),
-            129 => Some(Permission::ImapAuthenticate),
-            130 => Some(Permission::ImapAclGet),
-            131 => Some(Permission::ImapAclSet),
-            132 => Some(Permission::ImapMyRights),
-            133 => Some(Permission::ImapListRights),
-            134 => Some(Permission::ImapAppend),
-            135 => Some(Permission::ImapCapability),
-            136 => Some(Permission::ImapId),
-            137 => Some(Permission::ImapCopy),
-            138 => Some(Permission::ImapMove),
-            139 => Some(Permission::ImapCreate),
-            140 => Some(Permission::ImapDelete),
-            141 => Some(Permission::ImapEnable),
-            142 => Some(Permission::ImapExpunge),
-            143 => Some(Permission::ImapFetch),
-            144 => Some(Permission::ImapIdle),
-            145 => Some(Permission::ImapList),
-            146 => Some(Permission::ImapLsub),
-            147 => Some(Permission::ImapNamespace),
-            148 => Some(Permission::ImapRename),
-            149 => Some(Permission::ImapSearch),
-            150 => Some(Permission::ImapSort),
-            151 => Some(Permission::ImapSelect),
-            152 => Some(Permission::ImapExamine),
-            153 => Some(Permission::ImapStatus),
-            154 => Some(Permission::ImapStore),
-            155 => Some(Permission::ImapSubscribe),
-            156 => Some(Permission::ImapThread),
-            157 => Some(Permission::Pop3Authenticate),
-            158 => Some(Permission::Pop3List),
-            159 => Some(Permission::Pop3Uidl),
-            160 => Some(Permission::Pop3Stat),
-            161 => Some(Permission::Pop3Retr),
-            162 => Some(Permission::Pop3Dele),
-            163 => Some(Permission::SieveAuthenticate),
-            164 => Some(Permission::SieveListScripts),
-            165 => Some(Permission::SieveSetActive),
-            166 => Some(Permission::SieveGetScript),
-            167 => Some(Permission::SievePutScript),
-            168 => Some(Permission::SieveDeleteScript),
-            169 => Some(Permission::SieveRenameScript),
-            170 => Some(Permission::SieveCheckScript),
-            171 => Some(Permission::SieveHaveSpace),
-            172 => Some(Permission::DavSyncCollection),
-            173 => Some(Permission::DavExpandProperty),
-            174 => Some(Permission::DavPrincipalAcl),
-            175 => Some(Permission::DavPrincipalList),
-            176 => Some(Permission::DavPrincipalMatch),
-            177 => Some(Permission::DavPrincipalSearch),
-            178 => Some(Permission::DavPrincipalSearchPropSet),
-            179 => Some(Permission::DavFilePropFind),
-            180 => Some(Permission::DavFilePropPatch),
-            181 => Some(Permission::DavFileGet),
-            182 => Some(Permission::DavFileMkCol),
-            183 => Some(Permission::DavFileDelete),
-            184 => Some(Permission::DavFilePut),
-            185 => Some(Permission::DavFileCopy),
-            186 => Some(Permission::DavFileMove),
-            187 => Some(Permission::DavFileLock),
-            188 => Some(Permission::DavFileAcl),
-            189 => Some(Permission::DavCardPropFind),
-            190 => Some(Permission::DavCardPropPatch),
-            191 => Some(Permission::DavCardGet),
-            192 => Some(Permission::DavCardMkCol),
-            193 => Some(Permission::DavCardDelete),
-            194 => Some(Permission::DavCardPut),
-            195 => Some(Permission::DavCardCopy),
-            196 => Some(Permission::DavCardMove),
-            197 => Some(Permission::DavCardLock),
-            198 => Some(Permission::DavCardAcl),
-            199 => Some(Permission::DavCardQuery),
-            200 => Some(Permission::DavCardMultiGet),
-            201 => Some(Permission::DavCalPropFind),
-            202 => Some(Permission::DavCalPropPatch),
-            203 => Some(Permission::DavCalGet),
-            204 => Some(Permission::DavCalMkCol),
-            205 => Some(Permission::DavCalDelete),
-            206 => Some(Permission::DavCalPut),
-            207 => Some(Permission::DavCalCopy),
-            208 => Some(Permission::DavCalMove),
-            209 => Some(Permission::DavCalLock),
-            210 => Some(Permission::DavCalAcl),
-            211 => Some(Permission::DavCalQuery),
-            212 => Some(Permission::DavCalMultiGet),
-            213 => Some(Permission::DavCalFreeBusyQuery),
-            214 => Some(Permission::OAuthClientRegistration),
-            215 => Some(Permission::OAuthClientOverride),
-            216 => Some(Permission::LiveTracing),
-            217 => Some(Permission::LiveMetrics),
-            218 => Some(Permission::LiveDeliveryTest),
-            219 => Some(Permission::SysAccountGet),
-            220 => Some(Permission::SysAccountCreate),
-            221 => Some(Permission::SysAccountUpdate),
-            222 => Some(Permission::SysAccountDestroy),
-            223 => Some(Permission::SysAccountQuery),
-            224 => Some(Permission::SysAccountPasswordGet),
-            225 => Some(Permission::SysAccountPasswordUpdate),
-            226 => Some(Permission::SysAccountSettingsGet),
-            227 => Some(Permission::SysAccountSettingsUpdate),
-            228 => Some(Permission::SysAcmeProviderGet),
-            229 => Some(Permission::SysAcmeProviderCreate),
-            230 => Some(Permission::SysAcmeProviderUpdate),
-            231 => Some(Permission::SysAcmeProviderDestroy),
-            232 => Some(Permission::SysAcmeProviderQuery),
-            233 => Some(Permission::ActionReloadSettings),
-            234 => Some(Permission::ActionReloadTlsCertificates),
-            235 => Some(Permission::ActionReloadLookupStores),
-            236 => Some(Permission::ActionReloadBlockedIps),
-            237 => Some(Permission::ActionUpdateApps),
-            238 => Some(Permission::ActionTroubleshootDmarc),
-            239 => Some(Permission::ActionClassifySpam),
-            240 => Some(Permission::ActionInvalidateCaches),
-            241 => Some(Permission::ActionInvalidateNegativeCaches),
-            242 => Some(Permission::ActionPauseMtaQueue),
-            243 => Some(Permission::ActionResumeMtaQueue),
-            244 => Some(Permission::SysActionGet),
-            245 => Some(Permission::SysActionCreate),
-            246 => Some(Permission::SysActionUpdate),
-            247 => Some(Permission::SysActionDestroy),
-            248 => Some(Permission::SysActionQuery),
-            249 => Some(Permission::SysAddressBookGet),
-            250 => Some(Permission::SysAddressBookUpdate),
-            251 => Some(Permission::SysAiModelGet),
-            252 => Some(Permission::SysAiModelCreate),
-            253 => Some(Permission::SysAiModelUpdate),
-            254 => Some(Permission::SysAiModelDestroy),
-            255 => Some(Permission::SysAiModelQuery),
-            256 => Some(Permission::SysAlertGet),
-            257 => Some(Permission::SysAlertCreate),
-            258 => Some(Permission::SysAlertUpdate),
-            259 => Some(Permission::SysAlertDestroy),
-            260 => Some(Permission::SysAlertQuery),
-            261 => Some(Permission::SysAllowedIpGet),
-            262 => Some(Permission::SysAllowedIpCreate),
-            263 => Some(Permission::SysAllowedIpUpdate),
-            264 => Some(Permission::SysAllowedIpDestroy),
-            265 => Some(Permission::SysAllowedIpQuery),
-            266 => Some(Permission::SysApiKeyGet),
-            267 => Some(Permission::SysApiKeyCreate),
-            268 => Some(Permission::SysApiKeyUpdate),
-            269 => Some(Permission::SysApiKeyDestroy),
-            270 => Some(Permission::SysApiKeyQuery),
-            271 => Some(Permission::SysAppPasswordGet),
-            272 => Some(Permission::SysAppPasswordCreate),
-            273 => Some(Permission::SysAppPasswordUpdate),
-            274 => Some(Permission::SysAppPasswordDestroy),
-            275 => Some(Permission::SysAppPasswordQuery),
-            276 => Some(Permission::SysApplicationGet),
-            277 => Some(Permission::SysApplicationCreate),
-            278 => Some(Permission::SysApplicationUpdate),
-            279 => Some(Permission::SysApplicationDestroy),
-            280 => Some(Permission::SysApplicationQuery),
-            281 => Some(Permission::SysArchivedItemGet),
-            282 => Some(Permission::SysArchivedItemCreate),
-            283 => Some(Permission::SysArchivedItemUpdate),
-            284 => Some(Permission::SysArchivedItemDestroy),
-            285 => Some(Permission::SysArchivedItemQuery),
-            286 => Some(Permission::SysArfExternalReportGet),
-            287 => Some(Permission::SysArfExternalReportCreate),
-            288 => Some(Permission::SysArfExternalReportUpdate),
-            289 => Some(Permission::SysArfExternalReportDestroy),
-            290 => Some(Permission::SysArfExternalReportQuery),
-            291 => Some(Permission::SysAsnGet),
-            292 => Some(Permission::SysAsnUpdate),
-            293 => Some(Permission::SysAuthenticationGet),
-            294 => Some(Permission::SysAuthenticationUpdate),
-            295 => Some(Permission::SysBlobStoreGet),
-            296 => Some(Permission::SysBlobStoreUpdate),
-            297 => Some(Permission::SysBlockedIpGet),
-            298 => Some(Permission::SysBlockedIpCreate),
-            299 => Some(Permission::SysBlockedIpUpdate),
-            300 => Some(Permission::SysBlockedIpDestroy),
-            301 => Some(Permission::SysBlockedIpQuery),
-            302 => Some(Permission::SysBootstrapGet),
-            303 => Some(Permission::SysBootstrapUpdate),
-            304 => Some(Permission::SysCacheGet),
-            305 => Some(Permission::SysCacheUpdate),
-            306 => Some(Permission::SysCalendarGet),
-            307 => Some(Permission::SysCalendarUpdate),
-            308 => Some(Permission::SysCalendarAlarmGet),
-            309 => Some(Permission::SysCalendarAlarmUpdate),
-            310 => Some(Permission::SysCalendarSchedulingGet),
-            311 => Some(Permission::SysCalendarSchedulingUpdate),
-            312 => Some(Permission::SysCertificateGet),
-            313 => Some(Permission::SysCertificateCreate),
-            314 => Some(Permission::SysCertificateUpdate),
-            315 => Some(Permission::SysCertificateDestroy),
-            316 => Some(Permission::SysCertificateQuery),
-            317 => Some(Permission::SysClusterNodeGet),
-            318 => Some(Permission::SysClusterNodeCreate),
-            319 => Some(Permission::SysClusterNodeUpdate),
-            320 => Some(Permission::SysClusterNodeDestroy),
-            321 => Some(Permission::SysClusterNodeQuery),
-            322 => Some(Permission::SysClusterRoleGet),
-            323 => Some(Permission::SysClusterRoleCreate),
-            324 => Some(Permission::SysClusterRoleUpdate),
-            325 => Some(Permission::SysClusterRoleDestroy),
-            326 => Some(Permission::SysClusterRoleQuery),
-            327 => Some(Permission::SysCoordinatorGet),
-            328 => Some(Permission::SysCoordinatorUpdate),
-            329 => Some(Permission::SysDataRetentionGet),
-            330 => Some(Permission::SysDataRetentionUpdate),
-            331 => Some(Permission::SysDataStoreGet),
-            332 => Some(Permission::SysDataStoreUpdate),
-            333 => Some(Permission::SysDirectoryGet),
-            334 => Some(Permission::SysDirectoryCreate),
-            335 => Some(Permission::SysDirectoryUpdate),
-            336 => Some(Permission::SysDirectoryDestroy),
-            337 => Some(Permission::SysDirectoryQuery),
-            338 => Some(Permission::SysDkimReportSettingsGet),
-            339 => Some(Permission::SysDkimReportSettingsUpdate),
-            340 => Some(Permission::SysDkimSignatureGet),
-            341 => Some(Permission::SysDkimSignatureCreate),
-            342 => Some(Permission::SysDkimSignatureUpdate),
-            343 => Some(Permission::SysDkimSignatureDestroy),
-            344 => Some(Permission::SysDkimSignatureQuery),
-            345 => Some(Permission::SysDmarcExternalReportGet),
-            346 => Some(Permission::SysDmarcExternalReportCreate),
-            347 => Some(Permission::SysDmarcExternalReportUpdate),
-            348 => Some(Permission::SysDmarcExternalReportDestroy),
-            349 => Some(Permission::SysDmarcExternalReportQuery),
-            350 => Some(Permission::SysDmarcInternalReportGet),
-            351 => Some(Permission::SysDmarcInternalReportCreate),
-            352 => Some(Permission::SysDmarcInternalReportUpdate),
-            353 => Some(Permission::SysDmarcInternalReportDestroy),
-            354 => Some(Permission::SysDmarcInternalReportQuery),
-            355 => Some(Permission::SysDmarcReportSettingsGet),
-            356 => Some(Permission::SysDmarcReportSettingsUpdate),
-            357 => Some(Permission::SysDnsResolverGet),
-            358 => Some(Permission::SysDnsResolverUpdate),
-            359 => Some(Permission::SysDnsServerGet),
-            360 => Some(Permission::SysDnsServerCreate),
-            361 => Some(Permission::SysDnsServerUpdate),
-            362 => Some(Permission::SysDnsServerDestroy),
-            363 => Some(Permission::SysDnsServerQuery),
-            364 => Some(Permission::SysDomainGet),
-            365 => Some(Permission::SysDomainCreate),
-            366 => Some(Permission::SysDomainUpdate),
-            367 => Some(Permission::SysDomainDestroy),
-            368 => Some(Permission::SysDomainQuery),
-            369 => Some(Permission::SysDsnReportSettingsGet),
-            370 => Some(Permission::SysDsnReportSettingsUpdate),
-            371 => Some(Permission::SysEmailGet),
-            372 => Some(Permission::SysEmailUpdate),
-            373 => Some(Permission::SysEnterpriseGet),
-            374 => Some(Permission::SysEnterpriseUpdate),
-            375 => Some(Permission::SysEventTracingLevelGet),
-            376 => Some(Permission::SysEventTracingLevelCreate),
-            377 => Some(Permission::SysEventTracingLevelUpdate),
-            378 => Some(Permission::SysEventTracingLevelDestroy),
-            379 => Some(Permission::SysEventTracingLevelQuery),
-            380 => Some(Permission::SysFileStorageGet),
-            381 => Some(Permission::SysFileStorageUpdate),
-            382 => Some(Permission::SysHttpGet),
-            383 => Some(Permission::SysHttpUpdate),
-            384 => Some(Permission::SysHttpFormGet),
-            385 => Some(Permission::SysHttpFormUpdate),
-            386 => Some(Permission::SysHttpLookupGet),
-            387 => Some(Permission::SysHttpLookupCreate),
-            388 => Some(Permission::SysHttpLookupUpdate),
-            389 => Some(Permission::SysHttpLookupDestroy),
-            390 => Some(Permission::SysHttpLookupQuery),
-            391 => Some(Permission::SysImapGet),
-            392 => Some(Permission::SysImapUpdate),
-            393 => Some(Permission::SysInMemoryStoreGet),
-            394 => Some(Permission::SysInMemoryStoreUpdate),
-            395 => Some(Permission::SysJmapGet),
-            396 => Some(Permission::SysJmapUpdate),
-            397 => Some(Permission::SysLogGet),
-            398 => Some(Permission::SysLogCreate),
-            399 => Some(Permission::SysLogUpdate),
-            400 => Some(Permission::SysLogDestroy),
-            401 => Some(Permission::SysLogQuery),
-            402 => Some(Permission::SysMailingListGet),
-            403 => Some(Permission::SysMailingListCreate),
-            404 => Some(Permission::SysMailingListUpdate),
-            405 => Some(Permission::SysMailingListDestroy),
-            406 => Some(Permission::SysMailingListQuery),
-            407 => Some(Permission::SysMaskedEmailGet),
-            408 => Some(Permission::SysMaskedEmailCreate),
-            409 => Some(Permission::SysMaskedEmailUpdate),
-            410 => Some(Permission::SysMaskedEmailDestroy),
-            411 => Some(Permission::SysMaskedEmailQuery),
-            412 => Some(Permission::SysMemoryLookupKeyGet),
-            413 => Some(Permission::SysMemoryLookupKeyCreate),
-            414 => Some(Permission::SysMemoryLookupKeyUpdate),
-            415 => Some(Permission::SysMemoryLookupKeyDestroy),
-            416 => Some(Permission::SysMemoryLookupKeyQuery),
-            417 => Some(Permission::SysMemoryLookupKeyValueGet),
-            418 => Some(Permission::SysMemoryLookupKeyValueCreate),
-            419 => Some(Permission::SysMemoryLookupKeyValueUpdate),
-            420 => Some(Permission::SysMemoryLookupKeyValueDestroy),
-            421 => Some(Permission::SysMemoryLookupKeyValueQuery),
-            422 => Some(Permission::SysMetricGet),
-            423 => Some(Permission::SysMetricCreate),
-            424 => Some(Permission::SysMetricUpdate),
-            425 => Some(Permission::SysMetricDestroy),
-            426 => Some(Permission::SysMetricQuery),
-            427 => Some(Permission::SysMetricsGet),
-            428 => Some(Permission::SysMetricsUpdate),
-            429 => Some(Permission::SysMetricsStoreGet),
-            430 => Some(Permission::SysMetricsStoreUpdate),
-            431 => Some(Permission::SysMtaConnectionStrategyGet),
-            432 => Some(Permission::SysMtaConnectionStrategyCreate),
-            433 => Some(Permission::SysMtaConnectionStrategyUpdate),
-            434 => Some(Permission::SysMtaConnectionStrategyDestroy),
-            435 => Some(Permission::SysMtaConnectionStrategyQuery),
-            436 => Some(Permission::SysMtaDeliveryScheduleGet),
-            437 => Some(Permission::SysMtaDeliveryScheduleCreate),
-            438 => Some(Permission::SysMtaDeliveryScheduleUpdate),
-            439 => Some(Permission::SysMtaDeliveryScheduleDestroy),
-            440 => Some(Permission::SysMtaDeliveryScheduleQuery),
-            441 => Some(Permission::SysMtaExtensionsGet),
-            442 => Some(Permission::SysMtaExtensionsUpdate),
-            443 => Some(Permission::SysMtaHookGet),
-            444 => Some(Permission::SysMtaHookCreate),
-            445 => Some(Permission::SysMtaHookUpdate),
-            446 => Some(Permission::SysMtaHookDestroy),
-            447 => Some(Permission::SysMtaHookQuery),
-            448 => Some(Permission::SysMtaInboundSessionGet),
-            449 => Some(Permission::SysMtaInboundSessionUpdate),
-            450 => Some(Permission::SysMtaInboundThrottleGet),
-            451 => Some(Permission::SysMtaInboundThrottleCreate),
-            452 => Some(Permission::SysMtaInboundThrottleUpdate),
-            453 => Some(Permission::SysMtaInboundThrottleDestroy),
-            454 => Some(Permission::SysMtaInboundThrottleQuery),
-            455 => Some(Permission::SysMtaMilterGet),
-            456 => Some(Permission::SysMtaMilterCreate),
-            457 => Some(Permission::SysMtaMilterUpdate),
-            458 => Some(Permission::SysMtaMilterDestroy),
-            459 => Some(Permission::SysMtaMilterQuery),
-            460 => Some(Permission::SysMtaOutboundStrategyGet),
-            461 => Some(Permission::SysMtaOutboundStrategyUpdate),
-            462 => Some(Permission::SysMtaOutboundThrottleGet),
-            463 => Some(Permission::SysMtaOutboundThrottleCreate),
-            464 => Some(Permission::SysMtaOutboundThrottleUpdate),
-            465 => Some(Permission::SysMtaOutboundThrottleDestroy),
-            466 => Some(Permission::SysMtaOutboundThrottleQuery),
-            467 => Some(Permission::SysMtaQueueQuotaGet),
-            468 => Some(Permission::SysMtaQueueQuotaCreate),
-            469 => Some(Permission::SysMtaQueueQuotaUpdate),
-            470 => Some(Permission::SysMtaQueueQuotaDestroy),
-            471 => Some(Permission::SysMtaQueueQuotaQuery),
-            472 => Some(Permission::SysMtaRouteGet),
-            473 => Some(Permission::SysMtaRouteCreate),
-            474 => Some(Permission::SysMtaRouteUpdate),
-            475 => Some(Permission::SysMtaRouteDestroy),
-            476 => Some(Permission::SysMtaRouteQuery),
-            477 => Some(Permission::SysMtaStageAuthGet),
-            478 => Some(Permission::SysMtaStageAuthUpdate),
-            479 => Some(Permission::SysMtaStageConnectGet),
-            480 => Some(Permission::SysMtaStageConnectUpdate),
-            481 => Some(Permission::SysMtaStageDataGet),
-            482 => Some(Permission::SysMtaStageDataUpdate),
-            483 => Some(Permission::SysMtaStageEhloGet),
-            484 => Some(Permission::SysMtaStageEhloUpdate),
-            485 => Some(Permission::SysMtaStageMailGet),
-            486 => Some(Permission::SysMtaStageMailUpdate),
-            487 => Some(Permission::SysMtaStageRcptGet),
-            488 => Some(Permission::SysMtaStageRcptUpdate),
-            489 => Some(Permission::SysMtaStsGet),
-            490 => Some(Permission::SysMtaStsUpdate),
-            491 => Some(Permission::SysMtaTlsStrategyGet),
-            492 => Some(Permission::SysMtaTlsStrategyCreate),
-            493 => Some(Permission::SysMtaTlsStrategyUpdate),
-            494 => Some(Permission::SysMtaTlsStrategyDestroy),
-            495 => Some(Permission::SysMtaTlsStrategyQuery),
-            496 => Some(Permission::SysMtaVirtualQueueGet),
-            497 => Some(Permission::SysMtaVirtualQueueCreate),
-            498 => Some(Permission::SysMtaVirtualQueueUpdate),
-            499 => Some(Permission::SysMtaVirtualQueueDestroy),
-            500 => Some(Permission::SysMtaVirtualQueueQuery),
-            501 => Some(Permission::SysNetworkListenerGet),
-            502 => Some(Permission::SysNetworkListenerCreate),
-            503 => Some(Permission::SysNetworkListenerUpdate),
-            504 => Some(Permission::SysNetworkListenerDestroy),
-            505 => Some(Permission::SysNetworkListenerQuery),
-            506 => Some(Permission::SysOAuthClientGet),
-            507 => Some(Permission::SysOAuthClientCreate),
-            508 => Some(Permission::SysOAuthClientUpdate),
-            509 => Some(Permission::SysOAuthClientDestroy),
-            510 => Some(Permission::SysOAuthClientQuery),
-            511 => Some(Permission::SysOidcProviderGet),
-            512 => Some(Permission::SysOidcProviderUpdate),
-            513 => Some(Permission::SysPublicKeyGet),
-            514 => Some(Permission::SysPublicKeyCreate),
-            515 => Some(Permission::SysPublicKeyUpdate),
-            516 => Some(Permission::SysPublicKeyDestroy),
-            517 => Some(Permission::SysPublicKeyQuery),
-            518 => Some(Permission::SysQueuedMessageGet),
-            519 => Some(Permission::SysQueuedMessageCreate),
-            520 => Some(Permission::SysQueuedMessageUpdate),
-            521 => Some(Permission::SysQueuedMessageDestroy),
-            522 => Some(Permission::SysQueuedMessageQuery),
-            523 => Some(Permission::SysReportSettingsGet),
-            524 => Some(Permission::SysReportSettingsUpdate),
-            525 => Some(Permission::SysRoleGet),
-            526 => Some(Permission::SysRoleCreate),
-            527 => Some(Permission::SysRoleUpdate),
-            528 => Some(Permission::SysRoleDestroy),
-            529 => Some(Permission::SysRoleQuery),
-            530 => Some(Permission::SysSearchGet),
-            531 => Some(Permission::SysSearchUpdate),
-            532 => Some(Permission::SysSearchStoreGet),
-            533 => Some(Permission::SysSearchStoreUpdate),
-            534 => Some(Permission::SysSecurityGet),
-            535 => Some(Permission::SysSecurityUpdate),
-            536 => Some(Permission::SysSenderAuthGet),
-            537 => Some(Permission::SysSenderAuthUpdate),
-            538 => Some(Permission::SysSharingGet),
-            539 => Some(Permission::SysSharingUpdate),
-            540 => Some(Permission::SysSieveSystemInterpreterGet),
-            541 => Some(Permission::SysSieveSystemInterpreterUpdate),
-            542 => Some(Permission::SysSieveSystemScriptGet),
-            543 => Some(Permission::SysSieveSystemScriptCreate),
-            544 => Some(Permission::SysSieveSystemScriptUpdate),
-            545 => Some(Permission::SysSieveSystemScriptDestroy),
-            546 => Some(Permission::SysSieveSystemScriptQuery),
-            547 => Some(Permission::SysSieveUserInterpreterGet),
-            548 => Some(Permission::SysSieveUserInterpreterUpdate),
-            549 => Some(Permission::SysSieveUserScriptGet),
-            550 => Some(Permission::SysSieveUserScriptCreate),
-            551 => Some(Permission::SysSieveUserScriptUpdate),
-            552 => Some(Permission::SysSieveUserScriptDestroy),
-            553 => Some(Permission::SysSieveUserScriptQuery),
-            554 => Some(Permission::SysSpamClassifierGet),
-            555 => Some(Permission::SysSpamClassifierUpdate),
-            556 => Some(Permission::SysSpamDnsblServerGet),
-            557 => Some(Permission::SysSpamDnsblServerCreate),
-            558 => Some(Permission::SysSpamDnsblServerUpdate),
-            559 => Some(Permission::SysSpamDnsblServerDestroy),
-            560 => Some(Permission::SysSpamDnsblServerQuery),
-            561 => Some(Permission::SysSpamDnsblSettingsGet),
-            562 => Some(Permission::SysSpamDnsblSettingsUpdate),
-            563 => Some(Permission::SysSpamFileExtensionGet),
-            564 => Some(Permission::SysSpamFileExtensionCreate),
-            565 => Some(Permission::SysSpamFileExtensionUpdate),
-            566 => Some(Permission::SysSpamFileExtensionDestroy),
-            567 => Some(Permission::SysSpamFileExtensionQuery),
-            568 => Some(Permission::SysSpamLlmGet),
-            569 => Some(Permission::SysSpamLlmUpdate),
-            570 => Some(Permission::SysSpamPyzorGet),
-            571 => Some(Permission::SysSpamPyzorUpdate),
-            572 => Some(Permission::SysSpamRuleGet),
-            573 => Some(Permission::SysSpamRuleCreate),
-            574 => Some(Permission::SysSpamRuleUpdate),
-            575 => Some(Permission::SysSpamRuleDestroy),
-            576 => Some(Permission::SysSpamRuleQuery),
-            577 => Some(Permission::SysSpamSettingsGet),
-            578 => Some(Permission::SysSpamSettingsUpdate),
-            579 => Some(Permission::SysSpamTagGet),
-            580 => Some(Permission::SysSpamTagCreate),
-            581 => Some(Permission::SysSpamTagUpdate),
-            582 => Some(Permission::SysSpamTagDestroy),
-            583 => Some(Permission::SysSpamTagQuery),
-            584 => Some(Permission::SysSpamTrainingSampleGet),
-            585 => Some(Permission::SysSpamTrainingSampleCreate),
-            586 => Some(Permission::SysSpamTrainingSampleUpdate),
-            587 => Some(Permission::SysSpamTrainingSampleDestroy),
-            588 => Some(Permission::SysSpamTrainingSampleQuery),
-            589 => Some(Permission::SysSpfReportSettingsGet),
-            590 => Some(Permission::SysSpfReportSettingsUpdate),
-            591 => Some(Permission::SysStoreLookupGet),
-            592 => Some(Permission::SysStoreLookupCreate),
-            593 => Some(Permission::SysStoreLookupUpdate),
-            594 => Some(Permission::SysStoreLookupDestroy),
-            595 => Some(Permission::SysStoreLookupQuery),
-            596 => Some(Permission::SysSystemSettingsGet),
-            597 => Some(Permission::SysSystemSettingsUpdate),
-            598 => Some(Permission::TaskIndexDocument),
-            599 => Some(Permission::TaskUnindexDocument),
-            600 => Some(Permission::TaskIndexTrace),
-            601 => Some(Permission::TaskCalendarAlarmEmail),
-            602 => Some(Permission::TaskCalendarAlarmNotification),
-            603 => Some(Permission::TaskCalendarItipMessage),
-            604 => Some(Permission::TaskMergeThreads),
-            605 => Some(Permission::TaskDmarcReport),
-            606 => Some(Permission::TaskTlsReport),
-            607 => Some(Permission::TaskRestoreArchivedItem),
-            608 => Some(Permission::TaskDestroyAccount),
-            609 => Some(Permission::TaskAccountMaintenance),
-            610 => Some(Permission::TaskTenantMaintenance),
-            611 => Some(Permission::TaskStoreMaintenance),
-            612 => Some(Permission::TaskSpamFilterMaintenance),
-            613 => Some(Permission::TaskAcmeRenewal),
-            614 => Some(Permission::TaskDkimManagement),
-            615 => Some(Permission::TaskDnsManagement),
-            616 => Some(Permission::SysTaskGet),
-            617 => Some(Permission::SysTaskCreate),
-            618 => Some(Permission::SysTaskUpdate),
-            619 => Some(Permission::SysTaskDestroy),
-            620 => Some(Permission::SysTaskQuery),
-            621 => Some(Permission::SysTaskManagerGet),
-            622 => Some(Permission::SysTaskManagerUpdate),
-            623 => Some(Permission::SysTenantGet),
-            624 => Some(Permission::SysTenantCreate),
-            625 => Some(Permission::SysTenantUpdate),
-            626 => Some(Permission::SysTenantDestroy),
-            627 => Some(Permission::SysTenantQuery),
-            628 => Some(Permission::SysTlsExternalReportGet),
-            629 => Some(Permission::SysTlsExternalReportCreate),
-            630 => Some(Permission::SysTlsExternalReportUpdate),
-            631 => Some(Permission::SysTlsExternalReportDestroy),
-            632 => Some(Permission::SysTlsExternalReportQuery),
-            633 => Some(Permission::SysTlsInternalReportGet),
-            634 => Some(Permission::SysTlsInternalReportCreate),
-            635 => Some(Permission::SysTlsInternalReportUpdate),
-            636 => Some(Permission::SysTlsInternalReportDestroy),
-            637 => Some(Permission::SysTlsInternalReportQuery),
-            638 => Some(Permission::SysTlsReportSettingsGet),
-            639 => Some(Permission::SysTlsReportSettingsUpdate),
-            640 => Some(Permission::SysTraceGet),
-            641 => Some(Permission::SysTraceCreate),
-            642 => Some(Permission::SysTraceUpdate),
-            643 => Some(Permission::SysTraceDestroy),
-            644 => Some(Permission::SysTraceQuery),
-            645 => Some(Permission::SysTracerGet),
-            646 => Some(Permission::SysTracerCreate),
-            647 => Some(Permission::SysTracerUpdate),
-            648 => Some(Permission::SysTracerDestroy),
-            649 => Some(Permission::SysTracerQuery),
-            650 => Some(Permission::SysTracingStoreGet),
-            651 => Some(Permission::SysTracingStoreUpdate),
-            652 => Some(Permission::SysWebDavGet),
-            653 => Some(Permission::SysWebDavUpdate),
-            654 => Some(Permission::SysWebHookGet),
-            655 => Some(Permission::SysWebHookCreate),
-            656 => Some(Permission::SysWebHookUpdate),
-            657 => Some(Permission::SysWebHookDestroy),
-            658 => Some(Permission::SysWebHookQuery),
+            63 => Some(Permission::JmapQuotaGet),
+            64 => Some(Permission::JmapQuotaChanges),
+            65 => Some(Permission::JmapQuotaQuery),
+            66 => Some(Permission::JmapQuotaQueryChanges),
+            67 => Some(Permission::JmapBlobGet),
+            68 => Some(Permission::JmapBlobCopy),
+            69 => Some(Permission::JmapBlobLookup),
+            70 => Some(Permission::JmapBlobUpload),
+            71 => Some(Permission::JmapAddressBookGet),
+            72 => Some(Permission::JmapAddressBookChanges),
+            73 => Some(Permission::JmapAddressBookCreate),
+            74 => Some(Permission::JmapAddressBookUpdate),
+            75 => Some(Permission::JmapAddressBookDestroy),
+            76 => Some(Permission::JmapContactCardGet),
+            77 => Some(Permission::JmapContactCardChanges),
+            78 => Some(Permission::JmapContactCardQuery),
+            79 => Some(Permission::JmapContactCardQueryChanges),
+            80 => Some(Permission::JmapContactCardCreate),
+            81 => Some(Permission::JmapContactCardUpdate),
+            82 => Some(Permission::JmapContactCardDestroy),
+            83 => Some(Permission::JmapContactCardCopy),
+            84 => Some(Permission::JmapContactCardParse),
+            85 => Some(Permission::JmapFileNodeGet),
+            86 => Some(Permission::JmapFileNodeChanges),
+            87 => Some(Permission::JmapFileNodeQuery),
+            88 => Some(Permission::JmapFileNodeQueryChanges),
+            89 => Some(Permission::JmapFileNodeCreate),
+            90 => Some(Permission::JmapFileNodeUpdate),
+            91 => Some(Permission::JmapFileNodeDestroy),
+            92 => Some(Permission::JmapFileNodeCopy),
+            93 => Some(Permission::JmapShareNotificationGet),
+            94 => Some(Permission::JmapShareNotificationChanges),
+            95 => Some(Permission::JmapShareNotificationQuery),
+            96 => Some(Permission::JmapShareNotificationQueryChanges),
+            97 => Some(Permission::JmapShareNotificationCreate),
+            98 => Some(Permission::JmapShareNotificationUpdate),
+            99 => Some(Permission::JmapShareNotificationDestroy),
+            100 => Some(Permission::JmapCalendarGet),
+            101 => Some(Permission::JmapCalendarChanges),
+            102 => Some(Permission::JmapCalendarCreate),
+            103 => Some(Permission::JmapCalendarUpdate),
+            104 => Some(Permission::JmapCalendarDestroy),
+            105 => Some(Permission::JmapCalendarEventGet),
+            106 => Some(Permission::JmapCalendarEventChanges),
+            107 => Some(Permission::JmapCalendarEventQuery),
+            108 => Some(Permission::JmapCalendarEventQueryChanges),
+            109 => Some(Permission::JmapCalendarEventCreate),
+            110 => Some(Permission::JmapCalendarEventUpdate),
+            111 => Some(Permission::JmapCalendarEventDestroy),
+            112 => Some(Permission::JmapCalendarEventCopy),
+            113 => Some(Permission::JmapCalendarEventParse),
+            114 => Some(Permission::JmapCalendarEventNotificationGet),
+            115 => Some(Permission::JmapCalendarEventNotificationChanges),
+            116 => Some(Permission::JmapCalendarEventNotificationQuery),
+            117 => Some(Permission::JmapCalendarEventNotificationQueryChanges),
+            118 => Some(Permission::JmapCalendarEventNotificationCreate),
+            119 => Some(Permission::JmapCalendarEventNotificationUpdate),
+            120 => Some(Permission::JmapCalendarEventNotificationDestroy),
+            121 => Some(Permission::JmapParticipantIdentityGet),
+            122 => Some(Permission::JmapParticipantIdentityChanges),
+            123 => Some(Permission::JmapParticipantIdentityCreate),
+            124 => Some(Permission::JmapParticipantIdentityUpdate),
+            125 => Some(Permission::JmapParticipantIdentityDestroy),
+            126 => Some(Permission::JmapCoreEcho),
+            127 => Some(Permission::JmapMetadataGet),
+            128 => Some(Permission::JmapMetadataSet),
+            129 => Some(Permission::JmapMetadataPrivate),
+            130 => Some(Permission::ImapAuthenticate),
+            131 => Some(Permission::ImapAclGet),
+            132 => Some(Permission::ImapAclSet),
+            133 => Some(Permission::ImapMyRights),
+            134 => Some(Permission::ImapListRights),
+            135 => Some(Permission::ImapAppend),
+            136 => Some(Permission::ImapCapability),
+            137 => Some(Permission::ImapId),
+            138 => Some(Permission::ImapCopy),
+            139 => Some(Permission::ImapMove),
+            140 => Some(Permission::ImapCreate),
+            141 => Some(Permission::ImapDelete),
+            142 => Some(Permission::ImapEnable),
+            143 => Some(Permission::ImapExpunge),
+            144 => Some(Permission::ImapFetch),
+            145 => Some(Permission::ImapIdle),
+            146 => Some(Permission::ImapList),
+            147 => Some(Permission::ImapLsub),
+            148 => Some(Permission::ImapNamespace),
+            149 => Some(Permission::ImapRename),
+            150 => Some(Permission::ImapSearch),
+            151 => Some(Permission::ImapSort),
+            152 => Some(Permission::ImapSelect),
+            153 => Some(Permission::ImapExamine),
+            154 => Some(Permission::ImapStatus),
+            155 => Some(Permission::ImapStore),
+            156 => Some(Permission::ImapSubscribe),
+            157 => Some(Permission::ImapThread),
+            158 => Some(Permission::ImapMetadataGet),
+            159 => Some(Permission::ImapMetadataSet),
+            160 => Some(Permission::ImapMetadataPrivate),
+            161 => Some(Permission::Pop3Authenticate),
+            162 => Some(Permission::Pop3List),
+            163 => Some(Permission::Pop3Uidl),
+            164 => Some(Permission::Pop3Stat),
+            165 => Some(Permission::Pop3Retr),
+            166 => Some(Permission::Pop3Dele),
+            167 => Some(Permission::SieveAuthenticate),
+            168 => Some(Permission::SieveListScripts),
+            169 => Some(Permission::SieveSetActive),
+            170 => Some(Permission::SieveGetScript),
+            171 => Some(Permission::SievePutScript),
+            172 => Some(Permission::SieveDeleteScript),
+            173 => Some(Permission::SieveRenameScript),
+            174 => Some(Permission::SieveCheckScript),
+            175 => Some(Permission::SieveHaveSpace),
+            176 => Some(Permission::DavSyncCollection),
+            177 => Some(Permission::DavExpandProperty),
+            178 => Some(Permission::DavPrincipalAcl),
+            179 => Some(Permission::DavPrincipalList),
+            180 => Some(Permission::DavPrincipalMatch),
+            181 => Some(Permission::DavPrincipalSearch),
+            182 => Some(Permission::DavPrincipalSearchPropSet),
+            183 => Some(Permission::DavFilePropFind),
+            184 => Some(Permission::DavFilePropPatch),
+            185 => Some(Permission::DavFileGet),
+            186 => Some(Permission::DavFileMkCol),
+            187 => Some(Permission::DavFileDelete),
+            188 => Some(Permission::DavFilePut),
+            189 => Some(Permission::DavFileCopy),
+            190 => Some(Permission::DavFileMove),
+            191 => Some(Permission::DavFileLock),
+            192 => Some(Permission::DavFileAcl),
+            193 => Some(Permission::DavCardPropFind),
+            194 => Some(Permission::DavCardPropPatch),
+            195 => Some(Permission::DavCardGet),
+            196 => Some(Permission::DavCardMkCol),
+            197 => Some(Permission::DavCardDelete),
+            198 => Some(Permission::DavCardPut),
+            199 => Some(Permission::DavCardCopy),
+            200 => Some(Permission::DavCardMove),
+            201 => Some(Permission::DavCardLock),
+            202 => Some(Permission::DavCardAcl),
+            203 => Some(Permission::DavCardQuery),
+            204 => Some(Permission::DavCardMultiGet),
+            205 => Some(Permission::DavCalPropFind),
+            206 => Some(Permission::DavCalPropPatch),
+            207 => Some(Permission::DavCalGet),
+            208 => Some(Permission::DavCalMkCol),
+            209 => Some(Permission::DavCalDelete),
+            210 => Some(Permission::DavCalPut),
+            211 => Some(Permission::DavCalCopy),
+            212 => Some(Permission::DavCalMove),
+            213 => Some(Permission::DavCalLock),
+            214 => Some(Permission::DavCalAcl),
+            215 => Some(Permission::DavCalQuery),
+            216 => Some(Permission::DavCalMultiGet),
+            217 => Some(Permission::DavCalFreeBusyQuery),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            218 => Some(Permission::LiveTracing),
+            #[cfg(feature = "enterprise")]
+            219 => Some(Permission::LiveMetrics),
+            // SPDX-SnippetEnd
+            220 => Some(Permission::LiveDeliveryTest),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            221 => Some(Permission::ScimAccess),
+            // SPDX-SnippetEnd
+            222 => Some(Permission::SysAccountGet),
+            223 => Some(Permission::SysAccountCreate),
+            224 => Some(Permission::SysAccountUpdate),
+            225 => Some(Permission::SysAccountDestroy),
+            226 => Some(Permission::SysAccountQuery),
+            227 => Some(Permission::SysAccountPasswordGet),
+            228 => Some(Permission::SysAccountPasswordUpdate),
+            229 => Some(Permission::SysAccountSettingsGet),
+            230 => Some(Permission::SysAccountSettingsUpdate),
+            231 => Some(Permission::SysAcmeProviderGet),
+            232 => Some(Permission::SysAcmeProviderCreate),
+            233 => Some(Permission::SysAcmeProviderUpdate),
+            234 => Some(Permission::SysAcmeProviderDestroy),
+            235 => Some(Permission::SysAcmeProviderQuery),
+            236 => Some(Permission::ActionReloadSettings),
+            237 => Some(Permission::ActionReloadTlsCertificates),
+            238 => Some(Permission::ActionReloadLookupStores),
+            239 => Some(Permission::ActionReloadBlockedIps),
+            240 => Some(Permission::ActionUpdateApps),
+            241 => Some(Permission::ActionTroubleshootDmarc),
+            242 => Some(Permission::ActionClassifySpam),
+            243 => Some(Permission::ActionInvalidateCaches),
+            244 => Some(Permission::ActionInvalidateNegativeCaches),
+            245 => Some(Permission::ActionPauseMtaQueue),
+            246 => Some(Permission::ActionResumeMtaQueue),
+            247 => Some(Permission::SysActionCreate),
+            248 => Some(Permission::SysAddressBookGet),
+            249 => Some(Permission::SysAddressBookUpdate),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            250 => Some(Permission::SysAiModelGet),
+            #[cfg(feature = "enterprise")]
+            251 => Some(Permission::SysAiModelCreate),
+            #[cfg(feature = "enterprise")]
+            252 => Some(Permission::SysAiModelUpdate),
+            #[cfg(feature = "enterprise")]
+            253 => Some(Permission::SysAiModelDestroy),
+            #[cfg(feature = "enterprise")]
+            254 => Some(Permission::SysAiModelQuery),
+            #[cfg(feature = "enterprise")]
+            255 => Some(Permission::SysAlertGet),
+            #[cfg(feature = "enterprise")]
+            256 => Some(Permission::SysAlertCreate),
+            #[cfg(feature = "enterprise")]
+            257 => Some(Permission::SysAlertUpdate),
+            #[cfg(feature = "enterprise")]
+            258 => Some(Permission::SysAlertDestroy),
+            #[cfg(feature = "enterprise")]
+            259 => Some(Permission::SysAlertQuery),
+            // SPDX-SnippetEnd
+            260 => Some(Permission::SysAllowedIpGet),
+            261 => Some(Permission::SysAllowedIpCreate),
+            262 => Some(Permission::SysAllowedIpUpdate),
+            263 => Some(Permission::SysAllowedIpDestroy),
+            264 => Some(Permission::SysAllowedIpQuery),
+            265 => Some(Permission::SysApiKeyGet),
+            266 => Some(Permission::SysApiKeyCreate),
+            267 => Some(Permission::SysApiKeyUpdate),
+            268 => Some(Permission::SysApiKeyDestroy),
+            269 => Some(Permission::SysApiKeyQuery),
+            270 => Some(Permission::SysAppPasswordGet),
+            271 => Some(Permission::SysAppPasswordCreate),
+            272 => Some(Permission::SysAppPasswordUpdate),
+            273 => Some(Permission::SysAppPasswordDestroy),
+            274 => Some(Permission::SysAppPasswordQuery),
+            275 => Some(Permission::SysApplicationGet),
+            276 => Some(Permission::SysApplicationCreate),
+            277 => Some(Permission::SysApplicationUpdate),
+            278 => Some(Permission::SysApplicationDestroy),
+            279 => Some(Permission::SysApplicationQuery),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            280 => Some(Permission::SysArchivedItemGet),
+            #[cfg(feature = "enterprise")]
+            281 => Some(Permission::SysArchivedItemUpdate),
+            #[cfg(feature = "enterprise")]
+            282 => Some(Permission::SysArchivedItemDestroy),
+            #[cfg(feature = "enterprise")]
+            283 => Some(Permission::SysArchivedItemQuery),
+            // SPDX-SnippetEnd
+            284 => Some(Permission::SysArfExternalReportGet),
+            285 => Some(Permission::SysArfExternalReportDestroy),
+            286 => Some(Permission::SysArfExternalReportQuery),
+            287 => Some(Permission::SysAsnGet),
+            288 => Some(Permission::SysAsnUpdate),
+            289 => Some(Permission::SysAuthenticationGet),
+            290 => Some(Permission::SysAuthenticationUpdate),
+            291 => Some(Permission::SysBlobStoreGet),
+            292 => Some(Permission::SysBlobStoreUpdate),
+            293 => Some(Permission::SysBlockedIpGet),
+            294 => Some(Permission::SysBlockedIpCreate),
+            295 => Some(Permission::SysBlockedIpUpdate),
+            296 => Some(Permission::SysBlockedIpDestroy),
+            297 => Some(Permission::SysBlockedIpQuery),
+            667 => Some(Permission::SysBlockedSenderGet),
+            668 => Some(Permission::SysBlockedSenderCreate),
+            669 => Some(Permission::SysBlockedSenderDestroy),
+            670 => Some(Permission::SysBlockedSenderQuery),
+            695 => Some(Permission::SysBookingGet),
+            696 => Some(Permission::SysBookingCreate),
+            697 => Some(Permission::SysBookingUpdate),
+            698 => Some(Permission::SysBookingDestroy),
+            699 => Some(Permission::SysBookingQuery),
+            700 => Some(Permission::SysBookingPageGet),
+            701 => Some(Permission::SysBookingPageCreate),
+            702 => Some(Permission::SysBookingPageUpdate),
+            703 => Some(Permission::SysBookingPageDestroy),
+            704 => Some(Permission::SysBookingPageQuery),
+            705 => Some(Permission::SysBookingProfileGet),
+            706 => Some(Permission::SysBookingProfileUpdate),
+            730 => Some(Permission::SysBookingSlotGet),
+            731 => Some(Permission::SysBookingSlotQuery),
+            298 => Some(Permission::SysBootstrapGet),
+            299 => Some(Permission::SysBootstrapUpdate),
+            684 => Some(Permission::SysBrandingGet),
+            685 => Some(Permission::SysBrandingUpdate),
+            300 => Some(Permission::SysCacheGet),
+            301 => Some(Permission::SysCacheUpdate),
+            302 => Some(Permission::SysCalendarGet),
+            303 => Some(Permission::SysCalendarUpdate),
+            304 => Some(Permission::SysCalendarAlarmGet),
+            305 => Some(Permission::SysCalendarAlarmUpdate),
+            733 => Some(Permission::SysCalendarLinkGet),
+            734 => Some(Permission::SysCalendarLinkCreate),
+            735 => Some(Permission::SysCalendarLinkUpdate),
+            736 => Some(Permission::SysCalendarLinkDestroy),
+            737 => Some(Permission::SysCalendarLinkQuery),
+            306 => Some(Permission::SysCalendarSchedulingGet),
+            307 => Some(Permission::SysCalendarSchedulingUpdate),
+            671 => Some(Permission::SysCalendarSettingsGet),
+            672 => Some(Permission::SysCalendarSettingsUpdate),
+            308 => Some(Permission::SysCertificateGet),
+            309 => Some(Permission::SysCertificateCreate),
+            310 => Some(Permission::SysCertificateUpdate),
+            311 => Some(Permission::SysCertificateDestroy),
+            312 => Some(Permission::SysCertificateQuery),
+            313 => Some(Permission::SysClusterNodeGet),
+            314 => Some(Permission::SysClusterNodeQuery),
+            315 => Some(Permission::SysClusterRoleGet),
+            316 => Some(Permission::SysClusterRoleCreate),
+            317 => Some(Permission::SysClusterRoleUpdate),
+            318 => Some(Permission::SysClusterRoleDestroy),
+            319 => Some(Permission::SysClusterRoleQuery),
+            320 => Some(Permission::SysCoordinatorGet),
+            321 => Some(Permission::SysCoordinatorUpdate),
+            322 => Some(Permission::SysDataRetentionGet),
+            323 => Some(Permission::SysDataRetentionUpdate),
+            324 => Some(Permission::SysDataStoreGet),
+            325 => Some(Permission::SysDataStoreUpdate),
+            326 => Some(Permission::SysDirectoryGet),
+            327 => Some(Permission::SysDirectoryCreate),
+            328 => Some(Permission::SysDirectoryUpdate),
+            329 => Some(Permission::SysDirectoryDestroy),
+            330 => Some(Permission::SysDirectoryQuery),
+            331 => Some(Permission::SysDkimReportSettingsGet),
+            332 => Some(Permission::SysDkimReportSettingsUpdate),
+            333 => Some(Permission::SysDkimSignatureGet),
+            334 => Some(Permission::SysDkimSignatureCreate),
+            335 => Some(Permission::SysDkimSignatureUpdate),
+            336 => Some(Permission::SysDkimSignatureDestroy),
+            337 => Some(Permission::SysDkimSignatureQuery),
+            338 => Some(Permission::SysDmarcExternalReportGet),
+            339 => Some(Permission::SysDmarcExternalReportDestroy),
+            340 => Some(Permission::SysDmarcExternalReportQuery),
+            341 => Some(Permission::SysDmarcInternalReportGet),
+            342 => Some(Permission::SysDmarcInternalReportUpdate),
+            343 => Some(Permission::SysDmarcInternalReportDestroy),
+            344 => Some(Permission::SysDmarcInternalReportQuery),
+            345 => Some(Permission::SysDmarcReportSettingsGet),
+            346 => Some(Permission::SysDmarcReportSettingsUpdate),
+            347 => Some(Permission::SysDnsResolverGet),
+            348 => Some(Permission::SysDnsResolverUpdate),
+            349 => Some(Permission::SysDnsServerGet),
+            350 => Some(Permission::SysDnsServerCreate),
+            351 => Some(Permission::SysDnsServerUpdate),
+            352 => Some(Permission::SysDnsServerDestroy),
+            353 => Some(Permission::SysDnsServerQuery),
+            354 => Some(Permission::SysDomainGet),
+            355 => Some(Permission::SysDomainCreate),
+            356 => Some(Permission::SysDomainUpdate),
+            357 => Some(Permission::SysDomainDestroy),
+            358 => Some(Permission::SysDomainQuery),
+            359 => Some(Permission::SysDsnReportSettingsGet),
+            360 => Some(Permission::SysDsnReportSettingsUpdate),
+            361 => Some(Permission::SysEmailGet),
+            362 => Some(Permission::SysEmailUpdate),
+            643 => Some(Permission::SysEncryptionGet),
+            644 => Some(Permission::SysEncryptionUpdate),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            363 => Some(Permission::SysEnterpriseGet),
+            #[cfg(feature = "enterprise")]
+            364 => Some(Permission::SysEnterpriseUpdate),
+            // SPDX-SnippetEnd
+            365 => Some(Permission::SysEventTracingLevelGet),
+            366 => Some(Permission::SysEventTracingLevelCreate),
+            367 => Some(Permission::SysEventTracingLevelUpdate),
+            368 => Some(Permission::SysEventTracingLevelDestroy),
+            369 => Some(Permission::SysEventTracingLevelQuery),
+            673 => Some(Permission::SysExchangeGet),
+            674 => Some(Permission::SysExchangeUpdate),
+            645 => Some(Permission::SysExternalPublicKeyGet),
+            646 => Some(Permission::SysExternalPublicKeyCreate),
+            647 => Some(Permission::SysExternalPublicKeyUpdate),
+            648 => Some(Permission::SysExternalPublicKeyDestroy),
+            649 => Some(Permission::SysExternalPublicKeyQuery),
+            370 => Some(Permission::SysFileStorageGet),
+            371 => Some(Permission::SysFileStorageUpdate),
+            372 => Some(Permission::SysHttpGet),
+            373 => Some(Permission::SysHttpUpdate),
+            374 => Some(Permission::SysHttpFormGet),
+            375 => Some(Permission::SysHttpFormUpdate),
+            376 => Some(Permission::SysHttpLookupGet),
+            377 => Some(Permission::SysHttpLookupCreate),
+            378 => Some(Permission::SysHttpLookupUpdate),
+            379 => Some(Permission::SysHttpLookupDestroy),
+            380 => Some(Permission::SysHttpLookupQuery),
+            381 => Some(Permission::SysImapGet),
+            382 => Some(Permission::SysImapUpdate),
+            383 => Some(Permission::SysInMemoryStoreGet),
+            384 => Some(Permission::SysInMemoryStoreUpdate),
+            385 => Some(Permission::SysIndexQueueStatusGet),
+            386 => Some(Permission::SysIndexQueueStatusUpdate),
+            387 => Some(Permission::SysIndexQueueStatusQuery),
+            388 => Some(Permission::SysJmapGet),
+            389 => Some(Permission::SysJmapUpdate),
+            390 => Some(Permission::SysLogGet),
+            391 => Some(Permission::SysLogQuery),
+            675 => Some(Permission::SysMailRuleGet),
+            676 => Some(Permission::SysMailRuleCreate),
+            677 => Some(Permission::SysMailRuleUpdate),
+            678 => Some(Permission::SysMailRuleDestroy),
+            679 => Some(Permission::SysMailRuleQuery),
+            392 => Some(Permission::SysMailingListGet),
+            393 => Some(Permission::SysMailingListCreate),
+            394 => Some(Permission::SysMailingListUpdate),
+            395 => Some(Permission::SysMailingListDestroy),
+            396 => Some(Permission::SysMailingListQuery),
+            397 => Some(Permission::SysMaskedEmailGet),
+            398 => Some(Permission::SysMaskedEmailCreate),
+            399 => Some(Permission::SysMaskedEmailUpdate),
+            400 => Some(Permission::SysMaskedEmailDestroy),
+            401 => Some(Permission::SysMaskedEmailQuery),
+            402 => Some(Permission::SysMemoryLookupKeyGet),
+            403 => Some(Permission::SysMemoryLookupKeyCreate),
+            404 => Some(Permission::SysMemoryLookupKeyUpdate),
+            405 => Some(Permission::SysMemoryLookupKeyDestroy),
+            406 => Some(Permission::SysMemoryLookupKeyQuery),
+            407 => Some(Permission::SysMemoryLookupKeyValueGet),
+            408 => Some(Permission::SysMemoryLookupKeyValueCreate),
+            409 => Some(Permission::SysMemoryLookupKeyValueUpdate),
+            410 => Some(Permission::SysMemoryLookupKeyValueDestroy),
+            411 => Some(Permission::SysMemoryLookupKeyValueQuery),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            686 => Some(Permission::SysMessagingGatewayGet),
+            #[cfg(feature = "enterprise")]
+            687 => Some(Permission::SysMessagingGatewayCreate),
+            #[cfg(feature = "enterprise")]
+            688 => Some(Permission::SysMessagingGatewayUpdate),
+            #[cfg(feature = "enterprise")]
+            689 => Some(Permission::SysMessagingGatewayDestroy),
+            #[cfg(feature = "enterprise")]
+            690 => Some(Permission::SysMessagingGatewayQuery),
+            // SPDX-SnippetEnd
+            412 => Some(Permission::SysMetadataGet),
+            413 => Some(Permission::SysMetadataUpdate),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            414 => Some(Permission::SysMetricGet),
+            #[cfg(feature = "enterprise")]
+            415 => Some(Permission::SysMetricQuery),
+            // SPDX-SnippetEnd
+            416 => Some(Permission::SysMetricsGet),
+            417 => Some(Permission::SysMetricsUpdate),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            418 => Some(Permission::SysMetricsStoreGet),
+            #[cfg(feature = "enterprise")]
+            419 => Some(Permission::SysMetricsStoreUpdate),
+            // SPDX-SnippetEnd
+            420 => Some(Permission::SysMtaConnectionStrategyGet),
+            421 => Some(Permission::SysMtaConnectionStrategyCreate),
+            422 => Some(Permission::SysMtaConnectionStrategyUpdate),
+            423 => Some(Permission::SysMtaConnectionStrategyDestroy),
+            424 => Some(Permission::SysMtaConnectionStrategyQuery),
+            425 => Some(Permission::SysMtaDeliveryScheduleGet),
+            426 => Some(Permission::SysMtaDeliveryScheduleCreate),
+            427 => Some(Permission::SysMtaDeliveryScheduleUpdate),
+            428 => Some(Permission::SysMtaDeliveryScheduleDestroy),
+            429 => Some(Permission::SysMtaDeliveryScheduleQuery),
+            430 => Some(Permission::SysMtaExtensionsGet),
+            431 => Some(Permission::SysMtaExtensionsUpdate),
+            432 => Some(Permission::SysMtaHookGet),
+            433 => Some(Permission::SysMtaHookCreate),
+            434 => Some(Permission::SysMtaHookUpdate),
+            435 => Some(Permission::SysMtaHookDestroy),
+            436 => Some(Permission::SysMtaHookQuery),
+            437 => Some(Permission::SysMtaInboundSessionGet),
+            438 => Some(Permission::SysMtaInboundSessionUpdate),
+            439 => Some(Permission::SysMtaInboundThrottleGet),
+            440 => Some(Permission::SysMtaInboundThrottleCreate),
+            441 => Some(Permission::SysMtaInboundThrottleUpdate),
+            442 => Some(Permission::SysMtaInboundThrottleDestroy),
+            443 => Some(Permission::SysMtaInboundThrottleQuery),
+            444 => Some(Permission::SysMtaMilterGet),
+            445 => Some(Permission::SysMtaMilterCreate),
+            446 => Some(Permission::SysMtaMilterUpdate),
+            447 => Some(Permission::SysMtaMilterDestroy),
+            448 => Some(Permission::SysMtaMilterQuery),
+            449 => Some(Permission::SysMtaOutboundStrategyGet),
+            450 => Some(Permission::SysMtaOutboundStrategyUpdate),
+            451 => Some(Permission::SysMtaOutboundThrottleGet),
+            452 => Some(Permission::SysMtaOutboundThrottleCreate),
+            453 => Some(Permission::SysMtaOutboundThrottleUpdate),
+            454 => Some(Permission::SysMtaOutboundThrottleDestroy),
+            455 => Some(Permission::SysMtaOutboundThrottleQuery),
+            456 => Some(Permission::SysMtaQueueQuotaGet),
+            457 => Some(Permission::SysMtaQueueQuotaCreate),
+            458 => Some(Permission::SysMtaQueueQuotaUpdate),
+            459 => Some(Permission::SysMtaQueueQuotaDestroy),
+            460 => Some(Permission::SysMtaQueueQuotaQuery),
+            461 => Some(Permission::SysMtaRouteGet),
+            462 => Some(Permission::SysMtaRouteCreate),
+            463 => Some(Permission::SysMtaRouteUpdate),
+            464 => Some(Permission::SysMtaRouteDestroy),
+            465 => Some(Permission::SysMtaRouteQuery),
+            466 => Some(Permission::SysMtaStageAuthGet),
+            467 => Some(Permission::SysMtaStageAuthUpdate),
+            468 => Some(Permission::SysMtaStageConnectGet),
+            469 => Some(Permission::SysMtaStageConnectUpdate),
+            470 => Some(Permission::SysMtaStageDataGet),
+            471 => Some(Permission::SysMtaStageDataUpdate),
+            472 => Some(Permission::SysMtaStageEhloGet),
+            473 => Some(Permission::SysMtaStageEhloUpdate),
+            474 => Some(Permission::SysMtaStageMailGet),
+            475 => Some(Permission::SysMtaStageMailUpdate),
+            476 => Some(Permission::SysMtaStageRcptGet),
+            477 => Some(Permission::SysMtaStageRcptUpdate),
+            478 => Some(Permission::SysMtaStsGet),
+            479 => Some(Permission::SysMtaStsUpdate),
+            480 => Some(Permission::SysMtaTlsStrategyGet),
+            481 => Some(Permission::SysMtaTlsStrategyCreate),
+            482 => Some(Permission::SysMtaTlsStrategyUpdate),
+            483 => Some(Permission::SysMtaTlsStrategyDestroy),
+            484 => Some(Permission::SysMtaTlsStrategyQuery),
+            485 => Some(Permission::SysMtaVirtualQueueGet),
+            486 => Some(Permission::SysMtaVirtualQueueCreate),
+            487 => Some(Permission::SysMtaVirtualQueueUpdate),
+            488 => Some(Permission::SysMtaVirtualQueueDestroy),
+            489 => Some(Permission::SysMtaVirtualQueueQuery),
+            490 => Some(Permission::SysNetworkListenerGet),
+            491 => Some(Permission::SysNetworkListenerCreate),
+            492 => Some(Permission::SysNetworkListenerUpdate),
+            493 => Some(Permission::SysNetworkListenerDestroy),
+            494 => Some(Permission::SysNetworkListenerQuery),
+            495 => Some(Permission::SysOAuthClientGet),
+            496 => Some(Permission::SysOAuthClientCreate),
+            497 => Some(Permission::SysOAuthClientUpdate),
+            498 => Some(Permission::SysOAuthClientDestroy),
+            499 => Some(Permission::SysOAuthClientQuery),
+            500 => Some(Permission::SysOAuthGrantGet),
+            501 => Some(Permission::SysOAuthGrantDestroy),
+            502 => Some(Permission::SysOAuthGrantQuery),
+            503 => Some(Permission::SysOidcProviderGet),
+            504 => Some(Permission::SysOidcProviderUpdate),
+            662 => Some(Permission::SysPasskeyGet),
+            663 => Some(Permission::SysPasskeyCreate),
+            664 => Some(Permission::SysPasskeyUpdate),
+            665 => Some(Permission::SysPasskeyDestroy),
+            666 => Some(Permission::SysPasskeyQuery),
+            707 => Some(Permission::SysPollGet),
+            708 => Some(Permission::SysPollCreate),
+            709 => Some(Permission::SysPollUpdate),
+            710 => Some(Permission::SysPollDestroy),
+            711 => Some(Permission::SysPollQuery),
+            712 => Some(Permission::SysPollResponseGet),
+            713 => Some(Permission::SysPollResponseCreate),
+            714 => Some(Permission::SysPollResponseUpdate),
+            715 => Some(Permission::SysPollResponseDestroy),
+            716 => Some(Permission::SysPollResponseQuery),
+            505 => Some(Permission::SysPublicKeyGet),
+            506 => Some(Permission::SysPublicKeyCreate),
+            507 => Some(Permission::SysPublicKeyUpdate),
+            508 => Some(Permission::SysPublicKeyDestroy),
+            509 => Some(Permission::SysPublicKeyQuery),
+            717 => Some(Permission::SysPublicOptOutGet),
+            718 => Some(Permission::SysPublicOptOutCreate),
+            719 => Some(Permission::SysPublicOptOutUpdate),
+            720 => Some(Permission::SysPublicOptOutDestroy),
+            721 => Some(Permission::SysPublicOptOutQuery),
+            510 => Some(Permission::SysQueuedMessageGet),
+            511 => Some(Permission::SysQueuedMessageUpdate),
+            512 => Some(Permission::SysQueuedMessageDestroy),
+            513 => Some(Permission::SysQueuedMessageQuery),
+            514 => Some(Permission::SysReportSettingsGet),
+            515 => Some(Permission::SysReportSettingsUpdate),
+            516 => Some(Permission::SysRoleGet),
+            517 => Some(Permission::SysRoleCreate),
+            518 => Some(Permission::SysRoleUpdate),
+            519 => Some(Permission::SysRoleDestroy),
+            520 => Some(Permission::SysRoleQuery),
+            680 => Some(Permission::SysSafeSenderGet),
+            681 => Some(Permission::SysSafeSenderCreate),
+            682 => Some(Permission::SysSafeSenderDestroy),
+            683 => Some(Permission::SysSafeSenderQuery),
+            521 => Some(Permission::SysSearchGet),
+            522 => Some(Permission::SysSearchUpdate),
+            523 => Some(Permission::SysSearchStoreGet),
+            524 => Some(Permission::SysSearchStoreUpdate),
+            525 => Some(Permission::SysSecurityGet),
+            526 => Some(Permission::SysSecurityUpdate),
+            527 => Some(Permission::SysSenderAuthGet),
+            528 => Some(Permission::SysSenderAuthUpdate),
+            529 => Some(Permission::SysSharingGet),
+            530 => Some(Permission::SysSharingUpdate),
+            531 => Some(Permission::SysSieveSystemInterpreterGet),
+            532 => Some(Permission::SysSieveSystemInterpreterUpdate),
+            533 => Some(Permission::SysSieveSystemScriptGet),
+            534 => Some(Permission::SysSieveSystemScriptCreate),
+            535 => Some(Permission::SysSieveSystemScriptUpdate),
+            536 => Some(Permission::SysSieveSystemScriptDestroy),
+            537 => Some(Permission::SysSieveSystemScriptQuery),
+            538 => Some(Permission::SysSieveUserInterpreterGet),
+            539 => Some(Permission::SysSieveUserInterpreterUpdate),
+            540 => Some(Permission::SysSieveUserScriptGet),
+            541 => Some(Permission::SysSieveUserScriptCreate),
+            542 => Some(Permission::SysSieveUserScriptUpdate),
+            543 => Some(Permission::SysSieveUserScriptDestroy),
+            544 => Some(Permission::SysSieveUserScriptQuery),
+            650 => Some(Permission::SysSmimeTrustAnchorGet),
+            651 => Some(Permission::SysSmimeTrustAnchorCreate),
+            652 => Some(Permission::SysSmimeTrustAnchorUpdate),
+            653 => Some(Permission::SysSmimeTrustAnchorDestroy),
+            654 => Some(Permission::SysSmimeTrustAnchorQuery),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            545 => Some(Permission::SysSpamAiGet),
+            #[cfg(feature = "enterprise")]
+            546 => Some(Permission::SysSpamAiUpdate),
+            // SPDX-SnippetEnd
+            547 => Some(Permission::SysSpamClassifierGet),
+            548 => Some(Permission::SysSpamClassifierUpdate),
+            549 => Some(Permission::SysSpamDnsblServerGet),
+            550 => Some(Permission::SysSpamDnsblServerCreate),
+            551 => Some(Permission::SysSpamDnsblServerUpdate),
+            552 => Some(Permission::SysSpamDnsblServerDestroy),
+            553 => Some(Permission::SysSpamDnsblServerQuery),
+            554 => Some(Permission::SysSpamDnsblSettingsGet),
+            555 => Some(Permission::SysSpamDnsblSettingsUpdate),
+            556 => Some(Permission::SysSpamFileExtensionGet),
+            557 => Some(Permission::SysSpamFileExtensionCreate),
+            558 => Some(Permission::SysSpamFileExtensionUpdate),
+            559 => Some(Permission::SysSpamFileExtensionDestroy),
+            560 => Some(Permission::SysSpamFileExtensionQuery),
+            561 => Some(Permission::SysSpamPyzorGet),
+            562 => Some(Permission::SysSpamPyzorUpdate),
+            563 => Some(Permission::SysSpamRuleGet),
+            564 => Some(Permission::SysSpamRuleCreate),
+            565 => Some(Permission::SysSpamRuleUpdate),
+            566 => Some(Permission::SysSpamRuleDestroy),
+            567 => Some(Permission::SysSpamRuleQuery),
+            568 => Some(Permission::SysSpamSettingsGet),
+            569 => Some(Permission::SysSpamSettingsUpdate),
+            570 => Some(Permission::SysSpamTagGet),
+            571 => Some(Permission::SysSpamTagCreate),
+            572 => Some(Permission::SysSpamTagUpdate),
+            573 => Some(Permission::SysSpamTagDestroy),
+            574 => Some(Permission::SysSpamTagQuery),
+            575 => Some(Permission::SysSpamTrainingSampleGet),
+            576 => Some(Permission::SysSpamTrainingSampleCreate),
+            577 => Some(Permission::SysSpamTrainingSampleDestroy),
+            578 => Some(Permission::SysSpamTrainingSampleQuery),
+            579 => Some(Permission::SysSpfReportSettingsGet),
+            580 => Some(Permission::SysSpfReportSettingsUpdate),
+            581 => Some(Permission::SysStoreLookupGet),
+            582 => Some(Permission::SysStoreLookupCreate),
+            583 => Some(Permission::SysStoreLookupUpdate),
+            584 => Some(Permission::SysStoreLookupDestroy),
+            585 => Some(Permission::SysStoreLookupQuery),
+            656 => Some(Permission::SysSymmetricKeyGet),
+            657 => Some(Permission::SysSymmetricKeyCreate),
+            658 => Some(Permission::SysSymmetricKeyUpdate),
+            659 => Some(Permission::SysSymmetricKeyDestroy),
+            660 => Some(Permission::SysSymmetricKeyQuery),
+            586 => Some(Permission::SysSystemSettingsGet),
+            587 => Some(Permission::SysSystemSettingsUpdate),
+            588 => Some(Permission::TaskCalendarAlarmEmail),
+            589 => Some(Permission::TaskCalendarAlarmNotification),
+            590 => Some(Permission::TaskCalendarItipMessage),
+            591 => Some(Permission::TaskMergeThreads),
+            592 => Some(Permission::TaskDmarcReport),
+            593 => Some(Permission::TaskTlsReport),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            594 => Some(Permission::TaskRestoreArchivedItem),
+            // SPDX-SnippetEnd
+            595 => Some(Permission::TaskDestroyAccount),
+            596 => Some(Permission::TaskAccountMaintenance),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            597 => Some(Permission::TaskTenantMaintenance),
+            // SPDX-SnippetEnd
+            598 => Some(Permission::TaskStoreMaintenance),
+            599 => Some(Permission::TaskSpamFilterMaintenance),
+            600 => Some(Permission::TaskAcmeRenewal),
+            601 => Some(Permission::TaskDkimManagement),
+            602 => Some(Permission::TaskDnsManagement),
+            603 => Some(Permission::TaskShareRevokeCleanup),
+            604 => Some(Permission::TaskDmarcReportWindow),
+            605 => Some(Permission::TaskTlsReportWindow),
+            655 => Some(Permission::TaskExternalPublicKeyMaintenance),
+            661 => Some(Permission::TaskBlobRecode),
+            722 => Some(Permission::TaskBookingMessage),
+            723 => Some(Permission::TaskBookingTimeout),
+            724 => Some(Permission::TaskPollMessage),
+            606 => Some(Permission::SysTaskGet),
+            607 => Some(Permission::SysTaskCreate),
+            608 => Some(Permission::SysTaskUpdate),
+            609 => Some(Permission::SysTaskDestroy),
+            610 => Some(Permission::SysTaskQuery),
+            611 => Some(Permission::SysTaskManagerGet),
+            612 => Some(Permission::SysTaskManagerUpdate),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            613 => Some(Permission::SysTenantGet),
+            #[cfg(feature = "enterprise")]
+            614 => Some(Permission::SysTenantCreate),
+            #[cfg(feature = "enterprise")]
+            615 => Some(Permission::SysTenantUpdate),
+            #[cfg(feature = "enterprise")]
+            616 => Some(Permission::SysTenantDestroy),
+            #[cfg(feature = "enterprise")]
+            617 => Some(Permission::SysTenantQuery),
+            // SPDX-SnippetEnd
+            618 => Some(Permission::SysTlsExternalReportGet),
+            619 => Some(Permission::SysTlsExternalReportDestroy),
+            620 => Some(Permission::SysTlsExternalReportQuery),
+            621 => Some(Permission::SysTlsInternalReportGet),
+            622 => Some(Permission::SysTlsInternalReportUpdate),
+            623 => Some(Permission::SysTlsInternalReportDestroy),
+            624 => Some(Permission::SysTlsInternalReportQuery),
+            625 => Some(Permission::SysTlsReportSettingsGet),
+            626 => Some(Permission::SysTlsReportSettingsUpdate),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            627 => Some(Permission::SysTraceGet),
+            #[cfg(feature = "enterprise")]
+            628 => Some(Permission::SysTraceQuery),
+            // SPDX-SnippetEnd
+            629 => Some(Permission::SysTracerGet),
+            630 => Some(Permission::SysTracerCreate),
+            631 => Some(Permission::SysTracerUpdate),
+            632 => Some(Permission::SysTracerDestroy),
+            633 => Some(Permission::SysTracerQuery),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            634 => Some(Permission::SysTracingStoreGet),
+            #[cfg(feature = "enterprise")]
+            635 => Some(Permission::SysTracingStoreUpdate),
+            // SPDX-SnippetEnd
+            725 => Some(Permission::SysVideoProviderGet),
+            726 => Some(Permission::SysVideoProviderCreate),
+            727 => Some(Permission::SysVideoProviderUpdate),
+            728 => Some(Permission::SysVideoProviderDestroy),
+            729 => Some(Permission::SysVideoProviderQuery),
+            636 => Some(Permission::SysWebDavGet),
+            637 => Some(Permission::SysWebDavUpdate),
+            638 => Some(Permission::SysWebHookGet),
+            639 => Some(Permission::SysWebHookCreate),
+            640 => Some(Permission::SysWebHookUpdate),
+            641 => Some(Permission::SysWebHookDestroy),
+            642 => Some(Permission::SysWebHookQuery),
             _ => None,
         }
     }
 
-    const COUNT: usize = 660;
+    const COUNT: usize = 738;
+}
+
+impl Permission {
+    pub const ALL: &[Permission] = &[
+        Permission::Authenticate,
+        Permission::AuthenticateWithAlias,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::InteractAi,
+        // SPDX-SnippetEnd
+        Permission::Impersonate,
+        Permission::UnlimitedRequests,
+        Permission::UnlimitedUploads,
+        Permission::FetchAnyBlob,
+        Permission::EmailSend,
+        Permission::EmailReceive,
+        Permission::CalendarAlarmsSend,
+        Permission::CalendarSchedulingSend,
+        Permission::CalendarSchedulingReceive,
+        Permission::JmapPushSubscriptionGet,
+        Permission::JmapPushSubscriptionCreate,
+        Permission::JmapPushSubscriptionUpdate,
+        Permission::JmapPushSubscriptionDestroy,
+        Permission::JmapMailboxGet,
+        Permission::JmapMailboxChanges,
+        Permission::JmapMailboxQuery,
+        Permission::JmapMailboxQueryChanges,
+        Permission::JmapMailboxCreate,
+        Permission::JmapMailboxUpdate,
+        Permission::JmapMailboxDestroy,
+        Permission::JmapThreadGet,
+        Permission::JmapThreadChanges,
+        Permission::JmapEmailGet,
+        Permission::JmapEmailChanges,
+        Permission::JmapEmailQuery,
+        Permission::JmapEmailQueryChanges,
+        Permission::JmapEmailCreate,
+        Permission::JmapEmailUpdate,
+        Permission::JmapEmailDestroy,
+        Permission::JmapEmailCopy,
+        Permission::JmapEmailImport,
+        Permission::JmapEmailParse,
+        Permission::JmapSearchSnippetGet,
+        Permission::JmapIdentityGet,
+        Permission::JmapIdentityChanges,
+        Permission::JmapIdentityCreate,
+        Permission::JmapIdentityUpdate,
+        Permission::JmapIdentityDestroy,
+        Permission::JmapEmailSubmissionGet,
+        Permission::JmapEmailSubmissionChanges,
+        Permission::JmapEmailSubmissionQuery,
+        Permission::JmapEmailSubmissionQueryChanges,
+        Permission::JmapEmailSubmissionCreate,
+        Permission::JmapEmailSubmissionUpdate,
+        Permission::JmapEmailSubmissionDestroy,
+        Permission::JmapVacationResponseGet,
+        Permission::JmapVacationResponseCreate,
+        Permission::JmapVacationResponseUpdate,
+        Permission::JmapVacationResponseDestroy,
+        Permission::JmapSieveScriptGet,
+        Permission::JmapSieveScriptQuery,
+        Permission::JmapSieveScriptValidate,
+        Permission::JmapSieveScriptCreate,
+        Permission::JmapSieveScriptUpdate,
+        Permission::JmapSieveScriptDestroy,
+        Permission::JmapPrincipalGet,
+        Permission::JmapPrincipalQuery,
+        Permission::JmapPrincipalChanges,
+        Permission::JmapPrincipalQueryChanges,
+        Permission::JmapPrincipalGetAvailability,
+        Permission::JmapQuotaGet,
+        Permission::JmapQuotaChanges,
+        Permission::JmapQuotaQuery,
+        Permission::JmapQuotaQueryChanges,
+        Permission::JmapBlobGet,
+        Permission::JmapBlobCopy,
+        Permission::JmapBlobLookup,
+        Permission::JmapBlobUpload,
+        Permission::JmapAddressBookGet,
+        Permission::JmapAddressBookChanges,
+        Permission::JmapAddressBookCreate,
+        Permission::JmapAddressBookUpdate,
+        Permission::JmapAddressBookDestroy,
+        Permission::JmapContactCardGet,
+        Permission::JmapContactCardChanges,
+        Permission::JmapContactCardQuery,
+        Permission::JmapContactCardQueryChanges,
+        Permission::JmapContactCardCreate,
+        Permission::JmapContactCardUpdate,
+        Permission::JmapContactCardDestroy,
+        Permission::JmapContactCardCopy,
+        Permission::JmapContactCardParse,
+        Permission::JmapFileNodeGet,
+        Permission::JmapFileNodeChanges,
+        Permission::JmapFileNodeQuery,
+        Permission::JmapFileNodeQueryChanges,
+        Permission::JmapFileNodeCreate,
+        Permission::JmapFileNodeUpdate,
+        Permission::JmapFileNodeDestroy,
+        Permission::JmapFileNodeCopy,
+        Permission::JmapShareNotificationGet,
+        Permission::JmapShareNotificationChanges,
+        Permission::JmapShareNotificationQuery,
+        Permission::JmapShareNotificationQueryChanges,
+        Permission::JmapShareNotificationCreate,
+        Permission::JmapShareNotificationUpdate,
+        Permission::JmapShareNotificationDestroy,
+        Permission::JmapCalendarGet,
+        Permission::JmapCalendarChanges,
+        Permission::JmapCalendarCreate,
+        Permission::JmapCalendarUpdate,
+        Permission::JmapCalendarDestroy,
+        Permission::JmapCalendarEventGet,
+        Permission::JmapCalendarEventChanges,
+        Permission::JmapCalendarEventQuery,
+        Permission::JmapCalendarEventQueryChanges,
+        Permission::JmapCalendarEventCreate,
+        Permission::JmapCalendarEventUpdate,
+        Permission::JmapCalendarEventDestroy,
+        Permission::JmapCalendarEventCopy,
+        Permission::JmapCalendarEventParse,
+        Permission::JmapCalendarEventNotificationGet,
+        Permission::JmapCalendarEventNotificationChanges,
+        Permission::JmapCalendarEventNotificationQuery,
+        Permission::JmapCalendarEventNotificationQueryChanges,
+        Permission::JmapCalendarEventNotificationCreate,
+        Permission::JmapCalendarEventNotificationUpdate,
+        Permission::JmapCalendarEventNotificationDestroy,
+        Permission::JmapParticipantIdentityGet,
+        Permission::JmapParticipantIdentityChanges,
+        Permission::JmapParticipantIdentityCreate,
+        Permission::JmapParticipantIdentityUpdate,
+        Permission::JmapParticipantIdentityDestroy,
+        Permission::JmapCoreEcho,
+        Permission::JmapMetadataGet,
+        Permission::JmapMetadataSet,
+        Permission::JmapMetadataPrivate,
+        Permission::ImapAuthenticate,
+        Permission::ImapAclGet,
+        Permission::ImapAclSet,
+        Permission::ImapMyRights,
+        Permission::ImapListRights,
+        Permission::ImapAppend,
+        Permission::ImapCapability,
+        Permission::ImapId,
+        Permission::ImapCopy,
+        Permission::ImapMove,
+        Permission::ImapCreate,
+        Permission::ImapDelete,
+        Permission::ImapEnable,
+        Permission::ImapExpunge,
+        Permission::ImapFetch,
+        Permission::ImapIdle,
+        Permission::ImapList,
+        Permission::ImapLsub,
+        Permission::ImapNamespace,
+        Permission::ImapRename,
+        Permission::ImapSearch,
+        Permission::ImapSort,
+        Permission::ImapSelect,
+        Permission::ImapExamine,
+        Permission::ImapStatus,
+        Permission::ImapStore,
+        Permission::ImapSubscribe,
+        Permission::ImapThread,
+        Permission::ImapMetadataGet,
+        Permission::ImapMetadataSet,
+        Permission::ImapMetadataPrivate,
+        Permission::Pop3Authenticate,
+        Permission::Pop3List,
+        Permission::Pop3Uidl,
+        Permission::Pop3Stat,
+        Permission::Pop3Retr,
+        Permission::Pop3Dele,
+        Permission::SieveAuthenticate,
+        Permission::SieveListScripts,
+        Permission::SieveSetActive,
+        Permission::SieveGetScript,
+        Permission::SievePutScript,
+        Permission::SieveDeleteScript,
+        Permission::SieveRenameScript,
+        Permission::SieveCheckScript,
+        Permission::SieveHaveSpace,
+        Permission::DavSyncCollection,
+        Permission::DavExpandProperty,
+        Permission::DavPrincipalAcl,
+        Permission::DavPrincipalList,
+        Permission::DavPrincipalMatch,
+        Permission::DavPrincipalSearch,
+        Permission::DavPrincipalSearchPropSet,
+        Permission::DavFilePropFind,
+        Permission::DavFilePropPatch,
+        Permission::DavFileGet,
+        Permission::DavFileMkCol,
+        Permission::DavFileDelete,
+        Permission::DavFilePut,
+        Permission::DavFileCopy,
+        Permission::DavFileMove,
+        Permission::DavFileLock,
+        Permission::DavFileAcl,
+        Permission::DavCardPropFind,
+        Permission::DavCardPropPatch,
+        Permission::DavCardGet,
+        Permission::DavCardMkCol,
+        Permission::DavCardDelete,
+        Permission::DavCardPut,
+        Permission::DavCardCopy,
+        Permission::DavCardMove,
+        Permission::DavCardLock,
+        Permission::DavCardAcl,
+        Permission::DavCardQuery,
+        Permission::DavCardMultiGet,
+        Permission::DavCalPropFind,
+        Permission::DavCalPropPatch,
+        Permission::DavCalGet,
+        Permission::DavCalMkCol,
+        Permission::DavCalDelete,
+        Permission::DavCalPut,
+        Permission::DavCalCopy,
+        Permission::DavCalMove,
+        Permission::DavCalLock,
+        Permission::DavCalAcl,
+        Permission::DavCalQuery,
+        Permission::DavCalMultiGet,
+        Permission::DavCalFreeBusyQuery,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::LiveTracing,
+        #[cfg(feature = "enterprise")]
+        Permission::LiveMetrics,
+        // SPDX-SnippetEnd
+        Permission::LiveDeliveryTest,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::ScimAccess,
+        // SPDX-SnippetEnd
+        Permission::SysAccountGet,
+        Permission::SysAccountCreate,
+        Permission::SysAccountUpdate,
+        Permission::SysAccountDestroy,
+        Permission::SysAccountQuery,
+        Permission::SysAccountPasswordGet,
+        Permission::SysAccountPasswordUpdate,
+        Permission::SysAccountSettingsGet,
+        Permission::SysAccountSettingsUpdate,
+        Permission::SysAcmeProviderGet,
+        Permission::SysAcmeProviderCreate,
+        Permission::SysAcmeProviderUpdate,
+        Permission::SysAcmeProviderDestroy,
+        Permission::SysAcmeProviderQuery,
+        Permission::ActionReloadSettings,
+        Permission::ActionReloadTlsCertificates,
+        Permission::ActionReloadLookupStores,
+        Permission::ActionReloadBlockedIps,
+        Permission::ActionUpdateApps,
+        Permission::ActionTroubleshootDmarc,
+        Permission::ActionClassifySpam,
+        Permission::ActionInvalidateCaches,
+        Permission::ActionInvalidateNegativeCaches,
+        Permission::ActionPauseMtaQueue,
+        Permission::ActionResumeMtaQueue,
+        Permission::SysActionCreate,
+        Permission::SysAddressBookGet,
+        Permission::SysAddressBookUpdate,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysAiModelGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAiModelCreate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAiModelUpdate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAiModelDestroy,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAiModelQuery,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAlertGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAlertCreate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAlertUpdate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAlertDestroy,
+        #[cfg(feature = "enterprise")]
+        Permission::SysAlertQuery,
+        // SPDX-SnippetEnd
+        Permission::SysAllowedIpGet,
+        Permission::SysAllowedIpCreate,
+        Permission::SysAllowedIpUpdate,
+        Permission::SysAllowedIpDestroy,
+        Permission::SysAllowedIpQuery,
+        Permission::SysApiKeyGet,
+        Permission::SysApiKeyCreate,
+        Permission::SysApiKeyUpdate,
+        Permission::SysApiKeyDestroy,
+        Permission::SysApiKeyQuery,
+        Permission::SysAppPasswordGet,
+        Permission::SysAppPasswordCreate,
+        Permission::SysAppPasswordUpdate,
+        Permission::SysAppPasswordDestroy,
+        Permission::SysAppPasswordQuery,
+        Permission::SysApplicationGet,
+        Permission::SysApplicationCreate,
+        Permission::SysApplicationUpdate,
+        Permission::SysApplicationDestroy,
+        Permission::SysApplicationQuery,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysArchivedItemGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysArchivedItemUpdate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysArchivedItemDestroy,
+        #[cfg(feature = "enterprise")]
+        Permission::SysArchivedItemQuery,
+        // SPDX-SnippetEnd
+        Permission::SysArfExternalReportGet,
+        Permission::SysArfExternalReportDestroy,
+        Permission::SysArfExternalReportQuery,
+        Permission::SysAsnGet,
+        Permission::SysAsnUpdate,
+        Permission::SysAuthenticationGet,
+        Permission::SysAuthenticationUpdate,
+        Permission::SysBlobStoreGet,
+        Permission::SysBlobStoreUpdate,
+        Permission::SysBlockedIpGet,
+        Permission::SysBlockedIpCreate,
+        Permission::SysBlockedIpUpdate,
+        Permission::SysBlockedIpDestroy,
+        Permission::SysBlockedIpQuery,
+        Permission::SysBootstrapGet,
+        Permission::SysBootstrapUpdate,
+        Permission::SysCacheGet,
+        Permission::SysCacheUpdate,
+        Permission::SysCalendarGet,
+        Permission::SysCalendarUpdate,
+        Permission::SysCalendarAlarmGet,
+        Permission::SysCalendarAlarmUpdate,
+        Permission::SysCalendarSchedulingGet,
+        Permission::SysCalendarSchedulingUpdate,
+        Permission::SysCertificateGet,
+        Permission::SysCertificateCreate,
+        Permission::SysCertificateUpdate,
+        Permission::SysCertificateDestroy,
+        Permission::SysCertificateQuery,
+        Permission::SysClusterNodeGet,
+        Permission::SysClusterNodeQuery,
+        Permission::SysClusterRoleGet,
+        Permission::SysClusterRoleCreate,
+        Permission::SysClusterRoleUpdate,
+        Permission::SysClusterRoleDestroy,
+        Permission::SysClusterRoleQuery,
+        Permission::SysCoordinatorGet,
+        Permission::SysCoordinatorUpdate,
+        Permission::SysDataRetentionGet,
+        Permission::SysDataRetentionUpdate,
+        Permission::SysDataStoreGet,
+        Permission::SysDataStoreUpdate,
+        Permission::SysDirectoryGet,
+        Permission::SysDirectoryCreate,
+        Permission::SysDirectoryUpdate,
+        Permission::SysDirectoryDestroy,
+        Permission::SysDirectoryQuery,
+        Permission::SysDkimReportSettingsGet,
+        Permission::SysDkimReportSettingsUpdate,
+        Permission::SysDkimSignatureGet,
+        Permission::SysDkimSignatureCreate,
+        Permission::SysDkimSignatureUpdate,
+        Permission::SysDkimSignatureDestroy,
+        Permission::SysDkimSignatureQuery,
+        Permission::SysDmarcExternalReportGet,
+        Permission::SysDmarcExternalReportDestroy,
+        Permission::SysDmarcExternalReportQuery,
+        Permission::SysDmarcInternalReportGet,
+        Permission::SysDmarcInternalReportUpdate,
+        Permission::SysDmarcInternalReportDestroy,
+        Permission::SysDmarcInternalReportQuery,
+        Permission::SysDmarcReportSettingsGet,
+        Permission::SysDmarcReportSettingsUpdate,
+        Permission::SysDnsResolverGet,
+        Permission::SysDnsResolverUpdate,
+        Permission::SysDnsServerGet,
+        Permission::SysDnsServerCreate,
+        Permission::SysDnsServerUpdate,
+        Permission::SysDnsServerDestroy,
+        Permission::SysDnsServerQuery,
+        Permission::SysDomainGet,
+        Permission::SysDomainCreate,
+        Permission::SysDomainUpdate,
+        Permission::SysDomainDestroy,
+        Permission::SysDomainQuery,
+        Permission::SysDsnReportSettingsGet,
+        Permission::SysDsnReportSettingsUpdate,
+        Permission::SysEmailGet,
+        Permission::SysEmailUpdate,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysEnterpriseGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysEnterpriseUpdate,
+        // SPDX-SnippetEnd
+        Permission::SysEventTracingLevelGet,
+        Permission::SysEventTracingLevelCreate,
+        Permission::SysEventTracingLevelUpdate,
+        Permission::SysEventTracingLevelDestroy,
+        Permission::SysEventTracingLevelQuery,
+        Permission::SysFileStorageGet,
+        Permission::SysFileStorageUpdate,
+        Permission::SysHttpGet,
+        Permission::SysHttpUpdate,
+        Permission::SysHttpFormGet,
+        Permission::SysHttpFormUpdate,
+        Permission::SysHttpLookupGet,
+        Permission::SysHttpLookupCreate,
+        Permission::SysHttpLookupUpdate,
+        Permission::SysHttpLookupDestroy,
+        Permission::SysHttpLookupQuery,
+        Permission::SysImapGet,
+        Permission::SysImapUpdate,
+        Permission::SysInMemoryStoreGet,
+        Permission::SysInMemoryStoreUpdate,
+        Permission::SysIndexQueueStatusGet,
+        Permission::SysIndexQueueStatusUpdate,
+        Permission::SysIndexQueueStatusQuery,
+        Permission::SysJmapGet,
+        Permission::SysJmapUpdate,
+        Permission::SysLogGet,
+        Permission::SysLogQuery,
+        Permission::SysMailingListGet,
+        Permission::SysMailingListCreate,
+        Permission::SysMailingListUpdate,
+        Permission::SysMailingListDestroy,
+        Permission::SysMailingListQuery,
+        Permission::SysMaskedEmailGet,
+        Permission::SysMaskedEmailCreate,
+        Permission::SysMaskedEmailUpdate,
+        Permission::SysMaskedEmailDestroy,
+        Permission::SysMaskedEmailQuery,
+        Permission::SysMemoryLookupKeyGet,
+        Permission::SysMemoryLookupKeyCreate,
+        Permission::SysMemoryLookupKeyUpdate,
+        Permission::SysMemoryLookupKeyDestroy,
+        Permission::SysMemoryLookupKeyQuery,
+        Permission::SysMemoryLookupKeyValueGet,
+        Permission::SysMemoryLookupKeyValueCreate,
+        Permission::SysMemoryLookupKeyValueUpdate,
+        Permission::SysMemoryLookupKeyValueDestroy,
+        Permission::SysMemoryLookupKeyValueQuery,
+        Permission::SysMetadataGet,
+        Permission::SysMetadataUpdate,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysMetricGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysMetricQuery,
+        // SPDX-SnippetEnd
+        Permission::SysMetricsGet,
+        Permission::SysMetricsUpdate,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysMetricsStoreGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysMetricsStoreUpdate,
+        // SPDX-SnippetEnd
+        Permission::SysMtaConnectionStrategyGet,
+        Permission::SysMtaConnectionStrategyCreate,
+        Permission::SysMtaConnectionStrategyUpdate,
+        Permission::SysMtaConnectionStrategyDestroy,
+        Permission::SysMtaConnectionStrategyQuery,
+        Permission::SysMtaDeliveryScheduleGet,
+        Permission::SysMtaDeliveryScheduleCreate,
+        Permission::SysMtaDeliveryScheduleUpdate,
+        Permission::SysMtaDeliveryScheduleDestroy,
+        Permission::SysMtaDeliveryScheduleQuery,
+        Permission::SysMtaExtensionsGet,
+        Permission::SysMtaExtensionsUpdate,
+        Permission::SysMtaHookGet,
+        Permission::SysMtaHookCreate,
+        Permission::SysMtaHookUpdate,
+        Permission::SysMtaHookDestroy,
+        Permission::SysMtaHookQuery,
+        Permission::SysMtaInboundSessionGet,
+        Permission::SysMtaInboundSessionUpdate,
+        Permission::SysMtaInboundThrottleGet,
+        Permission::SysMtaInboundThrottleCreate,
+        Permission::SysMtaInboundThrottleUpdate,
+        Permission::SysMtaInboundThrottleDestroy,
+        Permission::SysMtaInboundThrottleQuery,
+        Permission::SysMtaMilterGet,
+        Permission::SysMtaMilterCreate,
+        Permission::SysMtaMilterUpdate,
+        Permission::SysMtaMilterDestroy,
+        Permission::SysMtaMilterQuery,
+        Permission::SysMtaOutboundStrategyGet,
+        Permission::SysMtaOutboundStrategyUpdate,
+        Permission::SysMtaOutboundThrottleGet,
+        Permission::SysMtaOutboundThrottleCreate,
+        Permission::SysMtaOutboundThrottleUpdate,
+        Permission::SysMtaOutboundThrottleDestroy,
+        Permission::SysMtaOutboundThrottleQuery,
+        Permission::SysMtaQueueQuotaGet,
+        Permission::SysMtaQueueQuotaCreate,
+        Permission::SysMtaQueueQuotaUpdate,
+        Permission::SysMtaQueueQuotaDestroy,
+        Permission::SysMtaQueueQuotaQuery,
+        Permission::SysMtaRouteGet,
+        Permission::SysMtaRouteCreate,
+        Permission::SysMtaRouteUpdate,
+        Permission::SysMtaRouteDestroy,
+        Permission::SysMtaRouteQuery,
+        Permission::SysMtaStageAuthGet,
+        Permission::SysMtaStageAuthUpdate,
+        Permission::SysMtaStageConnectGet,
+        Permission::SysMtaStageConnectUpdate,
+        Permission::SysMtaStageDataGet,
+        Permission::SysMtaStageDataUpdate,
+        Permission::SysMtaStageEhloGet,
+        Permission::SysMtaStageEhloUpdate,
+        Permission::SysMtaStageMailGet,
+        Permission::SysMtaStageMailUpdate,
+        Permission::SysMtaStageRcptGet,
+        Permission::SysMtaStageRcptUpdate,
+        Permission::SysMtaStsGet,
+        Permission::SysMtaStsUpdate,
+        Permission::SysMtaTlsStrategyGet,
+        Permission::SysMtaTlsStrategyCreate,
+        Permission::SysMtaTlsStrategyUpdate,
+        Permission::SysMtaTlsStrategyDestroy,
+        Permission::SysMtaTlsStrategyQuery,
+        Permission::SysMtaVirtualQueueGet,
+        Permission::SysMtaVirtualQueueCreate,
+        Permission::SysMtaVirtualQueueUpdate,
+        Permission::SysMtaVirtualQueueDestroy,
+        Permission::SysMtaVirtualQueueQuery,
+        Permission::SysNetworkListenerGet,
+        Permission::SysNetworkListenerCreate,
+        Permission::SysNetworkListenerUpdate,
+        Permission::SysNetworkListenerDestroy,
+        Permission::SysNetworkListenerQuery,
+        Permission::SysOAuthClientGet,
+        Permission::SysOAuthClientCreate,
+        Permission::SysOAuthClientUpdate,
+        Permission::SysOAuthClientDestroy,
+        Permission::SysOAuthClientQuery,
+        Permission::SysOAuthGrantGet,
+        Permission::SysOAuthGrantDestroy,
+        Permission::SysOAuthGrantQuery,
+        Permission::SysOidcProviderGet,
+        Permission::SysOidcProviderUpdate,
+        Permission::SysPublicKeyGet,
+        Permission::SysPublicKeyCreate,
+        Permission::SysPublicKeyUpdate,
+        Permission::SysPublicKeyDestroy,
+        Permission::SysPublicKeyQuery,
+        Permission::SysQueuedMessageGet,
+        Permission::SysQueuedMessageUpdate,
+        Permission::SysQueuedMessageDestroy,
+        Permission::SysQueuedMessageQuery,
+        Permission::SysReportSettingsGet,
+        Permission::SysReportSettingsUpdate,
+        Permission::SysRoleGet,
+        Permission::SysRoleCreate,
+        Permission::SysRoleUpdate,
+        Permission::SysRoleDestroy,
+        Permission::SysRoleQuery,
+        Permission::SysSearchGet,
+        Permission::SysSearchUpdate,
+        Permission::SysSearchStoreGet,
+        Permission::SysSearchStoreUpdate,
+        Permission::SysSecurityGet,
+        Permission::SysSecurityUpdate,
+        Permission::SysSenderAuthGet,
+        Permission::SysSenderAuthUpdate,
+        Permission::SysSharingGet,
+        Permission::SysSharingUpdate,
+        Permission::SysSieveSystemInterpreterGet,
+        Permission::SysSieveSystemInterpreterUpdate,
+        Permission::SysSieveSystemScriptGet,
+        Permission::SysSieveSystemScriptCreate,
+        Permission::SysSieveSystemScriptUpdate,
+        Permission::SysSieveSystemScriptDestroy,
+        Permission::SysSieveSystemScriptQuery,
+        Permission::SysSieveUserInterpreterGet,
+        Permission::SysSieveUserInterpreterUpdate,
+        Permission::SysSieveUserScriptGet,
+        Permission::SysSieveUserScriptCreate,
+        Permission::SysSieveUserScriptUpdate,
+        Permission::SysSieveUserScriptDestroy,
+        Permission::SysSieveUserScriptQuery,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysSpamAiGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysSpamAiUpdate,
+        // SPDX-SnippetEnd
+        Permission::SysSpamClassifierGet,
+        Permission::SysSpamClassifierUpdate,
+        Permission::SysSpamDnsblServerGet,
+        Permission::SysSpamDnsblServerCreate,
+        Permission::SysSpamDnsblServerUpdate,
+        Permission::SysSpamDnsblServerDestroy,
+        Permission::SysSpamDnsblServerQuery,
+        Permission::SysSpamDnsblSettingsGet,
+        Permission::SysSpamDnsblSettingsUpdate,
+        Permission::SysSpamFileExtensionGet,
+        Permission::SysSpamFileExtensionCreate,
+        Permission::SysSpamFileExtensionUpdate,
+        Permission::SysSpamFileExtensionDestroy,
+        Permission::SysSpamFileExtensionQuery,
+        Permission::SysSpamPyzorGet,
+        Permission::SysSpamPyzorUpdate,
+        Permission::SysSpamRuleGet,
+        Permission::SysSpamRuleCreate,
+        Permission::SysSpamRuleUpdate,
+        Permission::SysSpamRuleDestroy,
+        Permission::SysSpamRuleQuery,
+        Permission::SysSpamSettingsGet,
+        Permission::SysSpamSettingsUpdate,
+        Permission::SysSpamTagGet,
+        Permission::SysSpamTagCreate,
+        Permission::SysSpamTagUpdate,
+        Permission::SysSpamTagDestroy,
+        Permission::SysSpamTagQuery,
+        Permission::SysSpamTrainingSampleGet,
+        Permission::SysSpamTrainingSampleCreate,
+        Permission::SysSpamTrainingSampleDestroy,
+        Permission::SysSpamTrainingSampleQuery,
+        Permission::SysSpfReportSettingsGet,
+        Permission::SysSpfReportSettingsUpdate,
+        Permission::SysStoreLookupGet,
+        Permission::SysStoreLookupCreate,
+        Permission::SysStoreLookupUpdate,
+        Permission::SysStoreLookupDestroy,
+        Permission::SysStoreLookupQuery,
+        Permission::SysSystemSettingsGet,
+        Permission::SysSystemSettingsUpdate,
+        Permission::TaskCalendarAlarmEmail,
+        Permission::TaskCalendarAlarmNotification,
+        Permission::TaskCalendarItipMessage,
+        Permission::TaskMergeThreads,
+        Permission::TaskDmarcReport,
+        Permission::TaskTlsReport,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::TaskRestoreArchivedItem,
+        // SPDX-SnippetEnd
+        Permission::TaskDestroyAccount,
+        Permission::TaskAccountMaintenance,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::TaskTenantMaintenance,
+        // SPDX-SnippetEnd
+        Permission::TaskStoreMaintenance,
+        Permission::TaskSpamFilterMaintenance,
+        Permission::TaskAcmeRenewal,
+        Permission::TaskDkimManagement,
+        Permission::TaskDnsManagement,
+        Permission::TaskShareRevokeCleanup,
+        Permission::TaskDmarcReportWindow,
+        Permission::TaskTlsReportWindow,
+        Permission::SysTaskGet,
+        Permission::SysTaskCreate,
+        Permission::SysTaskUpdate,
+        Permission::SysTaskDestroy,
+        Permission::SysTaskQuery,
+        Permission::SysTaskManagerGet,
+        Permission::SysTaskManagerUpdate,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysTenantGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysTenantCreate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysTenantUpdate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysTenantDestroy,
+        #[cfg(feature = "enterprise")]
+        Permission::SysTenantQuery,
+        // SPDX-SnippetEnd
+        Permission::SysTlsExternalReportGet,
+        Permission::SysTlsExternalReportDestroy,
+        Permission::SysTlsExternalReportQuery,
+        Permission::SysTlsInternalReportGet,
+        Permission::SysTlsInternalReportUpdate,
+        Permission::SysTlsInternalReportDestroy,
+        Permission::SysTlsInternalReportQuery,
+        Permission::SysTlsReportSettingsGet,
+        Permission::SysTlsReportSettingsUpdate,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysTraceGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysTraceQuery,
+        // SPDX-SnippetEnd
+        Permission::SysTracerGet,
+        Permission::SysTracerCreate,
+        Permission::SysTracerUpdate,
+        Permission::SysTracerDestroy,
+        Permission::SysTracerQuery,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysTracingStoreGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysTracingStoreUpdate,
+        // SPDX-SnippetEnd
+        Permission::SysWebDavGet,
+        Permission::SysWebDavUpdate,
+        Permission::SysWebHookGet,
+        Permission::SysWebHookCreate,
+        Permission::SysWebHookUpdate,
+        Permission::SysWebHookDestroy,
+        Permission::SysWebHookQuery,
+        Permission::SysEncryptionGet,
+        Permission::SysEncryptionUpdate,
+        Permission::SysExternalPublicKeyGet,
+        Permission::SysExternalPublicKeyCreate,
+        Permission::SysExternalPublicKeyUpdate,
+        Permission::SysExternalPublicKeyDestroy,
+        Permission::SysExternalPublicKeyQuery,
+        Permission::SysSmimeTrustAnchorGet,
+        Permission::SysSmimeTrustAnchorCreate,
+        Permission::SysSmimeTrustAnchorUpdate,
+        Permission::SysSmimeTrustAnchorDestroy,
+        Permission::SysSmimeTrustAnchorQuery,
+        Permission::TaskExternalPublicKeyMaintenance,
+        Permission::SysSymmetricKeyGet,
+        Permission::SysSymmetricKeyCreate,
+        Permission::SysSymmetricKeyUpdate,
+        Permission::SysSymmetricKeyDestroy,
+        Permission::SysSymmetricKeyQuery,
+        Permission::TaskBlobRecode,
+        Permission::SysPasskeyGet,
+        Permission::SysPasskeyCreate,
+        Permission::SysPasskeyUpdate,
+        Permission::SysPasskeyDestroy,
+        Permission::SysPasskeyQuery,
+        Permission::SysBlockedSenderGet,
+        Permission::SysBlockedSenderCreate,
+        Permission::SysBlockedSenderDestroy,
+        Permission::SysBlockedSenderQuery,
+        Permission::SysCalendarSettingsGet,
+        Permission::SysCalendarSettingsUpdate,
+        Permission::SysExchangeGet,
+        Permission::SysExchangeUpdate,
+        Permission::SysMailRuleGet,
+        Permission::SysMailRuleCreate,
+        Permission::SysMailRuleUpdate,
+        Permission::SysMailRuleDestroy,
+        Permission::SysMailRuleQuery,
+        Permission::SysSafeSenderGet,
+        Permission::SysSafeSenderCreate,
+        Permission::SysSafeSenderDestroy,
+        Permission::SysSafeSenderQuery,
+        Permission::SysBrandingGet,
+        Permission::SysBrandingUpdate,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        Permission::SysMessagingGatewayGet,
+        #[cfg(feature = "enterprise")]
+        Permission::SysMessagingGatewayCreate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysMessagingGatewayUpdate,
+        #[cfg(feature = "enterprise")]
+        Permission::SysMessagingGatewayDestroy,
+        #[cfg(feature = "enterprise")]
+        Permission::SysMessagingGatewayQuery,
+        // SPDX-SnippetEnd
+        Permission::CalendarBookingPublish,
+        Permission::CalendarBookingManageTemplates,
+        Permission::CalendarPollPublicLink,
+        Permission::CalendarPollInvite,
+        Permission::SysBookingGet,
+        Permission::SysBookingCreate,
+        Permission::SysBookingUpdate,
+        Permission::SysBookingDestroy,
+        Permission::SysBookingQuery,
+        Permission::SysBookingPageGet,
+        Permission::SysBookingPageCreate,
+        Permission::SysBookingPageUpdate,
+        Permission::SysBookingPageDestroy,
+        Permission::SysBookingPageQuery,
+        Permission::SysBookingProfileGet,
+        Permission::SysBookingProfileUpdate,
+        Permission::SysPollGet,
+        Permission::SysPollCreate,
+        Permission::SysPollUpdate,
+        Permission::SysPollDestroy,
+        Permission::SysPollQuery,
+        Permission::SysPollResponseGet,
+        Permission::SysPollResponseCreate,
+        Permission::SysPollResponseUpdate,
+        Permission::SysPollResponseDestroy,
+        Permission::SysPollResponseQuery,
+        Permission::SysPublicOptOutGet,
+        Permission::SysPublicOptOutCreate,
+        Permission::SysPublicOptOutUpdate,
+        Permission::SysPublicOptOutDestroy,
+        Permission::SysPublicOptOutQuery,
+        Permission::TaskBookingMessage,
+        Permission::TaskBookingTimeout,
+        Permission::TaskPollMessage,
+        Permission::SysVideoProviderGet,
+        Permission::SysVideoProviderCreate,
+        Permission::SysVideoProviderUpdate,
+        Permission::SysVideoProviderDestroy,
+        Permission::SysVideoProviderQuery,
+        Permission::SysBookingSlotGet,
+        Permission::SysBookingSlotQuery,
+        Permission::CalendarLinkPublish,
+        Permission::SysCalendarLinkGet,
+        Permission::SysCalendarLinkCreate,
+        Permission::SysCalendarLinkUpdate,
+        Permission::SysCalendarLinkDestroy,
+        Permission::SysCalendarLinkQuery,
+    ];
 }
 
 impl serde::Serialize for Permission {
@@ -8918,12 +15455,14 @@ impl<'de> serde::Deserialize<'de> for Permission {
 
 impl EnumImpl for PermissionsType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            PermissionsType,
             b"Inherit" => PermissionsType::Inherit,
             b"Merge" => PermissionsType::Merge,
             b"Replace" => PermissionsType::Replace,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -8971,12 +15510,14 @@ impl<'de> serde::Deserialize<'de> for PermissionsType {
 
 impl EnumImpl for PolicyEnforcement {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            PolicyEnforcement,
             b"enforce" => PolicyEnforcement::Enforce,
             b"testing" => PolicyEnforcement::Testing,
             b"disable" => PolicyEnforcement::Disable,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9022,14 +15563,764 @@ impl<'de> serde::Deserialize<'de> for PolicyEnforcement {
     }
 }
 
+impl EnumImpl for PollActivityAction {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollActivityAction,
+            b"created" => PollActivityAction::Created,
+            b"optionAdded" => PollActivityAction::OptionAdded,
+            b"optionChanged" => PollActivityAction::OptionChanged,
+            b"optionRemoved" => PollActivityAction::OptionRemoved,
+            b"settingsChanged" => PollActivityAction::SettingsChanged,
+            b"invited" => PollActivityAction::Invited,
+            b"reminded" => PollActivityAction::Reminded,
+            b"responseDeleted" => PollActivityAction::ResponseDeleted,
+            b"closed" => PollActivityAction::Closed,
+            b"reopened" => PollActivityAction::Reopened,
+            b"finalized" => PollActivityAction::Finalized,
+            b"cancelled" => PollActivityAction::Cancelled,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollActivityAction::Created => "created",
+            PollActivityAction::OptionAdded => "optionAdded",
+            PollActivityAction::OptionChanged => "optionChanged",
+            PollActivityAction::OptionRemoved => "optionRemoved",
+            PollActivityAction::SettingsChanged => "settingsChanged",
+            PollActivityAction::Invited => "invited",
+            PollActivityAction::Reminded => "reminded",
+            PollActivityAction::ResponseDeleted => "responseDeleted",
+            PollActivityAction::Closed => "closed",
+            PollActivityAction::Reopened => "reopened",
+            PollActivityAction::Finalized => "finalized",
+            PollActivityAction::Cancelled => "cancelled",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollActivityAction::Created),
+            1 => Some(PollActivityAction::OptionAdded),
+            2 => Some(PollActivityAction::OptionChanged),
+            3 => Some(PollActivityAction::OptionRemoved),
+            4 => Some(PollActivityAction::SettingsChanged),
+            5 => Some(PollActivityAction::Invited),
+            6 => Some(PollActivityAction::Reminded),
+            7 => Some(PollActivityAction::ResponseDeleted),
+            8 => Some(PollActivityAction::Closed),
+            9 => Some(PollActivityAction::Reopened),
+            10 => Some(PollActivityAction::Finalized),
+            11 => Some(PollActivityAction::Cancelled),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 12;
+}
+
+impl serde::Serialize for PollActivityAction {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollActivityAction {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollAnswer {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollAnswer,
+            b"no" => PollAnswer::No,
+            b"ifNeedBe" => PollAnswer::IfNeedBe,
+            b"yes" => PollAnswer::Yes,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollAnswer::No => "no",
+            PollAnswer::IfNeedBe => "ifNeedBe",
+            PollAnswer::Yes => "yes",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollAnswer::No),
+            1 => Some(PollAnswer::IfNeedBe),
+            2 => Some(PollAnswer::Yes),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for PollAnswer {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollAnswer {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollAutoFinalize {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollAutoFinalize,
+            b"off" => PollAutoFinalize::Off,
+            b"allResponded" => PollAutoFinalize::AllResponded,
+            b"atDeadline" => PollAutoFinalize::AtDeadline,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollAutoFinalize::Off => "off",
+            PollAutoFinalize::AllResponded => "allResponded",
+            PollAutoFinalize::AtDeadline => "atDeadline",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollAutoFinalize::Off),
+            1 => Some(PollAutoFinalize::AllResponded),
+            2 => Some(PollAutoFinalize::AtDeadline),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for PollAutoFinalize {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollAutoFinalize {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollCloseReason {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollCloseReason,
+            b"manual" => PollCloseReason::Manual,
+            b"deadline" => PollCloseReason::Deadline,
+            b"past" => PollCloseReason::Past,
+            b"consensus" => PollCloseReason::Consensus,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollCloseReason::Manual => "manual",
+            PollCloseReason::Deadline => "deadline",
+            PollCloseReason::Past => "past",
+            PollCloseReason::Consensus => "consensus",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollCloseReason::Manual),
+            1 => Some(PollCloseReason::Deadline),
+            2 => Some(PollCloseReason::Past),
+            3 => Some(PollCloseReason::Consensus),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for PollCloseReason {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollCloseReason {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollEditPolicy {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollEditPolicy,
+            b"own" => PollEditPolicy::Own,
+            b"none" => PollEditPolicy::None,
+            b"any" => PollEditPolicy::Any,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollEditPolicy::Own => "own",
+            PollEditPolicy::None => "none",
+            PollEditPolicy::Any => "any",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollEditPolicy::Own),
+            1 => Some(PollEditPolicy::None),
+            2 => Some(PollEditPolicy::Any),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for PollEditPolicy {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollEditPolicy {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollEmailMode {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollEmailMode,
+            b"required" => PollEmailMode::Required,
+            b"optional" => PollEmailMode::Optional,
+            b"off" => PollEmailMode::Off,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollEmailMode::Required => "required",
+            PollEmailMode::Optional => "optional",
+            PollEmailMode::Off => "off",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollEmailMode::Required),
+            1 => Some(PollEmailMode::Optional),
+            2 => Some(PollEmailMode::Off),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for PollEmailMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollEmailMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollKindType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollKindType,
+            b"Times" => PollKindType::Times,
+            b"Grid" => PollKindType::Grid,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollKindType::Times => "Times",
+            PollKindType::Grid => "Grid",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollKindType::Times),
+            1 => Some(PollKindType::Grid),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for PollKindType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollKindType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollNotifyMode {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollNotifyMode,
+            b"each" => PollNotifyMode::Each,
+            b"digest" => PollNotifyMode::Digest,
+            b"off" => PollNotifyMode::Off,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollNotifyMode::Each => "each",
+            PollNotifyMode::Digest => "digest",
+            PollNotifyMode::Off => "off",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollNotifyMode::Each),
+            1 => Some(PollNotifyMode::Digest),
+            2 => Some(PollNotifyMode::Off),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for PollNotifyMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollNotifyMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollOptionTimeType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollOptionTimeType,
+            b"Slot" => PollOptionTimeType::Slot,
+            b"AllDay" => PollOptionTimeType::AllDay,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollOptionTimeType::Slot => "Slot",
+            PollOptionTimeType::AllDay => "AllDay",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollOptionTimeType::Slot),
+            1 => Some(PollOptionTimeType::AllDay),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for PollOptionTimeType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollOptionTimeType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollParticipation {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollParticipation,
+            b"openLink" => PollParticipation::OpenLink,
+            b"invitedOnly" => PollParticipation::InvitedOnly,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollParticipation::OpenLink => "openLink",
+            PollParticipation::InvitedOnly => "invitedOnly",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollParticipation::OpenLink),
+            1 => Some(PollParticipation::InvitedOnly),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for PollParticipation {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollParticipation {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollResponseSource {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollResponseSource,
+            b"invited" => PollResponseSource::Invited,
+            b"openLink" => PollResponseSource::OpenLink,
+            b"organizer" => PollResponseSource::Organizer,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollResponseSource::Invited => "invited",
+            PollResponseSource::OpenLink => "openLink",
+            PollResponseSource::Organizer => "organizer",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollResponseSource::Invited),
+            1 => Some(PollResponseSource::OpenLink),
+            2 => Some(PollResponseSource::Organizer),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for PollResponseSource {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollResponseSource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollResponseStatus {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollResponseStatus,
+            b"invited" => PollResponseStatus::Invited,
+            b"opened" => PollResponseStatus::Opened,
+            b"responded" => PollResponseStatus::Responded,
+            b"declined" => PollResponseStatus::Declined,
+            b"pending" => PollResponseStatus::Pending,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollResponseStatus::Invited => "invited",
+            PollResponseStatus::Opened => "opened",
+            PollResponseStatus::Responded => "responded",
+            PollResponseStatus::Declined => "declined",
+            PollResponseStatus::Pending => "pending",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollResponseStatus::Invited),
+            1 => Some(PollResponseStatus::Opened),
+            2 => Some(PollResponseStatus::Responded),
+            3 => Some(PollResponseStatus::Declined),
+            4 => Some(PollResponseStatus::Pending),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for PollResponseStatus {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollResponseStatus {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PollStatus {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PollStatus,
+            b"open" => PollStatus::Open,
+            b"closed" => PollStatus::Closed,
+            b"scheduled" => PollStatus::Scheduled,
+            b"cancelled" => PollStatus::Cancelled,
+            b"archived" => PollStatus::Archived,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PollStatus::Open => "open",
+            PollStatus::Closed => "closed",
+            PollStatus::Scheduled => "scheduled",
+            PollStatus::Cancelled => "cancelled",
+            PollStatus::Archived => "archived",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PollStatus::Open),
+            1 => Some(PollStatus::Closed),
+            2 => Some(PollStatus::Scheduled),
+            3 => Some(PollStatus::Cancelled),
+            4 => Some(PollStatus::Archived),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 5;
+}
+
+impl serde::Serialize for PollStatus {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PollStatus {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for PostgreSqlRecyclingMethod {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            PostgreSqlRecyclingMethod,
             b"fast" => PostgreSqlRecyclingMethod::Fast,
             b"verified" => PostgreSqlRecyclingMethod::Verified,
             b"clean" => PostgreSqlRecyclingMethod::Clean,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9077,8 +16368,9 @@ impl<'de> serde::Deserialize<'de> for PostgreSqlRecyclingMethod {
 
 impl EnumImpl for ProviderInfo {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ProviderInfo,
             b"providerName" => ProviderInfo::ProviderName,
             b"providerShortName" => ProviderInfo::ProviderShortName,
             b"userDocumentation" => ProviderInfo::UserDocumentation,
@@ -9088,6 +16380,7 @@ impl EnumImpl for ProviderInfo {
             b"logoWidth" => ProviderInfo::LogoWidth,
             b"logoHeight" => ProviderInfo::LogoHeight,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9143,15 +16436,258 @@ impl<'de> serde::Deserialize<'de> for ProviderInfo {
     }
 }
 
+impl EnumImpl for PublicKeyCapability {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PublicKeyCapability,
+            b"aead" => PublicKeyCapability::Aead,
+            b"postQuantum" => PublicKeyCapability::PostQuantum,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PublicKeyCapability::Aead => "aead",
+            PublicKeyCapability::PostQuantum => "postQuantum",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PublicKeyCapability::Aead),
+            1 => Some(PublicKeyCapability::PostQuantum),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for PublicKeyCapability {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PublicKeyCapability {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PublicKeyKind {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PublicKeyKind,
+            b"openPgp" => PublicKeyKind::OpenPgp,
+            b"smime" => PublicKeyKind::Smime,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PublicKeyKind::OpenPgp => "openPgp",
+            PublicKeyKind::Smime => "smime",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PublicKeyKind::OpenPgp),
+            1 => Some(PublicKeyKind::Smime),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for PublicKeyKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PublicKeyKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PublicKeyWarning {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PublicKeyWarning,
+            b"weakRsa" => PublicKeyWarning::WeakRsa,
+            b"noKnownDecryptor" => PublicKeyWarning::NoKnownDecryptor,
+            b"postQuantumOnly" => PublicKeyWarning::PostQuantumOnly,
+            b"expiresSoon" => PublicKeyWarning::ExpiresSoon,
+            b"addressMismatch" => PublicKeyWarning::AddressMismatch,
+            b"unusable" => PublicKeyWarning::Unusable,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PublicKeyWarning::WeakRsa => "weakRsa",
+            PublicKeyWarning::NoKnownDecryptor => "noKnownDecryptor",
+            PublicKeyWarning::PostQuantumOnly => "postQuantumOnly",
+            PublicKeyWarning::ExpiresSoon => "expiresSoon",
+            PublicKeyWarning::AddressMismatch => "addressMismatch",
+            PublicKeyWarning::Unusable => "unusable",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PublicKeyWarning::WeakRsa),
+            1 => Some(PublicKeyWarning::NoKnownDecryptor),
+            2 => Some(PublicKeyWarning::PostQuantumOnly),
+            3 => Some(PublicKeyWarning::ExpiresSoon),
+            4 => Some(PublicKeyWarning::AddressMismatch),
+            5 => Some(PublicKeyWarning::Unusable),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 6;
+}
+
+impl serde::Serialize for PublicKeyWarning {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PublicKeyWarning {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for PublicLinkKind {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PublicLinkKind,
+            b"privacy" => PublicLinkKind::Privacy,
+            b"imprint" => PublicLinkKind::Imprint,
+            b"terms" => PublicLinkKind::Terms,
+            b"accessibility" => PublicLinkKind::Accessibility,
+            b"cookies" => PublicLinkKind::Cookies,
+            b"support" => PublicLinkKind::Support,
+            b"contact" => PublicLinkKind::Contact,
+            b"abuse" => PublicLinkKind::Abuse,
+            b"other" => PublicLinkKind::Other,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PublicLinkKind::Privacy => "privacy",
+            PublicLinkKind::Imprint => "imprint",
+            PublicLinkKind::Terms => "terms",
+            PublicLinkKind::Accessibility => "accessibility",
+            PublicLinkKind::Cookies => "cookies",
+            PublicLinkKind::Support => "support",
+            PublicLinkKind::Contact => "contact",
+            PublicLinkKind::Abuse => "abuse",
+            PublicLinkKind::Other => "other",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PublicLinkKind::Privacy),
+            1 => Some(PublicLinkKind::Imprint),
+            2 => Some(PublicLinkKind::Terms),
+            3 => Some(PublicLinkKind::Accessibility),
+            4 => Some(PublicLinkKind::Cookies),
+            5 => Some(PublicLinkKind::Support),
+            6 => Some(PublicLinkKind::Contact),
+            7 => Some(PublicLinkKind::Abuse),
+            8 => Some(PublicLinkKind::Other),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 9;
+}
+
+impl serde::Serialize for PublicLinkKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PublicLinkKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for PublicStringOptionalType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            PublicStringOptionalType,
             b"None" => PublicStringOptionalType::None,
             b"Value" => PublicStringOptionalType::Value,
             b"EnvironmentVariable" => PublicStringOptionalType::EnvironmentVariable,
             b"File" => PublicStringOptionalType::File,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9199,14 +16735,74 @@ impl<'de> serde::Deserialize<'de> for PublicStringOptionalType {
     }
 }
 
+impl EnumImpl for PublicTextOptionalType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            PublicTextOptionalType,
+            b"None" => PublicTextOptionalType::None,
+            b"Text" => PublicTextOptionalType::Text,
+            b"EnvironmentVariable" => PublicTextOptionalType::EnvironmentVariable,
+            b"File" => PublicTextOptionalType::File,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            PublicTextOptionalType::None => "None",
+            PublicTextOptionalType::Text => "Text",
+            PublicTextOptionalType::EnvironmentVariable => "EnvironmentVariable",
+            PublicTextOptionalType::File => "File",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(PublicTextOptionalType::None),
+            1 => Some(PublicTextOptionalType::Text),
+            2 => Some(PublicTextOptionalType::EnvironmentVariable),
+            3 => Some(PublicTextOptionalType::File),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for PublicTextOptionalType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PublicTextOptionalType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for PublicTextType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            PublicTextType,
             b"Text" => PublicTextType::Text,
             b"EnvironmentVariable" => PublicTextType::EnvironmentVariable,
             b"File" => PublicTextType::File,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9254,11 +16850,13 @@ impl<'de> serde::Deserialize<'de> for PublicTextType {
 
 impl EnumImpl for QueueExpiryType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            QueueExpiryType,
             b"Ttl" => QueueExpiryType::Ttl,
             b"Attempts" => QueueExpiryType::Attempts,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9304,11 +16902,13 @@ impl<'de> serde::Deserialize<'de> for QueueExpiryType {
 
 impl EnumImpl for RecipientFlag {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            RecipientFlag,
             b"dsnSent" => RecipientFlag::DsnSent,
             b"spamPayload" => RecipientFlag::SpamPayload,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9354,13 +16954,15 @@ impl<'de> serde::Deserialize<'de> for RecipientFlag {
 
 impl EnumImpl for RecipientStatusType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            RecipientStatusType,
             b"Scheduled" => RecipientStatusType::Scheduled,
             b"Completed" => RecipientStatusType::Completed,
             b"TemporaryFailure" => RecipientStatusType::TemporaryFailure,
             b"PermanentFailure" => RecipientStatusType::PermanentFailure,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9410,11 +17012,13 @@ impl<'de> serde::Deserialize<'de> for RecipientStatusType {
 
 impl EnumImpl for RedisProtocol {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            RedisProtocol,
             b"resp2" => RedisProtocol::Resp2,
             b"resp3" => RedisProtocol::Resp3,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9458,13 +17062,119 @@ impl<'de> serde::Deserialize<'de> for RedisProtocol {
     }
 }
 
+impl EnumImpl for ResourceBookingType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            ResourceBookingType,
+            b"Automatic" => ResourceBookingType::Automatic,
+            b"Manual" => ResourceBookingType::Manual,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            ResourceBookingType::Automatic => "Automatic",
+            ResourceBookingType::Manual => "Manual",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(ResourceBookingType::Automatic),
+            1 => Some(ResourceBookingType::Manual),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for ResourceBookingType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ResourceBookingType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for ResourceKind {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            ResourceKind,
+            b"room" => ResourceKind::Room,
+            b"equipment" => ResourceKind::Equipment,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            ResourceKind::Room => "room",
+            ResourceKind::Equipment => "equipment",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(ResourceKind::Room),
+            1 => Some(ResourceKind::Equipment),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for ResourceKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ResourceKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for RolesType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            RolesType,
             b"Default" => RolesType::Default,
             b"Custom" => RolesType::Custom,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9510,8 +17220,9 @@ impl<'de> serde::Deserialize<'de> for RolesType {
 
 impl EnumImpl for S3StoreRegionType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            S3StoreRegionType,
             b"UsEast1" => S3StoreRegionType::UsEast1,
             b"UsEast2" => S3StoreRegionType::UsEast2,
             b"UsWest1" => S3StoreRegionType::UsWest1,
@@ -9556,6 +17267,7 @@ impl EnumImpl for S3StoreRegionType {
             b"WaApSoutheast2" => S3StoreRegionType::WaApSoutheast2,
             b"Custom" => S3StoreRegionType::Custom,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9683,16 +17395,16 @@ impl<'de> serde::Deserialize<'de> for S3StoreRegionType {
 
 impl EnumImpl for SearchCalendarField {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SearchCalendarField,
             b"title" => SearchCalendarField::Title,
             b"description" => SearchCalendarField::Description,
             b"location" => SearchCalendarField::Location,
             b"owner" => SearchCalendarField::Owner,
             b"attendee" => SearchCalendarField::Attendee,
-            b"start" => SearchCalendarField::Start,
-            b"uid" => SearchCalendarField::Uid,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9702,8 +17414,6 @@ impl EnumImpl for SearchCalendarField {
             SearchCalendarField::Location => "location",
             SearchCalendarField::Owner => "owner",
             SearchCalendarField::Attendee => "attendee",
-            SearchCalendarField::Start => "start",
-            SearchCalendarField::Uid => "uid",
         }
     }
 
@@ -9718,13 +17428,11 @@ impl EnumImpl for SearchCalendarField {
             2 => Some(SearchCalendarField::Location),
             3 => Some(SearchCalendarField::Owner),
             4 => Some(SearchCalendarField::Attendee),
-            5 => Some(SearchCalendarField::Start),
-            6 => Some(SearchCalendarField::Uid),
             _ => None,
         }
     }
 
-    const COUNT: usize = 7;
+    const COUNT: usize = 5;
 }
 
 impl serde::Serialize for SearchCalendarField {
@@ -9748,8 +17456,9 @@ impl<'de> serde::Deserialize<'de> for SearchCalendarField {
 
 impl EnumImpl for SearchContactField {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SearchContactField,
             b"member" => SearchContactField::Member,
             b"kind" => SearchContactField::Kind,
             b"name" => SearchContactField::Name,
@@ -9760,8 +17469,8 @@ impl EnumImpl for SearchContactField {
             b"onlineService" => SearchContactField::OnlineService,
             b"address" => SearchContactField::Address,
             b"note" => SearchContactField::Note,
-            b"uid" => SearchContactField::Uid,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9776,7 +17485,6 @@ impl EnumImpl for SearchContactField {
             SearchContactField::OnlineService => "onlineService",
             SearchContactField::Address => "address",
             SearchContactField::Note => "note",
-            SearchContactField::Uid => "uid",
         }
     }
 
@@ -9796,12 +17504,11 @@ impl EnumImpl for SearchContactField {
             7 => Some(SearchContactField::OnlineService),
             8 => Some(SearchContactField::Address),
             9 => Some(SearchContactField::Note),
-            10 => Some(SearchContactField::Uid),
             _ => None,
         }
     }
 
-    const COUNT: usize = 11;
+    const COUNT: usize = 10;
 }
 
 impl serde::Serialize for SearchContactField {
@@ -9825,8 +17532,9 @@ impl<'de> serde::Deserialize<'de> for SearchContactField {
 
 impl EnumImpl for SearchEmailField {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SearchEmailField,
             b"from" => SearchEmailField::From,
             b"to" => SearchEmailField::To,
             b"cc" => SearchEmailField::Cc,
@@ -9834,12 +17542,9 @@ impl EnumImpl for SearchEmailField {
             b"subject" => SearchEmailField::Subject,
             b"body" => SearchEmailField::Body,
             b"attachment" => SearchEmailField::Attachment,
-            b"receivedAt" => SearchEmailField::ReceivedAt,
-            b"sentAt" => SearchEmailField::SentAt,
-            b"size" => SearchEmailField::Size,
-            b"hasAttachment" => SearchEmailField::HasAttachment,
             b"headers" => SearchEmailField::Headers,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9851,10 +17556,6 @@ impl EnumImpl for SearchEmailField {
             SearchEmailField::Subject => "subject",
             SearchEmailField::Body => "body",
             SearchEmailField::Attachment => "attachment",
-            SearchEmailField::ReceivedAt => "receivedAt",
-            SearchEmailField::SentAt => "sentAt",
-            SearchEmailField::Size => "size",
-            SearchEmailField::HasAttachment => "hasAttachment",
             SearchEmailField::Headers => "headers",
         }
     }
@@ -9872,16 +17573,12 @@ impl EnumImpl for SearchEmailField {
             4 => Some(SearchEmailField::Subject),
             5 => Some(SearchEmailField::Body),
             6 => Some(SearchEmailField::Attachment),
-            7 => Some(SearchEmailField::ReceivedAt),
-            8 => Some(SearchEmailField::SentAt),
-            9 => Some(SearchEmailField::Size),
-            10 => Some(SearchEmailField::HasAttachment),
-            11 => Some(SearchEmailField::Headers),
+            7 => Some(SearchEmailField::Headers),
             _ => None,
         }
     }
 
-    const COUNT: usize = 12;
+    const COUNT: usize = 8;
 }
 
 impl serde::Serialize for SearchEmailField {
@@ -9905,11 +17602,13 @@ impl<'de> serde::Deserialize<'de> for SearchEmailField {
 
 impl EnumImpl for SearchFileField {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SearchFileField,
             b"name" => SearchFileField::Name,
             b"content" => SearchFileField::Content,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -9955,8 +17654,9 @@ impl<'de> serde::Deserialize<'de> for SearchFileField {
 
 impl EnumImpl for SearchStoreType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SearchStoreType,
             b"Default" => SearchStoreType::Default,
             b"ElasticSearch" => SearchStoreType::ElasticSearch,
             b"Meilisearch" => SearchStoreType::Meilisearch,
@@ -9964,6 +17664,7 @@ impl EnumImpl for SearchStoreType {
             b"PostgreSql" => SearchStoreType::PostgreSql,
             b"MySql" => SearchStoreType::MySql,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10015,68 +17716,17 @@ impl<'de> serde::Deserialize<'de> for SearchStoreType {
     }
 }
 
-impl EnumImpl for SearchTracingField {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
-            value.as_bytes(),
-            b"eventType" => SearchTracingField::EventType,
-            b"queueId" => SearchTracingField::QueueId,
-            b"keywords" => SearchTracingField::Keywords,
-        }
-    }
-
-    fn as_str(&self) -> &'static str {
-        match self {
-            SearchTracingField::EventType => "eventType",
-            SearchTracingField::QueueId => "queueId",
-            SearchTracingField::Keywords => "keywords",
-        }
-    }
-
-    fn to_id(&self) -> u16 {
-        *self as u16
-    }
-
-    fn from_id(id: u16) -> Option<Self> {
-        match id {
-            0 => Some(SearchTracingField::EventType),
-            1 => Some(SearchTracingField::QueueId),
-            2 => Some(SearchTracingField::Keywords),
-            _ => None,
-        }
-    }
-
-    const COUNT: usize = 3;
-}
-
-impl serde::Serialize for SearchTracingField {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for SearchTracingField {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let s = Cow::<str>::deserialize(deserializer)?;
-        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
-    }
-}
-
 impl EnumImpl for SecretKeyOptionalType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SecretKeyOptionalType,
             b"None" => SecretKeyOptionalType::None,
             b"Value" => SecretKeyOptionalType::Value,
             b"EnvironmentVariable" => SecretKeyOptionalType::EnvironmentVariable,
             b"File" => SecretKeyOptionalType::File,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10126,12 +17776,14 @@ impl<'de> serde::Deserialize<'de> for SecretKeyOptionalType {
 
 impl EnumImpl for SecretKeyType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SecretKeyType,
             b"Value" => SecretKeyType::Value,
             b"EnvironmentVariable" => SecretKeyType::EnvironmentVariable,
             b"File" => SecretKeyType::File,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10179,13 +17831,15 @@ impl<'de> serde::Deserialize<'de> for SecretKeyType {
 
 impl EnumImpl for SecretTextOptionalType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SecretTextOptionalType,
             b"None" => SecretTextOptionalType::None,
             b"Text" => SecretTextOptionalType::Text,
             b"EnvironmentVariable" => SecretTextOptionalType::EnvironmentVariable,
             b"File" => SecretTextOptionalType::File,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10235,12 +17889,14 @@ impl<'de> serde::Deserialize<'de> for SecretTextOptionalType {
 
 impl EnumImpl for SecretTextType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SecretTextType,
             b"Text" => SecretTextType::Text,
             b"EnvironmentVariable" => SecretTextType::EnvironmentVariable,
             b"File" => SecretTextType::File,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10288,8 +17944,9 @@ impl<'de> serde::Deserialize<'de> for SecretTextType {
 
 impl EnumImpl for ServiceProtocol {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            ServiceProtocol,
             b"jmap" => ServiceProtocol::Jmap,
             b"imap" => ServiceProtocol::Imap,
             b"pop3" => ServiceProtocol::Pop3,
@@ -10299,6 +17956,7 @@ impl EnumImpl for ServiceProtocol {
             b"webdav" => ServiceProtocol::Webdav,
             b"managesieve" => ServiceProtocol::Managesieve,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10354,10 +18012,69 @@ impl<'de> serde::Deserialize<'de> for ServiceProtocol {
     }
 }
 
+impl EnumImpl for SharedObjectType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            SharedObjectType,
+            b"mailbox" => SharedObjectType::Mailbox,
+            b"calendar" => SharedObjectType::Calendar,
+            b"addressBook" => SharedObjectType::AddressBook,
+            b"fileNode" => SharedObjectType::FileNode,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SharedObjectType::Mailbox => "mailbox",
+            SharedObjectType::Calendar => "calendar",
+            SharedObjectType::AddressBook => "addressBook",
+            SharedObjectType::FileNode => "fileNode",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(SharedObjectType::Mailbox),
+            1 => Some(SharedObjectType::Calendar),
+            2 => Some(SharedObjectType::AddressBook),
+            3 => Some(SharedObjectType::FileNode),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for SharedObjectType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SharedObjectType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for SieveCapability {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SieveCapability,
             b"envelope" => SieveCapability::Envelope,
             b"envelope-dsn" => SieveCapability::EnvelopeDsn,
             b"envelope-deliverby" => SieveCapability::EnvelopeDeliverby,
@@ -10408,6 +18125,7 @@ impl EnumImpl for SieveCapability {
             b"vnd.stalwart.while" => SieveCapability::VndStalwartWhile,
             b"vnd.stalwart.expressions" => SieveCapability::VndStalwartExpressions,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10547,12 +18265,14 @@ impl<'de> serde::Deserialize<'de> for SieveCapability {
 
 impl EnumImpl for Sig0Algorithm {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            Sig0Algorithm,
             b"ecdsa-p256-sha256" => Sig0Algorithm::EcdsaP256Sha256,
             b"ecdsa-p384-sha384" => Sig0Algorithm::EcdsaP384Sha384,
             b"ed25519" => Sig0Algorithm::Ed25519,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10598,14 +18318,304 @@ impl<'de> serde::Deserialize<'de> for Sig0Algorithm {
     }
 }
 
+impl EnumImpl for SmimeCipher {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            SmimeCipher,
+            b"aes128Cbc" => SmimeCipher::Aes128Cbc,
+            b"aes192Cbc" => SmimeCipher::Aes192Cbc,
+            b"aes256Cbc" => SmimeCipher::Aes256Cbc,
+            b"aes128Gcm" => SmimeCipher::Aes128Gcm,
+            b"aes192Gcm" => SmimeCipher::Aes192Gcm,
+            b"aes256Gcm" => SmimeCipher::Aes256Gcm,
+            b"chaCha20Poly1305" => SmimeCipher::ChaCha20Poly1305,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SmimeCipher::Aes128Cbc => "aes128Cbc",
+            SmimeCipher::Aes192Cbc => "aes192Cbc",
+            SmimeCipher::Aes256Cbc => "aes256Cbc",
+            SmimeCipher::Aes128Gcm => "aes128Gcm",
+            SmimeCipher::Aes192Gcm => "aes192Gcm",
+            SmimeCipher::Aes256Gcm => "aes256Gcm",
+            SmimeCipher::ChaCha20Poly1305 => "chaCha20Poly1305",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(SmimeCipher::Aes128Cbc),
+            1 => Some(SmimeCipher::Aes192Cbc),
+            2 => Some(SmimeCipher::Aes256Cbc),
+            3 => Some(SmimeCipher::Aes128Gcm),
+            4 => Some(SmimeCipher::Aes192Gcm),
+            5 => Some(SmimeCipher::Aes256Gcm),
+            6 => Some(SmimeCipher::ChaCha20Poly1305),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 7;
+}
+
+impl serde::Serialize for SmimeCipher {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SmimeCipher {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
+impl EnumImpl for SpamAiLearnType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            SpamAiLearnType,
+            b"Disable" => SpamAiLearnType::Disable,
+            b"Enable" => SpamAiLearnType::Enable,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SpamAiLearnType::Disable => "Disable",
+            SpamAiLearnType::Enable => "Enable",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(SpamAiLearnType::Disable),
+            1 => Some(SpamAiLearnType::Enable),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for SpamAiLearnType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for SpamAiLearnType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for SpamAiMode {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            SpamAiMode,
+            b"Automatic" => SpamAiMode::Automatic,
+            b"Shadow" => SpamAiMode::Shadow,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SpamAiMode::Automatic => "Automatic",
+            SpamAiMode::Shadow => "Shadow",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(SpamAiMode::Automatic),
+            1 => Some(SpamAiMode::Shadow),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for SpamAiMode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for SpamAiMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for SpamAiType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            SpamAiType,
+            b"Disable" => SpamAiType::Disable,
+            b"Enable" => SpamAiType::Enable,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SpamAiType::Disable => "Disable",
+            SpamAiType::Enable => "Enable",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(SpamAiType::Disable),
+            1 => Some(SpamAiType::Enable),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for SpamAiType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for SpamAiType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl EnumImpl for SpamAiWebSearchType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            SpamAiWebSearchType,
+            b"Disable" => SpamAiWebSearchType::Disable,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SpamAiWebSearchType::Disable => "Disable",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(SpamAiWebSearchType::Disable),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 1;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for SpamAiWebSearchType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for SpamAiWebSearchType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetEnd
 impl EnumImpl for SpamClassifierModelType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpamClassifierModelType,
             b"FtrlFh" => SpamClassifierModelType::FtrlFh,
             b"FtrlCcfh" => SpamClassifierModelType::FtrlCcfh,
             b"Disabled" => SpamClassifierModelType::Disabled,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10653,21 +18663,21 @@ impl<'de> serde::Deserialize<'de> for SpamClassifierModelType {
 
 impl EnumImpl for SpamClassifyParameters {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpamClassifyParameters,
             b"bit7" => SpamClassifyParameters::Bit7,
-            b"bit8Mime - 8-bit MIME message content" => SpamClassifyParameters::Bit8Mime8BitMIMEMessageContent,
+            b"bit8Mime" => SpamClassifyParameters::Bit8Mime,
             b"binaryMime" => SpamClassifyParameters::BinaryMime,
             b"smtpUtf8" => SpamClassifyParameters::SmtpUtf8,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
             SpamClassifyParameters::Bit7 => "bit7",
-            SpamClassifyParameters::Bit8Mime8BitMIMEMessageContent => {
-                "bit8Mime - 8-bit MIME message content"
-            }
+            SpamClassifyParameters::Bit8Mime => "bit8Mime",
             SpamClassifyParameters::BinaryMime => "binaryMime",
             SpamClassifyParameters::SmtpUtf8 => "smtpUtf8",
         }
@@ -10680,7 +18690,7 @@ impl EnumImpl for SpamClassifyParameters {
     fn from_id(id: u16) -> Option<Self> {
         match id {
             0 => Some(SpamClassifyParameters::Bit7),
-            1 => Some(SpamClassifyParameters::Bit8Mime8BitMIMEMessageContent),
+            1 => Some(SpamClassifyParameters::Bit8Mime),
             2 => Some(SpamClassifyParameters::BinaryMime),
             3 => Some(SpamClassifyParameters::SmtpUtf8),
             _ => None,
@@ -10711,13 +18721,15 @@ impl<'de> serde::Deserialize<'de> for SpamClassifyParameters {
 
 impl EnumImpl for SpamClassifyResult {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpamClassifyResult,
             b"spam" => SpamClassifyResult::Spam,
             b"ham" => SpamClassifyResult::Ham,
             b"reject" => SpamClassifyResult::Reject,
             b"discard" => SpamClassifyResult::Discard,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10767,12 +18779,14 @@ impl<'de> serde::Deserialize<'de> for SpamClassifyResult {
 
 impl EnumImpl for SpamClassifyTagDisposition {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpamClassifyTagDisposition,
             b"score" => SpamClassifyTagDisposition::Score,
             b"reject" => SpamClassifyTagDisposition::Reject,
             b"discard" => SpamClassifyTagDisposition::Discard,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10820,8 +18834,9 @@ impl<'de> serde::Deserialize<'de> for SpamClassifyTagDisposition {
 
 impl EnumImpl for SpamDnsblServerType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpamDnsblServerType,
             b"Any" => SpamDnsblServerType::Any,
             b"Url" => SpamDnsblServerType::Url,
             b"Domain" => SpamDnsblServerType::Domain,
@@ -10830,6 +18845,7 @@ impl EnumImpl for SpamDnsblServerType {
             b"Header" => SpamDnsblServerType::Header,
             b"Body" => SpamDnsblServerType::Body,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -10883,60 +18899,11 @@ impl<'de> serde::Deserialize<'de> for SpamDnsblServerType {
     }
 }
 
-impl EnumImpl for SpamLlmType {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
-            value.as_bytes(),
-            b"Disable" => SpamLlmType::Disable,
-            b"Enable" => SpamLlmType::Enable,
-        }
-    }
-
-    fn as_str(&self) -> &'static str {
-        match self {
-            SpamLlmType::Disable => "Disable",
-            SpamLlmType::Enable => "Enable",
-        }
-    }
-
-    fn to_id(&self) -> u16 {
-        *self as u16
-    }
-
-    fn from_id(id: u16) -> Option<Self> {
-        match id {
-            0 => Some(SpamLlmType::Disable),
-            1 => Some(SpamLlmType::Enable),
-            _ => None,
-        }
-    }
-
-    const COUNT: usize = 2;
-}
-
-impl serde::Serialize for SpamLlmType {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for SpamLlmType {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let s = Cow::<str>::deserialize(deserializer)?;
-        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
-    }
-}
-
 impl EnumImpl for SpamRuleType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpamRuleType,
             b"Any" => SpamRuleType::Any,
             b"Url" => SpamRuleType::Url,
             b"Domain" => SpamRuleType::Domain,
@@ -10945,6 +18912,7 @@ impl EnumImpl for SpamRuleType {
             b"Header" => SpamRuleType::Header,
             b"Body" => SpamRuleType::Body,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11000,12 +18968,14 @@ impl<'de> serde::Deserialize<'de> for SpamRuleType {
 
 impl EnumImpl for SpamTagType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpamTagType,
             b"Score" => SpamTagType::Score,
             b"Discard" => SpamTagType::Discard,
             b"Reject" => SpamTagType::Reject,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11053,8 +19023,9 @@ impl<'de> serde::Deserialize<'de> for SpamTagType {
 
 impl EnumImpl for SpecialUse {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpecialUse,
             b"inbox" => SpecialUse::Inbox,
             b"trash" => SpecialUse::Trash,
             b"junk" => SpecialUse::Junk,
@@ -11067,6 +19038,7 @@ impl EnumImpl for SpecialUse {
             b"scheduled" => SpecialUse::Scheduled,
             b"snoozed" => SpecialUse::Snoozed,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11130,8 +19102,9 @@ impl<'de> serde::Deserialize<'de> for SpecialUse {
 
 impl EnumImpl for SpfAuthResult {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpfAuthResult,
             b"none" => SpfAuthResult::None,
             b"neutral" => SpfAuthResult::Neutral,
             b"pass" => SpfAuthResult::Pass,
@@ -11140,6 +19113,7 @@ impl EnumImpl for SpfAuthResult {
             b"tempError" => SpfAuthResult::TempError,
             b"permError" => SpfAuthResult::PermError,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11195,12 +19169,14 @@ impl<'de> serde::Deserialize<'de> for SpfAuthResult {
 
 impl EnumImpl for SpfDomainScope {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SpfDomainScope,
             b"helo" => SpfDomainScope::Helo,
             b"mailFrom" => SpfDomainScope::MailFrom,
             b"unspecified" => SpfDomainScope::Unspecified,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11248,13 +19224,15 @@ impl<'de> serde::Deserialize<'de> for SpfDomainScope {
 
 impl EnumImpl for SqlAuthStoreType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SqlAuthStoreType,
             b"Default" => SqlAuthStoreType::Default,
             b"PostgreSql" => SqlAuthStoreType::PostgreSql,
             b"MySql" => SqlAuthStoreType::MySql,
             b"Sqlite" => SqlAuthStoreType::Sqlite,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11304,8 +19282,9 @@ impl<'de> serde::Deserialize<'de> for SqlAuthStoreType {
 
 impl EnumImpl for StorageQuota {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            StorageQuota,
             b"maxEmails" => StorageQuota::MaxEmails,
             b"maxMailboxes" => StorageQuota::MaxMailboxes,
             b"maxEmailSubmissions" => StorageQuota::MaxEmailSubmissions,
@@ -11325,7 +19304,12 @@ impl EnumImpl for StorageQuota {
             b"maxApiKeys" => StorageQuota::MaxApiKeys,
             b"maxPublicKeys" => StorageQuota::MaxPublicKeys,
             b"maxDiskQuota" => StorageQuota::MaxDiskQuota,
+            b"maxPasskeys" => StorageQuota::MaxPasskeys,
+            b"maxBookingPages" => StorageQuota::MaxBookingPages,
+            b"maxPolls" => StorageQuota::MaxPolls,
+            b"maxCalendarLinks" => StorageQuota::MaxCalendarLinks,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11349,6 +19333,10 @@ impl EnumImpl for StorageQuota {
             StorageQuota::MaxApiKeys => "maxApiKeys",
             StorageQuota::MaxPublicKeys => "maxPublicKeys",
             StorageQuota::MaxDiskQuota => "maxDiskQuota",
+            StorageQuota::MaxPasskeys => "maxPasskeys",
+            StorageQuota::MaxBookingPages => "maxBookingPages",
+            StorageQuota::MaxPolls => "maxPolls",
+            StorageQuota::MaxCalendarLinks => "maxCalendarLinks",
         }
     }
 
@@ -11377,11 +19365,15 @@ impl EnumImpl for StorageQuota {
             16 => Some(StorageQuota::MaxApiKeys),
             17 => Some(StorageQuota::MaxPublicKeys),
             18 => Some(StorageQuota::MaxDiskQuota),
+            19 => Some(StorageQuota::MaxPasskeys),
+            20 => Some(StorageQuota::MaxBookingPages),
+            21 => Some(StorageQuota::MaxPolls),
+            22 => Some(StorageQuota::MaxCalendarLinks),
             _ => None,
         }
     }
 
-    const COUNT: usize = 19;
+    const COUNT: usize = 23;
 }
 
 impl serde::Serialize for StorageQuota {
@@ -11405,12 +19397,14 @@ impl<'de> serde::Deserialize<'de> for StorageQuota {
 
 impl EnumImpl for SubAddressingType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            SubAddressingType,
             b"Enabled" => SubAddressingType::Enabled,
             b"Custom" => SubAddressingType::Custom,
             b"Disabled" => SubAddressingType::Disabled,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11456,15 +19450,70 @@ impl<'de> serde::Deserialize<'de> for SubAddressingType {
     }
 }
 
+impl EnumImpl for SymmetricCipher {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            SymmetricCipher,
+            b"aes256Gcm" => SymmetricCipher::Aes256Gcm,
+            b"chacha20Poly1305" => SymmetricCipher::Chacha20Poly1305,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SymmetricCipher::Aes256Gcm => "aes256Gcm",
+            SymmetricCipher::Chacha20Poly1305 => "chacha20Poly1305",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(SymmetricCipher::Aes256Gcm),
+            1 => Some(SymmetricCipher::Chacha20Poly1305),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for SymmetricCipher {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SymmetricCipher {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for TaskAccountMaintenanceType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TaskAccountMaintenanceType,
             b"purge" => TaskAccountMaintenanceType::Purge,
             b"reindex" => TaskAccountMaintenanceType::Reindex,
             b"recalculateImapUid" => TaskAccountMaintenanceType::RecalculateImapUid,
             b"recalculateQuota" => TaskAccountMaintenanceType::RecalculateQuota,
+            b"rebuildShares" => TaskAccountMaintenanceType::RebuildShares,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11473,6 +19522,7 @@ impl EnumImpl for TaskAccountMaintenanceType {
             TaskAccountMaintenanceType::Reindex => "reindex",
             TaskAccountMaintenanceType::RecalculateImapUid => "recalculateImapUid",
             TaskAccountMaintenanceType::RecalculateQuota => "recalculateQuota",
+            TaskAccountMaintenanceType::RebuildShares => "rebuildShares",
         }
     }
 
@@ -11486,11 +19536,12 @@ impl EnumImpl for TaskAccountMaintenanceType {
             1 => Some(TaskAccountMaintenanceType::Reindex),
             2 => Some(TaskAccountMaintenanceType::RecalculateImapUid),
             3 => Some(TaskAccountMaintenanceType::RecalculateQuota),
+            4 => Some(TaskAccountMaintenanceType::RebuildShares),
             _ => None,
         }
     }
 
-    const COUNT: usize = 4;
+    const COUNT: usize = 5;
 }
 
 impl serde::Serialize for TaskAccountMaintenanceType {
@@ -11512,13 +19563,253 @@ impl<'de> serde::Deserialize<'de> for TaskAccountMaintenanceType {
     }
 }
 
+impl EnumImpl for TaskBlobRecodeCompression {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TaskBlobRecodeCompression,
+            b"keep" => TaskBlobRecodeCompression::Keep,
+            b"disable" => TaskBlobRecodeCompression::Disable,
+            b"lz4" => TaskBlobRecodeCompression::Lz4,
+            b"zstd" => TaskBlobRecodeCompression::Zstd,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TaskBlobRecodeCompression::Keep => "keep",
+            TaskBlobRecodeCompression::Disable => "disable",
+            TaskBlobRecodeCompression::Lz4 => "lz4",
+            TaskBlobRecodeCompression::Zstd => "zstd",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TaskBlobRecodeCompression::Keep),
+            1 => Some(TaskBlobRecodeCompression::Disable),
+            2 => Some(TaskBlobRecodeCompression::Lz4),
+            3 => Some(TaskBlobRecodeCompression::Zstd),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for TaskBlobRecodeCompression {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TaskBlobRecodeCompression {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for TaskBlobRecodeEncryptionType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TaskBlobRecodeEncryptionType,
+            b"Keep" => TaskBlobRecodeEncryptionType::Keep,
+            b"Disable" => TaskBlobRecodeEncryptionType::Disable,
+            b"Encrypt" => TaskBlobRecodeEncryptionType::Encrypt,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TaskBlobRecodeEncryptionType::Keep => "Keep",
+            TaskBlobRecodeEncryptionType::Disable => "Disable",
+            TaskBlobRecodeEncryptionType::Encrypt => "Encrypt",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TaskBlobRecodeEncryptionType::Keep),
+            1 => Some(TaskBlobRecodeEncryptionType::Disable),
+            2 => Some(TaskBlobRecodeEncryptionType::Encrypt),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for TaskBlobRecodeEncryptionType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TaskBlobRecodeEncryptionType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for TaskBookingTimeoutKind {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TaskBookingTimeoutKind,
+            b"verification" => TaskBookingTimeoutKind::Verification,
+            b"approval" => TaskBookingTimeoutKind::Approval,
+            b"reschedule" => TaskBookingTimeoutKind::Reschedule,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TaskBookingTimeoutKind::Verification => "verification",
+            TaskBookingTimeoutKind::Approval => "approval",
+            TaskBookingTimeoutKind::Reschedule => "reschedule",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TaskBookingTimeoutKind::Verification),
+            1 => Some(TaskBookingTimeoutKind::Approval),
+            2 => Some(TaskBookingTimeoutKind::Reschedule),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for TaskBookingTimeoutKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TaskBookingTimeoutKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for TaskPollAction {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TaskPollAction,
+            b"reminder" => TaskPollAction::Reminder,
+            b"digest" => TaskPollAction::Digest,
+            b"deadline" => TaskPollAction::Deadline,
+            b"autoClose" => TaskPollAction::AutoClose,
+            b"archive" => TaskPollAction::Archive,
+            b"pendingVoteExpiry" => TaskPollAction::PendingVoteExpiry,
+            b"removeHolds" => TaskPollAction::RemoveHolds,
+            b"voteNotice" => TaskPollAction::VoteNotice,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TaskPollAction::Reminder => "reminder",
+            TaskPollAction::Digest => "digest",
+            TaskPollAction::Deadline => "deadline",
+            TaskPollAction::AutoClose => "autoClose",
+            TaskPollAction::Archive => "archive",
+            TaskPollAction::PendingVoteExpiry => "pendingVoteExpiry",
+            TaskPollAction::RemoveHolds => "removeHolds",
+            TaskPollAction::VoteNotice => "voteNotice",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TaskPollAction::Reminder),
+            1 => Some(TaskPollAction::Digest),
+            2 => Some(TaskPollAction::Deadline),
+            3 => Some(TaskPollAction::AutoClose),
+            4 => Some(TaskPollAction::Archive),
+            5 => Some(TaskPollAction::PendingVoteExpiry),
+            6 => Some(TaskPollAction::RemoveHolds),
+            7 => Some(TaskPollAction::VoteNotice),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 8;
+}
+
+impl serde::Serialize for TaskPollAction {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TaskPollAction {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for TaskRetryStrategyType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TaskRetryStrategyType,
             b"ExponentialBackoff" => TaskRetryStrategyType::ExponentialBackoff,
             b"FixedDelay" => TaskRetryStrategyType::FixedDelay,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11564,14 +19855,16 @@ impl<'de> serde::Deserialize<'de> for TaskRetryStrategyType {
 
 impl EnumImpl for TaskSpamFilterMaintenanceType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TaskSpamFilterMaintenanceType,
             b"train" => TaskSpamFilterMaintenanceType::Train,
             b"retrain" => TaskSpamFilterMaintenanceType::Retrain,
             b"abort" => TaskSpamFilterMaintenanceType::Abort,
             b"reset" => TaskSpamFilterMaintenanceType::Reset,
             b"updateRules" => TaskSpamFilterMaintenanceType::UpdateRules,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11623,12 +19916,15 @@ impl<'de> serde::Deserialize<'de> for TaskSpamFilterMaintenanceType {
 
 impl EnumImpl for TaskStatusType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TaskStatusType,
             b"Pending" => TaskStatusType::Pending,
             b"Retry" => TaskStatusType::Retry,
             b"Failed" => TaskStatusType::Failed,
+            b"Stalled" => TaskStatusType::Stalled,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11636,6 +19932,7 @@ impl EnumImpl for TaskStatusType {
             TaskStatusType::Pending => "Pending",
             TaskStatusType::Retry => "Retry",
             TaskStatusType::Failed => "Failed",
+            TaskStatusType::Stalled => "Stalled",
         }
     }
 
@@ -11648,11 +19945,12 @@ impl EnumImpl for TaskStatusType {
             0 => Some(TaskStatusType::Pending),
             1 => Some(TaskStatusType::Retry),
             2 => Some(TaskStatusType::Failed),
+            3 => Some(TaskStatusType::Stalled),
             _ => None,
         }
     }
 
-    const COUNT: usize = 3;
+    const COUNT: usize = 4;
 }
 
 impl serde::Serialize for TaskStatusType {
@@ -11675,9 +19973,14 @@ impl<'de> serde::Deserialize<'de> for TaskStatusType {
 }
 
 impl EnumImpl for TaskStoreMaintenanceType {
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TaskStoreMaintenanceType,
             b"reindexAccounts" => TaskStoreMaintenanceType::ReindexAccounts,
             b"reindexTelemetry" => TaskStoreMaintenanceType::ReindexTelemetry,
             b"purgeAccounts" => TaskStoreMaintenanceType::PurgeAccounts,
@@ -11691,28 +19994,69 @@ impl EnumImpl for TaskStoreMaintenanceType {
             b"removeLockQueueMessage" => TaskStoreMaintenanceType::RemoveLockQueueMessage,
             b"removeLockTask" => TaskStoreMaintenanceType::RemoveLockTask,
             b"removeLockDav" => TaskStoreMaintenanceType::RemoveLockDav,
-            b"removeSieveId" => TaskStoreMaintenanceType::RemoveSieveId,
             b"removeGreylist" => TaskStoreMaintenanceType::RemoveGreylist,
+            b"backup" => TaskStoreMaintenanceType::Backup,
+            b"repairBlobMirror" => TaskStoreMaintenanceType::RepairBlobMirror,
         }
+        .copied()
+    }
+
+    // SPDX-SnippetEnd
+    #[cfg(not(feature = "enterprise"))]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TaskStoreMaintenanceType,
+            b"reindexAccounts" => TaskStoreMaintenanceType::ReindexAccounts,
+            b"purgeAccounts" => TaskStoreMaintenanceType::PurgeAccounts,
+            b"purgeData" => TaskStoreMaintenanceType::PurgeData,
+            b"purgeBlob" => TaskStoreMaintenanceType::PurgeBlob,
+            b"resetRateLimiters" => TaskStoreMaintenanceType::ResetRateLimiters,
+            b"resetUserQuotas" => TaskStoreMaintenanceType::ResetUserQuotas,
+            b"resetBlobQuotas" => TaskStoreMaintenanceType::ResetBlobQuotas,
+            b"removeAuthTokens" => TaskStoreMaintenanceType::RemoveAuthTokens,
+            b"removeLockQueueMessage" => TaskStoreMaintenanceType::RemoveLockQueueMessage,
+            b"removeLockTask" => TaskStoreMaintenanceType::RemoveLockTask,
+            b"removeLockDav" => TaskStoreMaintenanceType::RemoveLockDav,
+            b"removeGreylist" => TaskStoreMaintenanceType::RemoveGreylist,
+            b"backup" => TaskStoreMaintenanceType::Backup,
+        }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
             TaskStoreMaintenanceType::ReindexAccounts => "reindexAccounts",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             TaskStoreMaintenanceType::ReindexTelemetry => "reindexTelemetry",
+            // SPDX-SnippetEnd
             TaskStoreMaintenanceType::PurgeAccounts => "purgeAccounts",
             TaskStoreMaintenanceType::PurgeData => "purgeData",
             TaskStoreMaintenanceType::PurgeBlob => "purgeBlob",
             TaskStoreMaintenanceType::ResetRateLimiters => "resetRateLimiters",
             TaskStoreMaintenanceType::ResetUserQuotas => "resetUserQuotas",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             TaskStoreMaintenanceType::ResetTenantQuotas => "resetTenantQuotas",
+            // SPDX-SnippetEnd
             TaskStoreMaintenanceType::ResetBlobQuotas => "resetBlobQuotas",
             TaskStoreMaintenanceType::RemoveAuthTokens => "removeAuthTokens",
             TaskStoreMaintenanceType::RemoveLockQueueMessage => "removeLockQueueMessage",
             TaskStoreMaintenanceType::RemoveLockTask => "removeLockTask",
             TaskStoreMaintenanceType::RemoveLockDav => "removeLockDav",
-            TaskStoreMaintenanceType::RemoveSieveId => "removeSieveId",
             TaskStoreMaintenanceType::RemoveGreylist => "removeGreylist",
+            TaskStoreMaintenanceType::Backup => "backup",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            TaskStoreMaintenanceType::RepairBlobMirror => "repairBlobMirror",
+            // SPDX-SnippetEnd
         }
     }
 
@@ -11723,25 +20067,41 @@ impl EnumImpl for TaskStoreMaintenanceType {
     fn from_id(id: u16) -> Option<Self> {
         match id {
             0 => Some(TaskStoreMaintenanceType::ReindexAccounts),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             1 => Some(TaskStoreMaintenanceType::ReindexTelemetry),
+            // SPDX-SnippetEnd
             2 => Some(TaskStoreMaintenanceType::PurgeAccounts),
             3 => Some(TaskStoreMaintenanceType::PurgeData),
             4 => Some(TaskStoreMaintenanceType::PurgeBlob),
             5 => Some(TaskStoreMaintenanceType::ResetRateLimiters),
             6 => Some(TaskStoreMaintenanceType::ResetUserQuotas),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             7 => Some(TaskStoreMaintenanceType::ResetTenantQuotas),
+            // SPDX-SnippetEnd
             8 => Some(TaskStoreMaintenanceType::ResetBlobQuotas),
             9 => Some(TaskStoreMaintenanceType::RemoveAuthTokens),
             10 => Some(TaskStoreMaintenanceType::RemoveLockQueueMessage),
             11 => Some(TaskStoreMaintenanceType::RemoveLockTask),
             12 => Some(TaskStoreMaintenanceType::RemoveLockDav),
-            13 => Some(TaskStoreMaintenanceType::RemoveSieveId),
-            14 => Some(TaskStoreMaintenanceType::RemoveGreylist),
+            13 => Some(TaskStoreMaintenanceType::RemoveGreylist),
+            14 => Some(TaskStoreMaintenanceType::Backup),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            15 => Some(TaskStoreMaintenanceType::RepairBlobMirror),
+            // SPDX-SnippetEnd
             _ => None,
         }
     }
 
-    const COUNT: usize = 15;
+    const COUNT: usize = 16;
 }
 
 impl serde::Serialize for TaskStoreMaintenanceType {
@@ -11763,12 +20123,18 @@ impl<'de> serde::Deserialize<'de> for TaskStoreMaintenanceType {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for TaskTenantMaintenanceType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TaskTenantMaintenanceType,
             b"recalculateQuota" => TaskTenantMaintenanceType::RecalculateQuota,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11791,6 +20157,7 @@ impl EnumImpl for TaskTenantMaintenanceType {
     const COUNT: usize = 1;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for TaskTenantMaintenanceType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -11800,6 +20167,7 @@ impl serde::Serialize for TaskTenantMaintenanceType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for TaskTenantMaintenanceType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -11810,13 +20178,16 @@ impl<'de> serde::Deserialize<'de> for TaskTenantMaintenanceType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for TaskType {
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
-            b"IndexDocument" => TaskType::IndexDocument,
-            b"UnindexDocument" => TaskType::UnindexDocument,
-            b"IndexTrace" => TaskType::IndexTrace,
+            TaskType,
             b"CalendarAlarmEmail" => TaskType::CalendarAlarmEmail,
             b"CalendarAlarmNotification" => TaskType::CalendarAlarmNotification,
             b"CalendarItipMessage" => TaskType::CalendarItipMessage,
@@ -11832,29 +20203,84 @@ impl EnumImpl for TaskType {
             b"AcmeRenewal" => TaskType::AcmeRenewal,
             b"DkimManagement" => TaskType::DkimManagement,
             b"DnsManagement" => TaskType::DnsManagement,
+            b"ShareRevokeCleanup" => TaskType::ShareRevokeCleanup,
+            b"DmarcReportWindow" => TaskType::DmarcReportWindow,
+            b"TlsReportWindow" => TaskType::TlsReportWindow,
+            b"ExternalPublicKeyMaintenance" => TaskType::ExternalPublicKeyMaintenance,
+            b"BlobRecode" => TaskType::BlobRecode,
+            b"BookingMessage" => TaskType::BookingMessage,
+            b"BookingTimeout" => TaskType::BookingTimeout,
+            b"PollMessage" => TaskType::PollMessage,
         }
+        .copied()
+    }
+
+    // SPDX-SnippetEnd
+    #[cfg(not(feature = "enterprise"))]
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TaskType,
+            b"CalendarAlarmEmail" => TaskType::CalendarAlarmEmail,
+            b"CalendarAlarmNotification" => TaskType::CalendarAlarmNotification,
+            b"CalendarItipMessage" => TaskType::CalendarItipMessage,
+            b"MergeThreads" => TaskType::MergeThreads,
+            b"DmarcReport" => TaskType::DmarcReport,
+            b"TlsReport" => TaskType::TlsReport,
+            b"DestroyAccount" => TaskType::DestroyAccount,
+            b"AccountMaintenance" => TaskType::AccountMaintenance,
+            b"StoreMaintenance" => TaskType::StoreMaintenance,
+            b"SpamFilterMaintenance" => TaskType::SpamFilterMaintenance,
+            b"AcmeRenewal" => TaskType::AcmeRenewal,
+            b"DkimManagement" => TaskType::DkimManagement,
+            b"DnsManagement" => TaskType::DnsManagement,
+            b"ShareRevokeCleanup" => TaskType::ShareRevokeCleanup,
+            b"DmarcReportWindow" => TaskType::DmarcReportWindow,
+            b"TlsReportWindow" => TaskType::TlsReportWindow,
+            b"ExternalPublicKeyMaintenance" => TaskType::ExternalPublicKeyMaintenance,
+            b"BlobRecode" => TaskType::BlobRecode,
+            b"BookingMessage" => TaskType::BookingMessage,
+            b"BookingTimeout" => TaskType::BookingTimeout,
+            b"PollMessage" => TaskType::PollMessage,
+        }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
         match self {
-            TaskType::IndexDocument => "IndexDocument",
-            TaskType::UnindexDocument => "UnindexDocument",
-            TaskType::IndexTrace => "IndexTrace",
             TaskType::CalendarAlarmEmail => "CalendarAlarmEmail",
             TaskType::CalendarAlarmNotification => "CalendarAlarmNotification",
             TaskType::CalendarItipMessage => "CalendarItipMessage",
             TaskType::MergeThreads => "MergeThreads",
             TaskType::DmarcReport => "DmarcReport",
             TaskType::TlsReport => "TlsReport",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             TaskType::RestoreArchivedItem => "RestoreArchivedItem",
+            // SPDX-SnippetEnd
             TaskType::DestroyAccount => "DestroyAccount",
             TaskType::AccountMaintenance => "AccountMaintenance",
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             TaskType::TenantMaintenance => "TenantMaintenance",
+            // SPDX-SnippetEnd
             TaskType::StoreMaintenance => "StoreMaintenance",
             TaskType::SpamFilterMaintenance => "SpamFilterMaintenance",
             TaskType::AcmeRenewal => "AcmeRenewal",
             TaskType::DkimManagement => "DkimManagement",
             TaskType::DnsManagement => "DnsManagement",
+            TaskType::ShareRevokeCleanup => "ShareRevokeCleanup",
+            TaskType::DmarcReportWindow => "DmarcReportWindow",
+            TaskType::TlsReportWindow => "TlsReportWindow",
+            TaskType::ExternalPublicKeyMaintenance => "ExternalPublicKeyMaintenance",
+            TaskType::BlobRecode => "BlobRecode",
+            TaskType::BookingMessage => "BookingMessage",
+            TaskType::BookingTimeout => "BookingTimeout",
+            TaskType::PollMessage => "PollMessage",
         }
     }
 
@@ -11864,29 +20290,82 @@ impl EnumImpl for TaskType {
 
     fn from_id(id: u16) -> Option<Self> {
         match id {
-            0 => Some(TaskType::IndexDocument),
-            1 => Some(TaskType::UnindexDocument),
-            2 => Some(TaskType::IndexTrace),
-            3 => Some(TaskType::CalendarAlarmEmail),
-            4 => Some(TaskType::CalendarAlarmNotification),
-            5 => Some(TaskType::CalendarItipMessage),
-            6 => Some(TaskType::MergeThreads),
-            7 => Some(TaskType::DmarcReport),
-            8 => Some(TaskType::TlsReport),
-            9 => Some(TaskType::RestoreArchivedItem),
-            10 => Some(TaskType::DestroyAccount),
-            11 => Some(TaskType::AccountMaintenance),
-            12 => Some(TaskType::TenantMaintenance),
-            13 => Some(TaskType::StoreMaintenance),
-            14 => Some(TaskType::SpamFilterMaintenance),
-            15 => Some(TaskType::AcmeRenewal),
-            16 => Some(TaskType::DkimManagement),
-            17 => Some(TaskType::DnsManagement),
+            0 => Some(TaskType::CalendarAlarmEmail),
+            1 => Some(TaskType::CalendarAlarmNotification),
+            2 => Some(TaskType::CalendarItipMessage),
+            3 => Some(TaskType::MergeThreads),
+            4 => Some(TaskType::DmarcReport),
+            5 => Some(TaskType::TlsReport),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            6 => Some(TaskType::RestoreArchivedItem),
+            // SPDX-SnippetEnd
+            7 => Some(TaskType::DestroyAccount),
+            8 => Some(TaskType::AccountMaintenance),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            9 => Some(TaskType::TenantMaintenance),
+            // SPDX-SnippetEnd
+            10 => Some(TaskType::StoreMaintenance),
+            11 => Some(TaskType::SpamFilterMaintenance),
+            12 => Some(TaskType::AcmeRenewal),
+            13 => Some(TaskType::DkimManagement),
+            14 => Some(TaskType::DnsManagement),
+            15 => Some(TaskType::ShareRevokeCleanup),
+            16 => Some(TaskType::DmarcReportWindow),
+            17 => Some(TaskType::TlsReportWindow),
+            18 => Some(TaskType::ExternalPublicKeyMaintenance),
+            19 => Some(TaskType::BlobRecode),
+            20 => Some(TaskType::BookingMessage),
+            21 => Some(TaskType::BookingTimeout),
+            22 => Some(TaskType::PollMessage),
             _ => None,
         }
     }
 
-    const COUNT: usize = 18;
+    const COUNT: usize = 23;
+}
+
+impl TaskType {
+    pub const ALL: &[TaskType] = &[
+        TaskType::CalendarAlarmEmail,
+        TaskType::CalendarAlarmNotification,
+        TaskType::CalendarItipMessage,
+        TaskType::MergeThreads,
+        TaskType::DmarcReport,
+        TaskType::TlsReport,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        TaskType::RestoreArchivedItem,
+        // SPDX-SnippetEnd
+        TaskType::DestroyAccount,
+        TaskType::AccountMaintenance,
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        TaskType::TenantMaintenance,
+        // SPDX-SnippetEnd
+        TaskType::StoreMaintenance,
+        TaskType::SpamFilterMaintenance,
+        TaskType::AcmeRenewal,
+        TaskType::DkimManagement,
+        TaskType::DnsManagement,
+        TaskType::ShareRevokeCleanup,
+        TaskType::DmarcReportWindow,
+        TaskType::TlsReportWindow,
+        TaskType::ExternalPublicKeyMaintenance,
+        TaskType::BlobRecode,
+        TaskType::BookingMessage,
+        TaskType::BookingTimeout,
+        TaskType::PollMessage,
+    ];
 }
 
 impl serde::Serialize for TaskType {
@@ -11908,10 +20387,15 @@ impl<'de> serde::Deserialize<'de> for TaskType {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for TenantStorageQuota {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TenantStorageQuota,
             b"maxAccounts" => TenantStorageQuota::MaxAccounts,
             b"maxGroups" => TenantStorageQuota::MaxGroups,
             b"maxDomains" => TenantStorageQuota::MaxDomains,
@@ -11923,7 +20407,9 @@ impl EnumImpl for TenantStorageQuota {
             b"maxDirectories" => TenantStorageQuota::MaxDirectories,
             b"maxAcmeProviders" => TenantStorageQuota::MaxAcmeProviders,
             b"maxDiskQuota" => TenantStorageQuota::MaxDiskQuota,
+            b"maxVideoProviders" => TenantStorageQuota::MaxVideoProviders,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -11939,6 +20425,7 @@ impl EnumImpl for TenantStorageQuota {
             TenantStorageQuota::MaxDirectories => "maxDirectories",
             TenantStorageQuota::MaxAcmeProviders => "maxAcmeProviders",
             TenantStorageQuota::MaxDiskQuota => "maxDiskQuota",
+            TenantStorageQuota::MaxVideoProviders => "maxVideoProviders",
         }
     }
 
@@ -11959,13 +20446,15 @@ impl EnumImpl for TenantStorageQuota {
             8 => Some(TenantStorageQuota::MaxDirectories),
             9 => Some(TenantStorageQuota::MaxAcmeProviders),
             10 => Some(TenantStorageQuota::MaxDiskQuota),
+            11 => Some(TenantStorageQuota::MaxVideoProviders),
             _ => None,
         }
     }
 
-    const COUNT: usize = 11;
+    const COUNT: usize = 12;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for TenantStorageQuota {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -11975,6 +20464,7 @@ impl serde::Serialize for TenantStorageQuota {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for TenantStorageQuota {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -11985,6 +20475,7 @@ impl<'de> serde::Deserialize<'de> for TenantStorageQuota {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for TimeZone {
     fn parse(value: &str) -> Option<Self> {
         hashify::map! {
@@ -13827,8 +22318,9 @@ impl<'de> serde::Deserialize<'de> for TimeZone {
 
 impl EnumImpl for TlsCipherSuite {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TlsCipherSuite,
             b"tls13-aes-256-gcm-sha384" => TlsCipherSuite::Tls13Aes256GcmSha384,
             b"tls13-aes-128-gcm-sha256" => TlsCipherSuite::Tls13Aes128GcmSha256,
             b"tls13-chacha20-poly1305-sha256" => TlsCipherSuite::Tls13Chacha20Poly1305Sha256,
@@ -13839,6 +22331,7 @@ impl EnumImpl for TlsCipherSuite {
             b"tls-ecdhe-rsa-with-aes-128-gcm-sha256" => TlsCipherSuite::TlsEcdheRsaWithAes128GcmSha256,
             b"tls-ecdhe-rsa-with-chacha20-poly1305-sha256" => TlsCipherSuite::TlsEcdheRsaWithChacha20Poly1305Sha256,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -13908,15 +22401,179 @@ impl<'de> serde::Deserialize<'de> for TlsCipherSuite {
     }
 }
 
+impl EnumImpl for TlsClientAuthType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TlsClientAuthType,
+            b"Disabled" => TlsClientAuthType::Disabled,
+            b"Required" => TlsClientAuthType::Required,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TlsClientAuthType::Disabled => "Disabled",
+            TlsClientAuthType::Required => "Required",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TlsClientAuthType::Disabled),
+            1 => Some(TlsClientAuthType::Required),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for TlsClientAuthType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TlsClientAuthType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for TlsClientSettingsType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TlsClientSettingsType,
+            b"Default" => TlsClientSettingsType::Default,
+            b"Custom" => TlsClientSettingsType::Custom,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TlsClientSettingsType::Default => "Default",
+            TlsClientSettingsType::Custom => "Custom",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TlsClientSettingsType::Default),
+            1 => Some(TlsClientSettingsType::Custom),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for TlsClientSettingsType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TlsClientSettingsType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for TlsKeyExchangeGroup {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TlsKeyExchangeGroup,
+            b"x25519mlkem768" => TlsKeyExchangeGroup::X25519mlkem768,
+            b"secp384r1" => TlsKeyExchangeGroup::Secp384r1,
+            b"x25519" => TlsKeyExchangeGroup::X25519,
+            b"secp256r1" => TlsKeyExchangeGroup::Secp256r1,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TlsKeyExchangeGroup::X25519mlkem768 => "x25519mlkem768",
+            TlsKeyExchangeGroup::Secp384r1 => "secp384r1",
+            TlsKeyExchangeGroup::X25519 => "x25519",
+            TlsKeyExchangeGroup::Secp256r1 => "secp256r1",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TlsKeyExchangeGroup::X25519mlkem768),
+            1 => Some(TlsKeyExchangeGroup::Secp384r1),
+            2 => Some(TlsKeyExchangeGroup::X25519),
+            3 => Some(TlsKeyExchangeGroup::Secp256r1),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for TlsKeyExchangeGroup {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TlsKeyExchangeGroup {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
 impl EnumImpl for TlsPolicyType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TlsPolicyType,
             b"tlsa" => TlsPolicyType::Tlsa,
             b"sts" => TlsPolicyType::Sts,
             b"noPolicyFound" => TlsPolicyType::NoPolicyFound,
             b"other" => TlsPolicyType::Other,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -13966,8 +22623,9 @@ impl<'de> serde::Deserialize<'de> for TlsPolicyType {
 
 impl EnumImpl for TlsResultType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TlsResultType,
             b"startTlsNotSupported" => TlsResultType::StartTlsNotSupported,
             b"certificateHostMismatch" => TlsResultType::CertificateHostMismatch,
             b"certificateExpired" => TlsResultType::CertificateExpired,
@@ -13981,6 +22639,7 @@ impl EnumImpl for TlsResultType {
             b"stsWebpkiInvalid" => TlsResultType::StsWebpkiInvalid,
             b"other" => TlsResultType::Other,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14046,11 +22705,13 @@ impl<'de> serde::Deserialize<'de> for TlsResultType {
 
 impl EnumImpl for TlsVersion {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TlsVersion,
             b"tls12" => TlsVersion::Tls12,
             b"tls13" => TlsVersion::Tls13,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14094,10 +22755,15 @@ impl<'de> serde::Deserialize<'de> for TlsVersion {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for TraceValueType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TraceValueType,
             b"String" => TraceValueType::String,
             b"UnsignedInt" => TraceValueType::UnsignedInt,
             b"Integer" => TraceValueType::Integer,
@@ -14110,6 +22776,7 @@ impl EnumImpl for TraceValueType {
             b"Event" => TraceValueType::Event,
             b"Null" => TraceValueType::Null,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14152,6 +22819,7 @@ impl EnumImpl for TraceValueType {
     const COUNT: usize = 11;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for TraceValueType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -14161,6 +22829,7 @@ impl serde::Serialize for TraceValueType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for TraceValueType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -14171,16 +22840,19 @@ impl<'de> serde::Deserialize<'de> for TraceValueType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for TracerType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TracerType,
             b"Log" => TracerType::Log,
             b"Stdout" => TracerType::Stdout,
             b"Journal" => TracerType::Journal,
             b"OtelHttp" => TracerType::OtelHttp,
             b"OtelGrpc" => TracerType::OtelGrpc,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14232,14 +22904,16 @@ impl<'de> serde::Deserialize<'de> for TracerType {
 
 impl EnumImpl for TracingLevel {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TracingLevel,
             b"error" => TracingLevel::Error,
             b"warn" => TracingLevel::Warn,
             b"info" => TracingLevel::Info,
             b"debug" => TracingLevel::Debug,
             b"trace" => TracingLevel::Trace,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14291,8 +22965,9 @@ impl<'de> serde::Deserialize<'de> for TracingLevel {
 
 impl EnumImpl for TracingLevelOpt {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TracingLevelOpt,
             b"disable" => TracingLevelOpt::Disable,
             b"error" => TracingLevelOpt::Error,
             b"warn" => TracingLevelOpt::Warn,
@@ -14300,6 +22975,7 @@ impl EnumImpl for TracingLevelOpt {
             b"debug" => TracingLevelOpt::Debug,
             b"trace" => TracingLevelOpt::Trace,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14351,16 +23027,22 @@ impl<'de> serde::Deserialize<'de> for TracingLevelOpt {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
 impl EnumImpl for TracingStoreType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TracingStoreType,
             b"Disabled" => TracingStoreType::Disabled,
             b"Default" => TracingStoreType::Default,
             b"FoundationDb" => TracingStoreType::FoundationDb,
             b"PostgreSql" => TracingStoreType::PostgreSql,
             b"MySql" => TracingStoreType::MySql,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14391,6 +23073,7 @@ impl EnumImpl for TracingStoreType {
     const COUNT: usize = 5;
 }
 
+#[cfg(feature = "enterprise")]
 impl serde::Serialize for TracingStoreType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -14400,6 +23083,7 @@ impl serde::Serialize for TracingStoreType {
     }
 }
 
+#[cfg(feature = "enterprise")]
 impl<'de> serde::Deserialize<'de> for TracingStoreType {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -14410,10 +23094,12 @@ impl<'de> serde::Deserialize<'de> for TracingStoreType {
     }
 }
 
+// SPDX-SnippetEnd
 impl EnumImpl for TsigAlgorithm {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            TsigAlgorithm,
             b"hmac-md5" => TsigAlgorithm::HmacMd5,
             b"gss" => TsigAlgorithm::Gss,
             b"hmac-sha1" => TsigAlgorithm::HmacSha1,
@@ -14425,6 +23111,7 @@ impl EnumImpl for TsigAlgorithm {
             b"hmac-sha512" => TsigAlgorithm::HmacSha512,
             b"hmac-sha512-256" => TsigAlgorithm::HmacSha512256,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14484,14 +23171,75 @@ impl<'de> serde::Deserialize<'de> for TsigAlgorithm {
     }
 }
 
+// SPDX-SnippetBegin
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+// SPDX-License-Identifier: LicenseRef-SEL
+#[cfg(feature = "enterprise")]
+impl EnumImpl for TwilioWhatsAppType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            TwilioWhatsAppType,
+            b"Disabled" => TwilioWhatsAppType::Disabled,
+            b"Enabled" => TwilioWhatsAppType::Enabled,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            TwilioWhatsAppType::Disabled => "Disabled",
+            TwilioWhatsAppType::Enabled => "Enabled",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(TwilioWhatsAppType::Disabled),
+            1 => Some(TwilioWhatsAppType::Enabled),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+#[cfg(feature = "enterprise")]
+impl serde::Serialize for TwilioWhatsAppType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl<'de> serde::Deserialize<'de> for TwilioWhatsAppType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+// SPDX-SnippetEnd
 impl EnumImpl for UserRolesType {
     fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map! {
+        hashify::map! {
             value.as_bytes(),
+            UserRolesType,
             b"User" => UserRolesType::User,
             b"Admin" => UserRolesType::Admin,
             b"Custom" => UserRolesType::Custom,
         }
+        .copied()
     }
 
     fn as_str(&self) -> &'static str {
@@ -14528,6 +23276,516 @@ impl serde::Serialize for UserRolesType {
 }
 
 impl<'de> serde::Deserialize<'de> for UserRolesType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VCardVersion {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VCardVersion,
+            b"v4" => VCardVersion::V4,
+            b"v3" => VCardVersion::V3,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VCardVersion::V4 => "v4",
+            VCardVersion::V3 => "v3",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VCardVersion::V4),
+            1 => Some(VCardVersion::V3),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for VCardVersion {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VCardVersion {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VideoChecksumAlgorithm {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VideoChecksumAlgorithm,
+            b"sha1" => VideoChecksumAlgorithm::Sha1,
+            b"sha256" => VideoChecksumAlgorithm::Sha256,
+            b"sha384" => VideoChecksumAlgorithm::Sha384,
+            b"sha512" => VideoChecksumAlgorithm::Sha512,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VideoChecksumAlgorithm::Sha1 => "sha1",
+            VideoChecksumAlgorithm::Sha256 => "sha256",
+            VideoChecksumAlgorithm::Sha384 => "sha384",
+            VideoChecksumAlgorithm::Sha512 => "sha512",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VideoChecksumAlgorithm::Sha1),
+            1 => Some(VideoChecksumAlgorithm::Sha256),
+            2 => Some(VideoChecksumAlgorithm::Sha384),
+            3 => Some(VideoChecksumAlgorithm::Sha512),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 4;
+}
+
+impl serde::Serialize for VideoChecksumAlgorithm {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VideoChecksumAlgorithm {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VideoGaleneKeyType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VideoGaleneKeyType,
+            b"Hs256" => VideoGaleneKeyType::Hs256,
+            b"Es256" => VideoGaleneKeyType::Es256,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VideoGaleneKeyType::Hs256 => "Hs256",
+            VideoGaleneKeyType::Es256 => "Es256",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VideoGaleneKeyType::Hs256),
+            1 => Some(VideoGaleneKeyType::Es256),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for VideoGaleneKeyType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VideoGaleneKeyType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VideoGuestPolicy {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VideoGuestPolicy,
+            b"alwaysAccept" => VideoGuestPolicy::AlwaysAccept,
+            b"askModerator" => VideoGuestPolicy::AskModerator,
+            b"alwaysDeny" => VideoGuestPolicy::AlwaysDeny,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VideoGuestPolicy::AlwaysAccept => "alwaysAccept",
+            VideoGuestPolicy::AskModerator => "askModerator",
+            VideoGuestPolicy::AlwaysDeny => "alwaysDeny",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VideoGuestPolicy::AlwaysAccept),
+            1 => Some(VideoGuestPolicy::AskModerator),
+            2 => Some(VideoGuestPolicy::AlwaysDeny),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for VideoGuestPolicy {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VideoGuestPolicy {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VideoJitsiAuthType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VideoJitsiAuthType,
+            b"None" => VideoJitsiAuthType::None,
+            b"Token" => VideoJitsiAuthType::Token,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VideoJitsiAuthType::None => "None",
+            VideoJitsiAuthType::Token => "Token",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VideoJitsiAuthType::None),
+            1 => Some(VideoJitsiAuthType::Token),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for VideoJitsiAuthType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VideoJitsiAuthType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VideoMiroTalkPresenterType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VideoMiroTalkPresenterType,
+            b"FirstToJoin" => VideoMiroTalkPresenterType::FirstToJoin,
+            b"HostUser" => VideoMiroTalkPresenterType::HostUser,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VideoMiroTalkPresenterType::FirstToJoin => "FirstToJoin",
+            VideoMiroTalkPresenterType::HostUser => "HostUser",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VideoMiroTalkPresenterType::FirstToJoin),
+            1 => Some(VideoMiroTalkPresenterType::HostUser),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 2;
+}
+
+impl serde::Serialize for VideoMiroTalkPresenterType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VideoMiroTalkPresenterType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VideoProviderType {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VideoProviderType,
+            b"Jitsi" => VideoProviderType::Jitsi,
+            b"Galene" => VideoProviderType::Galene,
+            b"Zoom" => VideoProviderType::Zoom,
+            b"BigBlueButton" => VideoProviderType::BigBlueButton,
+            b"OpenVidu" => VideoProviderType::OpenVidu,
+            b"MiroTalk" => VideoProviderType::MiroTalk,
+            b"UrlTemplate" => VideoProviderType::UrlTemplate,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VideoProviderType::Jitsi => "Jitsi",
+            VideoProviderType::Galene => "Galene",
+            VideoProviderType::Zoom => "Zoom",
+            VideoProviderType::BigBlueButton => "BigBlueButton",
+            VideoProviderType::OpenVidu => "OpenVidu",
+            VideoProviderType::MiroTalk => "MiroTalk",
+            VideoProviderType::UrlTemplate => "UrlTemplate",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VideoProviderType::Jitsi),
+            1 => Some(VideoProviderType::Galene),
+            2 => Some(VideoProviderType::Zoom),
+            3 => Some(VideoProviderType::BigBlueButton),
+            4 => Some(VideoProviderType::OpenVidu),
+            5 => Some(VideoProviderType::MiroTalk),
+            6 => Some(VideoProviderType::UrlTemplate),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 7;
+}
+
+impl serde::Serialize for VideoProviderType {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VideoProviderType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for VideoZoomGuestEntry {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            VideoZoomGuestEntry,
+            b"afterHost" => VideoZoomGuestEntry::AfterHost,
+            b"beforeHost" => VideoZoomGuestEntry::BeforeHost,
+            b"waitingRoom" => VideoZoomGuestEntry::WaitingRoom,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            VideoZoomGuestEntry::AfterHost => "afterHost",
+            VideoZoomGuestEntry::BeforeHost => "beforeHost",
+            VideoZoomGuestEntry::WaitingRoom => "waitingRoom",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(VideoZoomGuestEntry::AfterHost),
+            1 => Some(VideoZoomGuestEntry::BeforeHost),
+            2 => Some(VideoZoomGuestEntry::WaitingRoom),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 3;
+}
+
+impl serde::Serialize for VideoZoomGuestEntry {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VideoZoomGuestEntry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = Cow::<str>::deserialize(deserializer)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+impl EnumImpl for Weekday {
+    fn parse(value: &str) -> Option<Self> {
+        hashify::map! {
+            value.as_bytes(),
+            Weekday,
+            b"monday" => Weekday::Monday,
+            b"tuesday" => Weekday::Tuesday,
+            b"wednesday" => Weekday::Wednesday,
+            b"thursday" => Weekday::Thursday,
+            b"friday" => Weekday::Friday,
+            b"saturday" => Weekday::Saturday,
+            b"sunday" => Weekday::Sunday,
+        }
+        .copied()
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Weekday::Monday => "monday",
+            Weekday::Tuesday => "tuesday",
+            Weekday::Wednesday => "wednesday",
+            Weekday::Thursday => "thursday",
+            Weekday::Friday => "friday",
+            Weekday::Saturday => "saturday",
+            Weekday::Sunday => "sunday",
+        }
+    }
+
+    fn to_id(&self) -> u16 {
+        *self as u16
+    }
+
+    fn from_id(id: u16) -> Option<Self> {
+        match id {
+            0 => Some(Weekday::Monday),
+            1 => Some(Weekday::Tuesday),
+            2 => Some(Weekday::Wednesday),
+            3 => Some(Weekday::Thursday),
+            4 => Some(Weekday::Friday),
+            5 => Some(Weekday::Saturday),
+            6 => Some(Weekday::Sunday),
+            _ => None,
+        }
+    }
+
+    const COUNT: usize = 7;
+}
+
+impl serde::Serialize for Weekday {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Weekday {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,

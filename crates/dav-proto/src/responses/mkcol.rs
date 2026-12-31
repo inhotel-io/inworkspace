@@ -1,35 +1,40 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use crate::schema::{
-    Namespace, Namespaces,
-    response::{List, MkColResponse, PropStat},
+use crate::{
+    responses::WriteXml,
+    schema::{
+        Namespace, Namespaces,
+        response::{List, MkColResponse, PropStat},
+    },
 };
-use std::fmt::Display;
 
-impl Display for MkColResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")?;
+impl WriteXml for MkColResponse {
+    fn write_xml(&self, out: &mut String) {
         if !self.mkcalendar {
-            write!(
-                f,
-                "<D:mkcol-response {}>{}</D:mkcol-response>",
-                self.namespaces, self.propstat
-            )
+            out.push_str("<D:mkcol-response ");
+            self.namespaces.write_xml(out);
+            out.push('>');
+            self.propstat.write_xml(out);
+            out.push_str("</D:mkcol-response>");
         } else {
-            write!(
-                f,
-                "<A:mkcalendar-response {}>{}</A:mkcalendar-response>",
-                self.namespaces, self.propstat
-            )
+            out.push_str("<A:mkcalendar-response ");
+            self.namespaces.write_xml(out);
+            out.push('>');
+            self.propstat.write_xml(out);
+            out.push_str("</A:mkcalendar-response>");
         }
     }
 }
 
 impl MkColResponse {
+    pub fn to_xml(&self) -> String {
+        self.to_document()
+    }
+
     pub fn new(propstat: Vec<PropStat>) -> Self {
         Self {
             namespaces: Namespaces::default(),
@@ -43,6 +48,11 @@ impl MkColResponse {
         if mkcalendar {
             self.namespaces.set(Namespace::CalDav);
         }
+        self
+    }
+
+    pub fn with_namespaces(mut self, namespaces: Namespaces) -> Self {
+        self.namespaces.merge(namespaces);
         self
     }
 

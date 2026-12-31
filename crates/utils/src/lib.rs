@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -13,10 +13,16 @@ pub mod cheeky_hash;
 pub mod codec;
 pub mod cron;
 pub mod glob;
+pub mod hash128;
 pub mod http;
 pub mod map;
+pub mod memory;
+pub mod outbound;
+pub mod runtime;
+pub mod signal;
 pub mod snowflake;
 pub mod template;
+pub mod text;
 pub mod tls;
 pub mod topological;
 pub mod url_params;
@@ -26,14 +32,21 @@ use futures::StreamExt;
 pub use reqwest::Client;
 use reqwest::Response;
 pub use reqwest::header::HeaderMap;
-use std::borrow::Cow;
-use std::fmt::Write;
+use std::{borrow::Cow, time::Duration};
+use trc::{Collector, EventType, ServerEvent};
+
+const STARTUP_ERROR_LOG_GRACE: Duration = Duration::from_millis(100);
 
 pub trait HttpLimitResponse: Sync + Send {
     fn bytes_with_limit(
         self,
         limit: usize,
     ) -> impl std::future::Future<Output = reqwest::Result<Option<Vec<u8>>>> + Send;
+
+    fn bytes_prefix(
+        self,
+        limit: usize,
+    ) -> impl std::future::Future<Output = reqwest::Result<Vec<u8>>> + Send;
 }
 
 impl HttpLimitResponse for Response {
@@ -58,6 +71,23 @@ impl HttpLimitResponse for Response {
 
         Ok(Some(bytes))
     }
+
+    async fn bytes_prefix(self, limit: usize) -> reqwest::Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(std::cmp::min(limit, 1024));
+        let mut stream = self.bytes_stream();
+
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            let remaining = limit - bytes.len();
+            if let Some(head) = chunk.get(..remaining) {
+                bytes.extend_from_slice(head);
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+
+        Ok(bytes)
+    }
 }
 
 pub trait UnwrapFailure<T> {
@@ -74,7 +104,7 @@ impl<T> UnwrapFailure<T> for Option<T> {
                     Details = message.to_compact_string()
                 );
                 eprintln!("{message}");
-                std::process::exit(1);
+                exit_failed();
             }
         }
     }
@@ -91,13 +121,13 @@ impl<T, E: std::fmt::Display> UnwrapFailure<T> for Result<T, E> {
                     Reason = err.to_compact_string()
                 );
 
-                #[cfg(feature = "test_mode")]
+                #[cfg(stalwart_tests)]
                 panic!("{message}: {err}");
 
-                #[cfg(not(feature = "test_mode"))]
+                #[cfg(not(stalwart_tests))]
                 {
                     eprintln!("{message}: {err}");
-                    std::process::exit(1);
+                    exit_failed();
                 }
             }
         }
@@ -110,43 +140,19 @@ pub fn failed(message: &str) -> ! {
         Details = message.to_compact_string(),
     );
     eprintln!("{message}");
-    std::process::exit(1);
+    exit_failed();
 }
 
-pub async fn wait_for_shutdown() {
-    #[cfg(not(target_env = "msvc"))]
-    let signal = {
-        use tokio::signal::unix::{SignalKind, signal};
-
-        let mut h_term = signal(SignalKind::terminate()).failed("start signal handler");
-        let mut h_int = signal(SignalKind::interrupt()).failed("start signal handler");
-
-        tokio::select! {
-            _ = h_term.recv() => "SIGTERM",
-            _ = h_int.recv() => "SIGINT",
-        }
-    };
-
-    #[cfg(target_env = "msvc")]
-    let signal = {
-        match tokio::signal::ctrl_c().await {
-            Ok(()) => "SIGINT",
-            Err(err) => {
-                trc::event!(
-                    Server(trc::ServerEvent::ThreadError),
-                    Details = "Unable to listen for shutdown signal",
-                    Reason = err.to_string(),
-                );
-                "Error"
-            }
-        }
-    };
-
-    trc::event!(Server(trc::ServerEvent::Shutdown), CausedBy = signal);
+pub fn exit_failed() -> ! {
+    if Collector::has_interest(EventType::Server(ServerEvent::StartupError)) {
+        std::thread::sleep(STARTUP_ERROR_LOG_GRACE);
+    }
+    runtime::exit(1)
 }
 
 pub trait DomainPart {
     fn to_lowercase_address(&self, lower_local: bool) -> String;
+    fn to_canonical_address(&self) -> Cow<'_, str>;
     fn domain_part(&self) -> &str;
     fn try_domain_part(&self) -> Option<&str>;
     fn try_local_part(&self) -> Option<&str>;
@@ -158,7 +164,7 @@ impl<T: AsRef<str>> DomainPart for T {
         let address = self.as_ref();
         if let Some((local, domain)) = address.rsplit_once('@') {
             let mut address = String::with_capacity(address.len());
-            if lower_local {
+            if lower_local && !local.is_ascii() {
                 for ch in local.chars() {
                     for ch in ch.to_lowercase() {
                         address.push(ch);
@@ -166,13 +172,16 @@ impl<T: AsRef<str>> DomainPart for T {
                 }
             } else {
                 address.push_str(local);
+                if lower_local {
+                    address.make_ascii_lowercase();
+                }
             }
             address.push('@');
             if domain.is_ascii() {
-                for ch in domain.chars() {
-                    for ch in ch.to_lowercase() {
-                        address.push(ch);
-                    }
+                let domain_start = address.len();
+                address.push_str(domain);
+                if let Some(domain) = address.get_mut(domain_start..) {
+                    domain.make_ascii_lowercase();
                 }
             } else {
                 let domain =
@@ -182,6 +191,19 @@ impl<T: AsRef<str>> DomainPart for T {
             address
         } else {
             address.to_lowercase()
+        }
+    }
+
+    fn to_canonical_address(&self) -> Cow<'_, str> {
+        let address = self.as_ref();
+
+        if address
+            .bytes()
+            .any(|ch| !ch.is_ascii() || ch.is_ascii_uppercase())
+        {
+            Cow::Owned(address.to_lowercase_address(true))
+        } else {
+            Cow::Borrowed(address)
         }
     }
 
@@ -207,10 +229,12 @@ impl<T: AsRef<str>> DomainPart for T {
     fn to_ascii_domain(&self) -> Option<Cow<'_, str>> {
         let domain = self.as_ref();
 
-        if domain.is_ascii() {
-            Some(Cow::Borrowed(domain))
-        } else {
+        if !domain.is_ascii() {
             idna::domain_to_ascii(domain).ok().map(Cow::Owned)
+        } else if domain.bytes().any(|ch| ch.is_ascii_uppercase()) {
+            Some(Cow::Owned(domain.to_ascii_lowercase()))
+        } else {
+            Some(Cow::Borrowed(domain))
         }
     }
 }
@@ -221,19 +245,54 @@ pub trait HexEncode {
 
 impl<T: AsRef<[u8]>> HexEncode for T {
     fn hex_encode(&self) -> String {
-        let bytes = self.as_ref();
-        let mut s = String::with_capacity(bytes.len() * 2);
-        for &b in bytes {
-            let _ = write!(&mut s, "{b:02x}");
-        }
-        s
+        text::hex_encode(self.as_ref())
     }
 }
 
 static NIL_CHAR: char = char::from_u32(0).unwrap();
 
+pub fn is_same_organizational_domain(a: &str, b: &str) -> bool {
+    let a = ascii_lowercase(a);
+    let b = ascii_lowercase(b);
+    psl::domain_str(&a).unwrap_or(&a) == psl::domain_str(&b).unwrap_or(&b)
+}
+
+fn ascii_lowercase(value: &str) -> Cow<'_, str> {
+    if value.bytes().any(|ch| ch.is_ascii_uppercase()) {
+        Cow::Owned(value.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
+const MAX_ADDRESS_LEN: usize = 256;
+const MAX_DOMAIN_LEN: usize = 255;
+const MAX_LABEL_LEN: usize = 63;
+
 // Basic email sanitizer
 pub fn sanitize_email(email: &str) -> Option<String> {
+    sanitize_address(email, is_valid_domain)
+}
+
+pub fn sanitize_envelope_address(address: &str) -> Option<String> {
+    sanitize_address(address, is_valid_envelope_domain)
+        .filter(|address| address.len() <= MAX_ADDRESS_LEN)
+}
+
+fn is_valid_envelope_domain(domain: &str) -> bool {
+    domain.len() <= MAX_DOMAIN_LEN
+        && domain.split('.').all(|label| {
+            (1..=MAX_LABEL_LEN).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+        && match domain.rsplit_once('.') {
+            Some((_, tld)) => !tld.bytes().all(|byte| byte.is_ascii_digit()),
+            None => is_valid_domain(domain),
+        }
+}
+
+fn sanitize_address(email: &str, domain_is_valid: fn(&str) -> bool) -> Option<String> {
     let mut result = String::with_capacity(email.len());
     let mut last_ch = NIL_CHAR;
     let mut chars = email.chars();
@@ -322,10 +381,10 @@ pub fn sanitize_email(email: &str) -> Option<String> {
     }
 
     if domain_is_ascii {
-        is_valid_domain(&result[domain_start..]).then_some(result)
+        domain_is_valid(&result[domain_start..]).then_some(result)
     } else {
         let domain = idna::domain_to_ascii(&result[domain_start..]).ok()?;
-        if !is_valid_domain(&domain) {
+        if !domain_is_valid(&domain) {
             return None;
         }
         result.truncate(domain_start);
@@ -410,10 +469,15 @@ pub fn sanitize_domain(domain: &str) -> Option<String> {
 }
 
 pub fn is_valid_domain(domain: &str) -> bool {
-    const RESERVED_TLDS: &[&str] = &[
+    let tld = domain.rsplit_once('.').map_or(domain, |(_, tld)| tld);
+    hashify::set!(
+        tld.as_bytes(),
         "test",
+        "example",
+        "invalid",
         "localhost",
         "local",
+        "alt",
         "internal",
         "lan",
         "home",
@@ -421,100 +485,25 @@ pub fn is_valid_domain(domain: &str) -> bool {
         "intranet",
         "private",
         "localdomain",
-    ];
-    (domain.contains('.') && psl::suffix(domain.as_bytes()).is_some_and(|s| s.typ().is_some()))
-        || RESERVED_TLDS.contains(&domain)
-        || domain
-            .rsplit_once('.')
-            .is_some_and(|(_, tld)| RESERVED_TLDS.contains(&tld))
+        "dn42",
+    ) || (domain.contains('.') && psl::suffix(domain.as_bytes()).is_some_and(|s| s.typ().is_some()))
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::DomainPart;
-
-    use super::{sanitize_domain, sanitize_email};
-
-    #[test]
-    fn idn_domains_canonicalize_to_a_label() {
-        assert_eq!(
-            sanitize_domain("straß6.de").as_deref(),
-            Some("xn--stra6-oqa.de")
-        );
-        assert_eq!(
-            sanitize_domain("STRASS.straß6.DE").as_deref(),
-            Some("strass.xn--stra6-oqa.de")
-        );
-        assert_eq!(
-            sanitize_domain("münchen.de").as_deref(),
-            Some("xn--mnchen-3ya.de")
-        );
+pub fn error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut message = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        let cause_message = cause.to_string();
+        if !cause_message.is_empty() && !message.ends_with(&cause_message) {
+            message.push_str(": ");
+            message.push_str(&cause_message);
+        }
+        source = cause.source();
     }
-
-    #[test]
-    fn a_label_and_ascii_domains_are_idempotent() {
-        assert_eq!(
-            sanitize_domain("xn--stra6-oqa.de").as_deref(),
-            Some("xn--stra6-oqa.de")
-        );
-        assert_eq!(
-            sanitize_domain(&sanitize_domain("straß6.de").unwrap()).as_deref(),
-            Some("xn--stra6-oqa.de")
-        );
-        assert_eq!(
-            sanitize_domain("Example.COM").as_deref(),
-            Some("example.com")
-        );
-    }
-
-    #[test]
-    fn email_domain_part_canonicalizes_local_part_preserved() {
-        assert_eq!(
-            sanitize_email("cornelius_strauss@straß6.de").as_deref(),
-            Some("cornelius_strauss@xn--stra6-oqa.de")
-        );
-        assert_eq!(
-            sanitize_email("Foo.Bar@münchen.de").as_deref(),
-            Some("foo.bar@xn--mnchen-3ya.de")
-        );
-        assert_eq!(
-            sanitize_email("user@example.com").as_deref(),
-            Some("user@example.com")
-        );
-    }
-
-    #[test]
-    fn bare_public_suffix_domains_are_accepted() {
-        assert_eq!(
-            sanitize_email("user@gov.in").as_deref(),
-            Some("user@gov.in")
-        );
-        assert_eq!(sanitize_email("user@co.uk").as_deref(), Some("user@co.uk"));
-        assert_eq!(sanitize_email("user@com"), None);
-        assert_eq!(sanitize_email("user@example.invalidtld"), None);
-    }
-
-    #[test]
-    fn a_label_email_domains_are_accepted_and_idempotent() {
-        assert_eq!(
-            sanitize_email("user@xn--fsqu00a.com").as_deref(),
-            Some("user@xn--fsqu00a.com")
-        );
-        assert_eq!(
-            sanitize_email("User@例子.com").as_deref(),
-            sanitize_email("user@xn--fsqu00a.com").as_deref()
-        );
-    }
-
-    #[test]
-    fn to_ascii_domain_borrows_ascii_owns_idn() {
-        assert!(matches!(
-            "example.com".to_ascii_domain(),
-            Some(std::borrow::Cow::Borrowed(_))
-        ));
-        assert!(matches!(
-            "straß6.de".to_ascii_domain(),
-            Some(std::borrow::Cow::Owned(_))
-        ));
-    }
+    message
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../stalwart-tests/unit/utils/src/tests.rs"]
+mod tests;

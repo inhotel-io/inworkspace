@@ -1,27 +1,34 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use crate::api::IntoPushObject;
-use common::{LONG_1D_SLUMBER, Server, auth::AccessToken, ipc::PushNotification};
+use crate::api::notification::{ChangedStates, IntoPushObject, PushAccess, PushEvent};
+use common::{
+    BuildServer, LONG_1D_SLUMBER, Server, auth::AccessToken, cache::http_auth::RevocationEpoch,
+};
 use http_body_util::{StreamBody, combinators::BoxBody};
 use http_proto::*;
 use hyper::{
     StatusCode,
     body::{Bytes, Frame},
 };
-use jmap_proto::{response::status::PushObject, types::state::State};
+use jmap_proto::response::status::PushObject;
 use std::time::{Duration, Instant};
-use std::{future::Future, str::FromStr};
-use types::{id::Id, type_state::DataType};
-use utils::map::{bitmap::Bitmap, vec_map::VecMap};
+use std::{future::Future, net::IpAddr, str::FromStr};
+use sync_wrapper::SyncFuture;
+use types::type_state::DataType;
+use utils::map::bitmap::Bitmap;
 
 struct Ping {
     interval: Duration,
-    last_ping: Instant,
+    last_ping: Option<Instant>,
     payload: Bytes,
+}
+
+trait ServerSentEvent {
+    fn to_event(&self) -> Option<Frame<Bytes>>;
 }
 
 pub trait EventSourceHandler: Sync + Send {
@@ -29,6 +36,8 @@ pub trait EventSourceHandler: Sync + Send {
         &self,
         req: HttpRequest,
         access_token: AccessToken,
+        epoch: RevocationEpoch,
+        remote_ip: IpAddr,
     ) -> impl Future<Output = trc::Result<HttpResponse>> + Send;
 }
 
@@ -36,9 +45,10 @@ impl EventSourceHandler for Server {
     async fn handle_event_source(
         &self,
         req: HttpRequest,
-        access_token: AccessToken,
+        mut access_token: AccessToken,
+        mut revocation_epoch: RevocationEpoch,
+        remote_ip: IpAddr,
     ) -> trc::Result<HttpResponse> {
-        // Parse query
         let mut ping = 0;
         let mut types = Bitmap::default();
         let mut close_after_state = false;
@@ -77,14 +87,15 @@ impl EventSourceHandler for Server {
         }
 
         let mut ping = if ping > 0 {
-            #[cfg(not(feature = "test_mode"))]
-            let interval = std::cmp::max(ping, 30) * 1000;
-            #[cfg(feature = "test_mode")]
-            let interval = ping * 1000;
+            #[cfg(not(stalwart_tests))]
+            let interval = ping.max(30);
+            #[cfg(stalwart_tests)]
+            let interval = ping;
+            let interval_duration = Duration::from_secs(interval as u64);
 
             Ping {
-                interval: Duration::from_millis(interval as u64),
-                last_ping: Instant::now() - Duration::from_millis(interval as u64),
+                interval: interval_duration,
+                last_ping: None,
                 payload: Bytes::from(format!(
                     "event: ping\ndata: {{\"interval\": {}}}\n\n",
                     interval
@@ -95,63 +106,67 @@ impl EventSourceHandler for Server {
             None
         };
 
-        // Register with push manager
-        let mut push_rx = self.subscribe_push_manager(&access_token, types).await?;
-        let mut changed: VecMap<Id, VecMap<DataType, State>> = VecMap::new();
+        let requested_types = types;
+        access_token.restrict_data_types(&mut types);
+        let mut push_rx = self.subscribe_push_manager(&access_token, types);
+        let inner = self.inner.clone();
+        let mut changed = ChangedStates::default();
         let throttle = self.core.jmap.event_source_throttle;
 
         Ok(HttpResponse::new(StatusCode::OK)
             .with_content_type("text/event-stream")
             .with_cache_control("no-store")
             .with_stream_body(BoxBody::new(StreamBody::new(async_stream::stream! {
-                let mut last_message = Instant::now() - throttle;
+                let mut last_message = None;
                 let mut timeout =
                     ping.as_ref().map(|p| p.interval).unwrap_or(LONG_1D_SLUMBER);
+                let mut notifications = Vec::new();
 
                 loop {
-                    match tokio::time::timeout(timeout, push_rx.recv()).await {
-                        Ok(Some(notification)) => {
-                            match notification {
-                                PushNotification::StateChange(state_change) => {
-                                    for type_state in state_change.types {
-                                        changed
-                                            .get_mut_or_insert(state_change.account_id.into())
-                                            .set(type_state, (state_change.change_id).into());
-                                    }
-                                }
-                                PushNotification::CalendarAlert(calendar_alert) => {
-                                    yield Ok(Frame::data(Bytes::from(format!(
-                                        "event: calendarAlert\ndata: {}\n\n",
-                                        serde_json::to_string(&calendar_alert.into_push_object()).unwrap()
-                                    ))));
-                                }
-                                PushNotification::EmailPush(email_push) => {
-                                    let state_change = email_push.to_state_change();
-                                    for type_state in state_change.types {
-                                        changed
-                                            .get_mut_or_insert(state_change.account_id.into())
-                                            .set(type_state, state_change.change_id.into());
+                    let received = tokio::time::timeout(timeout, push_rx.recv(&mut notifications)).await;
+
+                    let server = inner.build_server();
+                    let renewal = SyncFuture::new(server.renew_push_access(
+                        &access_token,
+                        &mut revocation_epoch,
+                        remote_ip,
+                    ))
+                    .await;
+                    match renewal {
+                        Ok(Some(renewed)) => {
+                            if !renewed.push_scope_matches(&access_token, requested_types, types) {
+                                break;
+                            }
+                            access_token = renewed;
+                        }
+                        Ok(None) => (),
+                        Err(_) => break,
+                    }
+
+                    match received {
+                        Ok(true) => {
+                            for notification in notifications.drain(..) {
+                                match PushEvent::from(notification) {
+                                    PushEvent::StateChange(change) => changed.insert(change, &types),
+                                    PushEvent::CalendarAlert(alert) => {
+                                        if let Some(event) = alert.into_push_object().to_event() {
+                                            yield Ok(event);
+                                        }
                                     }
                                 }
                             }
                         }
-                        Ok(None) => {
-                            break;
-                        }
+                        Ok(false) => break,
                         Err(_) => (),
                     }
 
                     timeout = if !changed.is_empty() {
-                        let elapsed = last_message.elapsed();
+                        let elapsed = last_message.map_or(throttle, |sent: Instant| sent.elapsed());
                         if elapsed >= throttle {
-                            last_message = Instant::now();
-                            let response =
-                                PushObject::StateChange { changed: std::mem::take(&mut changed) };
-
-                            yield Ok(Frame::data(Bytes::from(format!(
-                                "event: state\ndata: {}\n\n",
-                                serde_json::to_string(&response).unwrap()
-                            ))));
+                            last_message = Some(Instant::now());
+                            if let Some(event) = changed.take().and_then(|states| states.to_event()) {
+                                yield Ok(event);
+                            }
 
                             if close_after_state {
                                 break;
@@ -162,9 +177,9 @@ impl EventSourceHandler for Server {
                             throttle - elapsed
                         }
                     } else if let Some(ping) = &mut ping {
-                        let elapsed = ping.last_ping.elapsed();
+                        let elapsed = ping.last_ping.map_or(ping.interval, |sent| sent.elapsed());
                         if elapsed >= ping.interval {
-                            ping.last_ping = Instant::now();
+                            ping.last_ping = Some(Instant::now());
                             yield Ok(Frame::data(ping.payload.clone()));
                             ping.interval
                         } else {
@@ -175,5 +190,29 @@ impl EventSourceHandler for Server {
                     };
                 }
             }))))
+    }
+}
+
+impl ServerSentEvent for PushObject {
+    fn to_event(&self) -> Option<Frame<Bytes>> {
+        let name = match self {
+            PushObject::StateChange { .. } => "state",
+            PushObject::EmailPush { .. } => "emailPush",
+            PushObject::CalendarAlert { .. } => "calendarAlert",
+        };
+        match serde_json::to_string(self) {
+            Ok(data) => Some(Frame::data(
+                format!("event: {name}\ndata: {data}\n\n").into(),
+            )),
+            Err(err) => {
+                trc::error!(
+                    trc::ResourceEvent::Error
+                        .into_err()
+                        .details("Failed to serialize event source message")
+                        .reason(err)
+                );
+                None
+            }
+        }
     }
 }

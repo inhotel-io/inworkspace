@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -9,8 +9,10 @@ use crate::{
     request::deserialize::DeserializeArguments,
 };
 use jmap_tools::{Element, Key, Property};
+use serde::{Serialize, Serializer};
 use std::{borrow::Cow, str::FromStr};
-use types::{id::Id, type_state::DataType};
+use types::{id::Id, text::Text, type_state::DataType};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Default)]
 pub struct Quota;
@@ -35,44 +37,18 @@ pub enum QuotaValue {
     Types(DataType),
 }
 
-impl Property for QuotaProperty {
-    fn try_parse(_: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        QuotaProperty::parse(value)
-    }
-
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            QuotaProperty::Description => "description",
-            QuotaProperty::Id => "id",
-            QuotaProperty::Name => "name",
-            QuotaProperty::Types => "types",
-            QuotaProperty::ResourceType => "resourceType",
-            QuotaProperty::Used => "used",
-            QuotaProperty::HardLimit => "hardLimit",
-            QuotaProperty::Scope => "scope",
-            QuotaProperty::WarnLimit => "warnLimit",
-            QuotaProperty::SoftLimit => "softLimit",
-        }
-        .into()
-    }
-}
-
-impl QuotaProperty {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"id" => QuotaProperty::Id,
-            b"resourceType" => QuotaProperty::ResourceType,
-            b"used" => QuotaProperty::Used,
-            b"name" => QuotaProperty::Name,
-            b"scope" => QuotaProperty::Scope,
-            b"types" => QuotaProperty::Types,
-            b"hardLimit" => QuotaProperty::HardLimit,
-            b"warnLimit" => QuotaProperty::WarnLimit,
-            b"softLimit" => QuotaProperty::SoftLimit,
-            b"description" => QuotaProperty::Description,
-        )
-    }
-}
+static_property!(QuotaProperty {
+    "id" => Id,
+    "resourceType" => ResourceType,
+    "used" => Used,
+    "name" => Name,
+    "scope" => Scope,
+    "types" => Types,
+    "hardLimit" => HardLimit,
+    "warnLimit" => WarnLimit,
+    "softLimit" => SoftLimit,
+    "description" => Description,
+});
 
 impl Element for QuotaValue {
     type Property = QuotaProperty;
@@ -89,19 +65,15 @@ impl Element for QuotaValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            QuotaValue::Id(id) => id.to_string().into(),
-            QuotaValue::Types(data_type) => data_type.as_str().into(),
-        }
-    }
+    value_text!();
 }
 
-impl FromStr for QuotaProperty {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        QuotaProperty::parse(s).ok_or(())
+impl QuotaValue {
+    pub fn text(&self) -> Text<'_> {
+        match self {
+            QuotaValue::Id(id) => Text::Id(*id),
+            QuotaValue::Types(data_type) => Text::Static(data_type.as_str()),
+        }
     }
 }
 
@@ -180,7 +152,7 @@ impl<'de> DeserializeArguments<'de> for QuotaComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
             hashify::fnc_map!(value.as_bytes(),
                 b"name" => {
                     *self = QuotaComparator::Name;
@@ -192,7 +164,7 @@ impl<'de> DeserializeArguments<'de> for QuotaComparator {
                     *self = QuotaComparator::Used;
                 },
                 _ => {
-                    *self = QuotaComparator::_T(key.to_string());
+                    *self = QuotaComparator::_T(value.into_owned());
                 }
             );
         } else {
@@ -221,47 +193,6 @@ impl From<Id> for QuotaValue {
     }
 }
 
-impl JmapObjectId for QuotaValue {
-    fn as_id(&self) -> Option<Id> {
-        if let QuotaValue::Id(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
+jmap_object_ids!(QuotaValue { id Id });
 
-    fn as_any_id(&self) -> Option<AnyId> {
-        self.as_id().map(AnyId::Id)
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(id) = new_id {
-            *self = QuotaValue::Id(id);
-            true
-        } else {
-            false
-        }
-    }
-}
-
-impl JmapObjectId for QuotaProperty {
-    fn as_id(&self) -> Option<Id> {
-        None
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        None
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: AnyId) -> bool {
-        false
-    }
-}
+impl JmapObjectId for QuotaProperty {}

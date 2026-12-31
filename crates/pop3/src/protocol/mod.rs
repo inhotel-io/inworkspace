@@ -1,9 +1,10 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
+pub mod dot_stuffer;
 pub mod request;
 pub mod response;
 
@@ -55,6 +56,7 @@ pub enum Command<T, M> {
         mechanism: M,
         params: Vec<T>,
     },
+    AuthDiscovery,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

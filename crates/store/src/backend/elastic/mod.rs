@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 pub mod main;
 pub mod search;
+
+const KEYWORD_IGNORE_ABOVE: u32 = 8191;
 
 pub struct ElasticSearchStore {
     client: Client,
@@ -44,6 +46,23 @@ pub struct Hit {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct BulkResponse {
+    pub errors: bool,
+    #[serde(default)]
+    pub items: Vec<BulkItem>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BulkItem {
+    pub index: Option<BulkItemResult>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BulkItemResult {
+    pub error: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct DeleteByQueryResponse {
     pub deleted: u64,
 }
@@ -51,33 +70,23 @@ pub struct DeleteByQueryResponse {
 impl SearchField {
     pub fn es_schema(&self) -> Value {
         match self {
-            SearchField::AccountId
-            | SearchField::DocumentId
-            | SearchField::Email(EmailSearchField::Size) => json!({
+            SearchField::AccountId | SearchField::DocumentId => json!({
               "type": "integer"
             }),
             SearchField::Id
-            | SearchField::Email(EmailSearchField::SentAt | EmailSearchField::ReceivedAt)
-            | SearchField::Calendar(CalendarSearchField::Start)
             | SearchField::Tracing(TracingSearchField::QueueId | TracingSearchField::EventType) => {
                 json!({
                   "type": "long"
                 })
             }
-            SearchField::Email(EmailSearchField::HasAttachment) => json!({
-              "type": "boolean"
-            }),
-            SearchField::Calendar(CalendarSearchField::Uid)
-            | SearchField::Contact(ContactSearchField::Uid) => json!({
-              "type": "keyword",
-            }),
             SearchField::Email(
                 EmailSearchField::From | EmailSearchField::To | EmailSearchField::Subject,
             ) => json!({
               "type": "text",
               "fields": {
                 "keyword": {
-                  "type": "keyword"
+                  "type": "keyword",
+                  "ignore_above": KEYWORD_IGNORE_ABOVE
                 }
               }
             }),
@@ -87,18 +96,19 @@ impl SearchField {
                   "enabled": true
                 })
             }
-            #[cfg(feature = "test_mode")]
+            #[cfg(stalwart_tests)]
             SearchField::Email(EmailSearchField::Bcc | EmailSearchField::Cc) => {
                 json!({
                   "type": "text",
                   "fields": {
                     "keyword": {
-                      "type": "keyword"
+                      "type": "keyword",
+                      "ignore_above": KEYWORD_IGNORE_ABOVE
                     }
                   }
                 })
             }
-            #[cfg(not(feature = "test_mode"))]
+            #[cfg(not(stalwart_tests))]
             SearchField::Email(EmailSearchField::Bcc | EmailSearchField::Cc) => {
                 json!({
                   "type": "text"
@@ -124,7 +134,7 @@ impl SearchField {
                 | ContactSearchField::Address
                 | ContactSearchField::Note,
             )
-            | SearchField::File(FileSearchField::Name | FileSearchField::Content)
+            | SearchField::File(FileSearchField::Content)
             | SearchField::Tracing(TracingSearchField::Keywords) => json!({
               "type": "text"
             }),

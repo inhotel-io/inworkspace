@@ -1,22 +1,24 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
     object::{
-        AnyId, JmapObject, JmapObjectId, MaybeReference,
+        AnyId, JmapObject, JmapObjectId,
         email::{EmailProperty, EmailValue},
         parse_ref,
+        pointer::PointerProperty,
     },
     request::{MaybeInvalid, deserialize::DeserializeArguments, reference::MaybeIdReference},
     types::date::UTCDate,
 };
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Property, Value};
+use jmap_tools::{Element, JsonPointer, Key, PointerDepth, Property, Value};
+use serde::{Serialize, Serializer};
 use std::{borrow::Cow, str::FromStr};
-use types::{blob::BlobId, id::Id};
-use utils::map::vec_map::VecMap;
+use types::{blob::BlobId, id::Id, text::Text};
+use utils::{map::vec_map::VecMap, text::CowStr};
 
 #[derive(Debug, Clone, Default)]
 pub struct EmailSubmission;
@@ -48,12 +50,14 @@ pub enum EmailSubmissionProperty {
 pub enum EmailSubmissionValue {
     Id(Id),
     Date(UTCDate),
-    BlobId(BlobId),
+    BlobId(Box<BlobId>),
     UndoStatus(UndoStatus),
     Delivered(Delivered),
     Displayed(Displayed),
     IdReference(String),
 }
+
+const _: () = assert!(size_of::<EmailSubmissionValue>() <= 24);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UndoStatus {
@@ -76,37 +80,30 @@ pub enum Displayed {
     Unknown,
 }
 
-impl Property for EmailSubmissionProperty {
-    fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        EmailSubmissionProperty::parse(value, key.is_none())
+property_names!(EmailSubmissionProperty {
+    "id" => Id,
+    "identityId" => IdentityId,
+    "threadId" => ThreadId,
+    "emailId" => EmailId,
+    "envelope" => Envelope,
+    "mailFrom" => MailFrom,
+    "rcptTo" => RcptTo,
+    "email" => Email,
+    "parameters" => Parameters,
+    "sendAt" => SendAt,
+    "undoStatus" => UndoStatus,
+    "deliveryStatus" => DeliveryStatus,
+    "smtpReply" => SmtpReply,
+    "delivered" => Delivered,
+    "displayed" => Displayed,
+    "dsnBlobIds" => DsnBlobIds,
+    "mdnBlobIds" => MdnBlobIds,
+    dynamic {
+        Pointer(pointer) => Text::Display(pointer),
     }
+});
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            EmailSubmissionProperty::DeliveryStatus => "deliveryStatus",
-            EmailSubmissionProperty::DsnBlobIds => "dsnBlobIds",
-            EmailSubmissionProperty::Email => "email",
-            EmailSubmissionProperty::Envelope => "envelope",
-            EmailSubmissionProperty::Id => "id",
-            EmailSubmissionProperty::IdentityId => "identityId",
-            EmailSubmissionProperty::MdnBlobIds => "mdnBlobIds",
-            EmailSubmissionProperty::SendAt => "sendAt",
-            EmailSubmissionProperty::ThreadId => "threadId",
-            EmailSubmissionProperty::UndoStatus => "undoStatus",
-            EmailSubmissionProperty::Parameters => "parameters",
-            EmailSubmissionProperty::SmtpReply => "smtpReply",
-            EmailSubmissionProperty::Delivered => "delivered",
-            EmailSubmissionProperty::Displayed => "displayed",
-            EmailSubmissionProperty::MailFrom => "mailFrom",
-            EmailSubmissionProperty::RcptTo => "rcptTo",
-            EmailSubmissionProperty::EmailId => "emailId",
-            EmailSubmissionProperty::Pointer(json_pointer) => {
-                return json_pointer.to_string().into();
-            }
-        }
-        .into()
-    }
-}
+patch_property!(EmailSubmissionProperty);
 
 impl Element for EmailSubmissionValue {
     type Property = EmailSubmissionProperty;
@@ -117,17 +114,17 @@ impl Element for EmailSubmissionValue {
                 EmailSubmissionProperty::Id
                 | EmailSubmissionProperty::ThreadId
                 | EmailSubmissionProperty::IdentityId
-                | EmailSubmissionProperty::EmailId => match parse_ref(value) {
-                    MaybeReference::Value(v) => Some(EmailSubmissionValue::Id(v)),
-                    MaybeReference::Reference(v) => Some(EmailSubmissionValue::IdReference(v)),
-                    MaybeReference::ParseError => None,
-                },
+                | EmailSubmissionProperty::EmailId => parse_ref(
+                    value,
+                    EmailSubmissionValue::Id,
+                    EmailSubmissionValue::IdReference,
+                ),
                 EmailSubmissionProperty::MdnBlobIds | EmailSubmissionProperty::DsnBlobIds => {
-                    match parse_ref(value) {
-                        MaybeReference::Value(v) => Some(EmailSubmissionValue::BlobId(v)),
-                        MaybeReference::Reference(v) => Some(EmailSubmissionValue::IdReference(v)),
-                        MaybeReference::ParseError => None,
-                    }
+                    parse_ref(
+                        value,
+                        |id| EmailSubmissionValue::BlobId(Box::new(id)),
+                        EmailSubmissionValue::IdReference,
+                    )
                 }
                 EmailSubmissionProperty::SendAt => UTCDate::from_str(value)
                     .ok()
@@ -148,113 +145,40 @@ impl Element for EmailSubmissionValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
+    value_text!(Date);
+}
+
+impl EmailSubmissionValue {
+    pub fn text(&self) -> Text<'_> {
         match self {
-            EmailSubmissionValue::Id(id) => id.to_string().into(),
-            EmailSubmissionValue::Date(utcdate) => utcdate.to_string().into(),
-            EmailSubmissionValue::BlobId(blob_id) => blob_id.to_string().into(),
-            EmailSubmissionValue::IdReference(r) => format!("#{r}").into(),
-            EmailSubmissionValue::UndoStatus(undo_status) => undo_status.as_str().into(),
-            EmailSubmissionValue::Delivered(delivered) => delivered.as_str().into(),
-            EmailSubmissionValue::Displayed(displayed) => displayed.as_str().into(),
+            EmailSubmissionValue::Id(id) => Text::Id(*id),
+            EmailSubmissionValue::Date(utcdate) => Text::Display(utcdate),
+            EmailSubmissionValue::BlobId(blob_id) => Text::Display(blob_id),
+            EmailSubmissionValue::IdReference(r) => Text::Reference(r),
+            EmailSubmissionValue::UndoStatus(undo_status) => Text::Static(undo_status.as_str()),
+            EmailSubmissionValue::Delivered(delivered) => Text::Static(delivered.as_str()),
+            EmailSubmissionValue::Displayed(displayed) => Text::Static(displayed.as_str()),
         }
     }
 }
 
-impl EmailSubmissionProperty {
-    fn parse(value: &str, allow_patch: bool) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            "id" => EmailSubmissionProperty::Id,
-            "identityId" => EmailSubmissionProperty::IdentityId,
-            "threadId" => EmailSubmissionProperty::ThreadId,
-            "emailId" => EmailSubmissionProperty::EmailId,
-            "envelope" => EmailSubmissionProperty::Envelope,
-            "mailFrom" => EmailSubmissionProperty::MailFrom,
-            "rcptTo" => EmailSubmissionProperty::RcptTo,
-            "email" => EmailSubmissionProperty::Email,
-            "parameters" => EmailSubmissionProperty::Parameters,
-            "sendAt" => EmailSubmissionProperty::SendAt,
-            "undoStatus" => EmailSubmissionProperty::UndoStatus,
-            "deliveryStatus" => EmailSubmissionProperty::DeliveryStatus,
-            "smtpReply" => EmailSubmissionProperty::SmtpReply,
-            "delivered" => EmailSubmissionProperty::Delivered,
-            "displayed" => EmailSubmissionProperty::Displayed,
-            "dsnBlobIds" => EmailSubmissionProperty::DsnBlobIds,
-            "mdnBlobIds" => EmailSubmissionProperty::MdnBlobIds,
-        )
-        .or_else(|| {
-            if allow_patch && value.contains('/') {
-                EmailSubmissionProperty::Pointer(JsonPointer::parse(value)).into()
-            } else {
-                None
-            }
-        })
-    }
+static_names!(UndoStatus {
+    "pending" => Pending,
+    "final" => Final,
+    "canceled" => Canceled,
+});
 
-    fn patch_or_prop(&self) -> &EmailSubmissionProperty {
-        if let EmailSubmissionProperty::Pointer(ptr) = self
-            && let Some(JsonPointerItem::Key(Key::Property(prop))) = ptr.last()
-        {
-            prop
-        } else {
-            self
-        }
-    }
-}
+static_names!(Delivered {
+    "queued" => Queued,
+    "yes" => Yes,
+    "no" => No,
+    "unknown" => Unknown,
+});
 
-impl UndoStatus {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"pending" => UndoStatus::Pending,
-            b"final" => UndoStatus::Final,
-            b"canceled" => UndoStatus::Canceled,
-        )
-    }
-
-    fn as_str(&self) -> &'static str {
-        match self {
-            UndoStatus::Pending => "pending",
-            UndoStatus::Final => "final",
-            UndoStatus::Canceled => "canceled",
-        }
-    }
-}
-
-impl Delivered {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"queued" => Delivered::Queued,
-            b"yes" => Delivered::Yes,
-            b"no" => Delivered::No,
-            b"unknown" => Delivered::Unknown,
-        )
-    }
-
-    fn as_str(&self) -> &'static str {
-        match self {
-            Delivered::Queued => "queued",
-            Delivered::Yes => "yes",
-            Delivered::No => "no",
-            Delivered::Unknown => "unknown",
-        }
-    }
-}
-
-impl Displayed {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"yes" => Displayed::Yes,
-            b"unknown" => Displayed::Unknown,
-        )
-    }
-
-    fn as_str(&self) -> &'static str {
-        match self {
-            Displayed::Yes => "yes",
-            Displayed::Unknown => "unknown",
-        }
-    }
-}
+static_names!(Displayed {
+    "yes" => Yes,
+    "unknown" => Unknown,
+});
 
 #[derive(Debug, Clone, Default)]
 pub struct EmailSubmissionSetArguments<'x> {
@@ -284,20 +208,12 @@ impl<'x> DeserializeArguments<'x> for EmailSubmissionSetArguments<'x> {
     }
 }
 
-impl FromStr for EmailSubmissionProperty {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        EmailSubmissionProperty::parse(s, false).ok_or(())
-    }
-}
-
 impl<'de> serde::Deserialize<'de> for UndoStatus {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        UndoStatus::parse(<&str>::deserialize(deserializer)?)
+        UndoStatus::parse(&CowStr::deserialize(deserializer)?.0)
             .ok_or_else(|| serde::de::Error::custom("invalid JMAP UndoStatus"))
     }
 }
@@ -385,7 +301,7 @@ impl<'de> DeserializeArguments<'de> for EmailSubmissionComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
             hashify::fnc_map!(value.as_bytes(),
 
                 b"emailId" => {
@@ -398,7 +314,7 @@ impl<'de> DeserializeArguments<'de> for EmailSubmissionComparator {
                     *self = EmailSubmissionComparator::SentAt;
                 },
                 _ => {
-                    *self = EmailSubmissionComparator::_T(key.to_string());
+                    *self = EmailSubmissionComparator::_T(value.into_owned());
                 }
             );
         } else {
@@ -427,57 +343,6 @@ impl From<Id> for EmailSubmissionValue {
     }
 }
 
-impl JmapObjectId for EmailSubmissionValue {
-    fn as_id(&self) -> Option<Id> {
-        match self {
-            EmailSubmissionValue::Id(id) => Some(*id),
-            _ => None,
-        }
-    }
+jmap_object_ids!(EmailSubmissionValue { id Id blob BlobId reference IdReference });
 
-    fn as_any_id(&self) -> Option<AnyId> {
-        match self {
-            EmailSubmissionValue::Id(id) => Some(AnyId::Id(*id)),
-            EmailSubmissionValue::BlobId(blob_id) => Some(AnyId::BlobId(blob_id.clone())),
-            _ => None,
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        if let EmailSubmissionValue::IdReference(r) = self {
-            Some(r)
-        } else {
-            None
-        }
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        match new_id {
-            AnyId::Id(id) => {
-                *self = EmailSubmissionValue::Id(id);
-            }
-            AnyId::BlobId(blob_id) => {
-                *self = EmailSubmissionValue::BlobId(blob_id);
-            }
-        }
-        true
-    }
-}
-
-impl JmapObjectId for EmailSubmissionProperty {
-    fn as_id(&self) -> Option<Id> {
-        None
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        None
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: AnyId) -> bool {
-        false
-    }
-}
+impl JmapObjectId for EmailSubmissionProperty {}

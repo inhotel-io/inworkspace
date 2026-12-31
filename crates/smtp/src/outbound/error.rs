@@ -1,12 +1,15 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use std::fmt::Display;
+use std::{fmt::Display, io::ErrorKind};
 
+use encodify::Error as CodecError;
+use rustls::CertificateError;
 use smtp_proto::{Response, Severity};
+use smtp_report::tlsrpt::{FailureDetails, FailureType};
 
 #[derive(Debug)]
 pub enum ClientError {
@@ -17,7 +20,7 @@ pub enum ClientError {
     Tls(Box<rustls::Error>),
 
     /// Base64 decode error
-    Base64(base64::DecodeError),
+    Base64(CodecError),
 
     // SMTP authentication error.
     InvalidChallenge,
@@ -51,6 +54,35 @@ pub enum ClientError {
 
     /// STARTTLS not available
     MissingStartTls,
+}
+
+impl ClientError {
+    pub fn tls_failure(&self) -> Option<FailureDetails> {
+        let (failure_type, reason) = match self {
+            ClientError::Tls(err) => (
+                match err.as_ref() {
+                    rustls::Error::InvalidCertificate(
+                        CertificateError::Expired | CertificateError::ExpiredContext { .. },
+                    ) => FailureType::CertificateExpired,
+                    rustls::Error::InvalidCertificate(
+                        CertificateError::NotValidForName
+                        | CertificateError::NotValidForNameContext { .. },
+                    ) => FailureType::CertificateHostMismatch,
+                    rustls::Error::InvalidCertificate(_) => FailureType::CertificateNotTrusted,
+                    _ => FailureType::ValidationFailure,
+                },
+                err.to_string(),
+            ),
+            ClientError::Io(err) if err.kind() == ErrorKind::UnexpectedEof => {
+                (FailureType::ValidationFailure, err.to_string())
+            }
+            _ => return None,
+        };
+        Some(FailureDetails {
+            failure_reason_code: Some(reason),
+            ..FailureDetails::new(failure_type)
+        })
+    }
 }
 
 pub trait AssertReply: Sized {
@@ -143,8 +175,8 @@ impl From<std::io::Error> for ClientError {
     }
 }
 
-impl From<base64::DecodeError> for ClientError {
-    fn from(err: base64::DecodeError) -> Self {
+impl From<CodecError> for ClientError {
+    fn from(err: CodecError) -> Self {
         ClientError::Base64(err)
     }
 }

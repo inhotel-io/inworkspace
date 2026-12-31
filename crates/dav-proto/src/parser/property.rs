@@ -1,15 +1,16 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use super::{DavParser, RawElement, Token, XmlValueParser, tokenizer::Tokenizer};
+use super::{RawElement, Token, XmlValueParser, tokenizer::Tokenizer, value::InheritedLang};
 use crate::schema::{
     Attribute, AttributeValue, Element, NamedElement, Namespace,
     property::{
-        CalDavProperty, CalDavPropertyName, CalendarData, CardDavProperty, CardDavPropertyName,
-        Comp, DavProperty, DavValue, PrincipalProperty, ResourceType, WebDavProperty,
+        AvailabilityNamespace, CalDavProperty, CalDavPropertyName, CalendarData, CardDavProperty,
+        CardDavPropertyName, Comp, DavProperty, DavValue, PrincipalProperty, ResourceType,
+        WebDavProperty,
     },
     request::{DavPropertyValue, VCardPropertyWithGroup},
     response::List,
@@ -21,13 +22,23 @@ use calcard::{
     vcard::{VCardParameterName, VCardProperty, VCardVersion},
 };
 use mail_parser::DateTime;
-use types::{TimeRange, dead_property::DeadProperty};
+use types::TimeRange;
 
 impl Tokenizer<'_> {
     pub(crate) fn collect_properties(
         &mut self,
         mut elements: Vec<DavProperty>,
     ) -> crate::parser::Result<Vec<DavProperty>> {
+        self.append_properties(&mut elements, |_| Ok(()))?;
+        Ok(elements)
+    }
+
+    #[inline]
+    pub(super) fn append_properties(
+        &mut self,
+        elements: &mut Vec<DavProperty>,
+        check: impl Fn(&mut Vec<DavProperty>) -> crate::parser::Result<()>,
+    ) -> crate::parser::Result<()> {
         loop {
             match self.token()? {
                 Token::ElementStart {
@@ -61,24 +72,26 @@ impl Tokenizer<'_> {
                         version,
                     }));
                 }
-                Token::ElementStart { name, .. } => {
-                    if let Some(property) = DavProperty::from_element(name) {
-                        elements.push(property);
-                    }
+                Token::ElementStart { name, raw } => {
+                    elements.push(match DavProperty::from_element(name) {
+                        Some(property) => property,
+                        None => DavProperty::Dead(raw.dead_name()?),
+                    });
                     self.expect_element_end()?;
                 }
                 Token::ElementEnd => {
                     break;
                 }
-                Token::UnknownElement(name) => {
-                    elements.push(DavProperty::DeadProperty((&name).into()));
+                Token::UnknownElement(raw) => {
+                    elements.push(DavProperty::Dead(raw.dead_name()?));
                     self.expect_element_end()?;
                 }
                 token => return Err(token.into_unexpected()),
             }
+            check(elements)?;
         }
 
-        Ok(elements)
+        Ok(())
     }
 
     pub(crate) fn collect_calendar_data(&mut self) -> crate::parser::Result<CalendarData> {
@@ -290,14 +303,15 @@ impl Tokenizer<'_> {
     }
 }
 
-impl Tokenizer<'_> {
+impl<'x> Tokenizer<'x> {
     pub(crate) fn collect_property_values(
         &mut self,
-        elements: &mut Vec<DavPropertyValue>,
+        mut push: impl FnMut(DavPropertyValue),
+        lang: &mut InheritedLang<'_, 'x>,
     ) -> crate::parser::Result<()> {
         loop {
             match self.token()? {
-                Token::ElementStart { name, .. } => {
+                Token::ElementStart { name, raw } => {
                     if let Some(property) = DavProperty::from_element(name) {
                         let value = match property {
                             DavProperty::WebDav(WebDavProperty::ResourceType) => {
@@ -310,7 +324,10 @@ impl Tokenizer<'_> {
                                     None => DavValue::Null,
                                 }
                             }
-                            DavProperty::CalDav(CalDavProperty::CalendarTimezone) => {
+                            DavProperty::CalDav(
+                                CalDavProperty::CalendarTimezone
+                                | CalDavProperty::CalendarAvailability(_),
+                            ) => {
                                 match self
                                     .collect_string_value()?
                                     .map(|v| ICalendar::parse(&v).map_err(|_| v))
@@ -340,7 +357,6 @@ impl Tokenizer<'_> {
                                             self.seek_element_end()?;
                                         }
                                         Token::UnknownElement(_) => {
-                                            // Ignore unknown elements
                                             self.seek_element_end()?;
                                         }
                                         Token::ElementEnd | Token::Eof => {
@@ -354,7 +370,8 @@ impl Tokenizer<'_> {
                             }
                             DavProperty::CalDav(
                                 CalDavProperty::MaxInstances
-                                | CalDavProperty::MaxAttendeesPerInstance,
+                                | CalDavProperty::MaxAttendeesPerInstance
+                                | CalDavProperty::CalendarOrder,
                             ) => match self.parse_value()? {
                                 Some(Ok(value)) => DavValue::Uint64(value),
                                 Some(Err(value)) => DavValue::String(value),
@@ -366,20 +383,16 @@ impl Tokenizer<'_> {
                                 .unwrap_or(DavValue::Null),
                         };
 
-                        elements.push(DavPropertyValue { property, value });
+                        push(DavPropertyValue { property, value });
                     } else {
-                        // Ignore unknown elements
-                        self.seek_element_end()?;
+                        push(self.collect_dead_property(&raw, lang.get()?)?);
                     }
                 }
                 Token::ElementEnd | Token::Eof => {
                     break;
                 }
                 Token::UnknownElement(raw) => {
-                    elements.push(DavPropertyValue {
-                        property: DavProperty::DeadProperty((&raw).into()),
-                        value: DavValue::DeadProperty(DeadProperty::parse(self)?),
-                    });
+                    push(self.collect_dead_property(&raw, lang.get()?)?);
                 }
                 token => return Err(token.into_unexpected()),
             }
@@ -387,10 +400,22 @@ impl Tokenizer<'_> {
 
         Ok(())
     }
+
+    fn collect_dead_property(
+        &mut self,
+        raw: &RawElement<'x>,
+        lang: Option<&str>,
+    ) -> crate::parser::Result<DavPropertyValue> {
+        Ok(DavPropertyValue {
+            property: DavProperty::Dead(raw.dead_name()?),
+            value: DavValue::Dead(Box::new(self.collect_xml_value(raw, lang)?)),
+        })
+    }
 }
 
 pub(crate) trait TimeRangeFromRaw {
     fn from_raw(raw: &RawElement<'_>) -> super::Result<Option<TimeRange>>;
+    fn from_raw_strict(raw: &RawElement<'_>) -> super::Result<Option<TimeRange>>;
 }
 
 impl TimeRangeFromRaw for TimeRange {
@@ -421,6 +446,33 @@ impl TimeRangeFromRaw for TimeRange {
         } else {
             Ok(None)
         }
+    }
+
+    fn from_raw_strict(raw: &RawElement<'_>) -> super::Result<Option<Self>> {
+        let mut range = TimeRange {
+            start: i64::MIN,
+            end: i64::MAX,
+        };
+        let mut has_bounds = false;
+
+        for attribute in raw.attributes::<ICalendarDateTime>() {
+            match attribute? {
+                Attribute::Start(start) => {
+                    range.start = start.0;
+                    has_bounds = true;
+                }
+                Attribute::End(end) => {
+                    range.end = end.0;
+                    has_bounds = true;
+                }
+                Attribute::Unknown { param, .. } if param == "start" || param == "end" => {
+                    return Ok(None);
+                }
+                _ => {}
+            }
+        }
+
+        Ok((has_bounds && range.start < range.end).then_some(range))
     }
 }
 
@@ -562,6 +614,9 @@ impl DavProperty {
             (Namespace::CalDav, Element::ScheduleTag) => {
                 Some(DavProperty::CalDav(CalDavProperty::ScheduleTag))
             }
+            (Namespace::CalDav, Element::CalendarAvailability) => Some(DavProperty::CalDav(
+                CalDavProperty::CalendarAvailability(AvailabilityNamespace::CalDav),
+            )),
             (Namespace::CalDav, Element::ScheduleCalendarTransp) => {
                 Some(DavProperty::CalDav(CalDavProperty::ScheduleCalendarTransp))
             }
@@ -591,6 +646,20 @@ impl DavProperty {
             }
             (Namespace::CalendarServer, Element::Getctag) => {
                 Some(DavProperty::WebDav(WebDavProperty::GetCTag))
+            }
+            (Namespace::CalendarServer, Element::EmailAddressSet) => {
+                Some(DavProperty::Principal(PrincipalProperty::EmailAddressSet))
+            }
+            (Namespace::AppleICal, Element::CalendarColor) => {
+                Some(DavProperty::CalDav(CalDavProperty::CalendarColor))
+            }
+            (Namespace::AppleICal, Element::CalendarOrder) => {
+                Some(DavProperty::CalDav(CalDavProperty::CalendarOrder))
+            }
+            (Namespace::CalendarServer, Element::CalendarAvailability) => {
+                Some(DavProperty::CalDav(CalDavProperty::CalendarAvailability(
+                    AvailabilityNamespace::CalendarServer,
+                )))
             }
             _ => None,
         }
@@ -710,21 +779,25 @@ impl XmlValueParser for ICalendar {
 
 impl XmlValueParser for u64 {
     fn parse_bytes(bytes: &[u8]) -> Option<Self> {
-        std::str::from_utf8(bytes).ok().and_then(|s| s.parse().ok())
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
     }
 
     fn parse_str(text: &str) -> Option<Self> {
-        text.parse().ok()
+        text.trim().parse().ok()
     }
 }
 
 impl XmlValueParser for u32 {
     fn parse_bytes(bytes: &[u8]) -> Option<Self> {
-        std::str::from_utf8(bytes).ok().and_then(|s| s.parse().ok())
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
     }
 
     fn parse_str(text: &str) -> Option<Self> {
-        text.parse().ok()
+        text.trim().parse().ok()
     }
 }
 

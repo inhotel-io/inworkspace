@@ -1,18 +1,26 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
-    object::{AnyId, JmapObject, JmapObjectId},
-    request::{MaybeInvalid, deserialize::DeserializeArguments},
+    object::{
+        AnyId, EMBEDDED_BLOB_REFERENCE_DEPTH, JmapObject, JmapObjectId,
+        metadata::{MetadataFilter, MetadataProperty, MetadataRoot},
+        pointer::PointerProperty,
+    },
+    request::{
+        MaybeInvalid,
+        deserialize::{DeserializeArguments, next_lowercase_value},
+    },
     types::date::UTCDate,
 };
 use calcard::jscontact::{JSContactProperty, JSContactValue};
-use jmap_tools::{JsonPointerItem, Key};
+use jmap_tools::{JsonPointer, JsonPointerItem, Key};
 use std::borrow::Cow;
 use types::{blob::BlobId, id::Id};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Default)]
 pub struct ContactCard;
@@ -39,45 +47,11 @@ impl JmapObject for ContactCard {
     type ParseArguments = ();
 
     const ID_PROPERTY: Self::Property = JSContactProperty::Id;
+    const SET_REFERENCE_DEPTH: usize = EMBEDDED_BLOB_REFERENCE_DEPTH;
+    const COPY_REFERENCE_DEPTH: usize = EMBEDDED_BLOB_REFERENCE_DEPTH;
 }
 
-impl JmapObjectId for JSContactValue<Id, BlobId> {
-    fn as_id(&self) -> Option<Id> {
-        if let JSContactValue::Id(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        match self {
-            JSContactValue::Id(id) => Some(AnyId::Id(*id)),
-            JSContactValue::BlobId(id) => Some(AnyId::BlobId(id.clone())),
-            _ => None,
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        match self {
-            JSContactValue::IdReference(r) => Some(r),
-            _ => None,
-        }
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        match new_id {
-            AnyId::Id(id) => {
-                *self = JSContactValue::Id(id);
-            }
-            AnyId::BlobId(id) => {
-                *self = JSContactValue::BlobId(id);
-            }
-        }
-
-        true
-    }
-}
+jmap_object_ids!(JSContactValue<Id, BlobId> { id Id blob BlobId reference IdReference });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContactCardFilter {
@@ -101,6 +75,7 @@ pub enum ContactCardFilter {
     OnlineService(String),
     Address(String),
     Note(String),
+    Metadata(MetadataFilter),
     _T(String),
 }
 
@@ -145,44 +120,49 @@ impl<'de> DeserializeArguments<'de> for ContactCardFilter {
                 *self = ContactCardFilter::UpdatedAfter(map.next_value()?);
             },
             b"text" => {
-                *self = ContactCardFilter::Text(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::Text(next_lowercase_value(map)?);
             },
             b"name" => {
-                *self = ContactCardFilter::Name(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::Name(next_lowercase_value(map)?);
             },
             b"name/given" => {
-                *self = ContactCardFilter::NameGiven(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::NameGiven(next_lowercase_value(map)?);
             },
             b"name/surname" => {
-                *self = ContactCardFilter::NameSurname(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::NameSurname(next_lowercase_value(map)?);
             },
             b"name/surname2" => {
-                *self = ContactCardFilter::NameSurname2(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::NameSurname2(next_lowercase_value(map)?);
             },
             b"nickname" => {
-                *self = ContactCardFilter::Nickname(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::Nickname(next_lowercase_value(map)?);
             },
             b"organization" => {
-                *self = ContactCardFilter::Organization(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::Organization(next_lowercase_value(map)?);
             },
             b"email" => {
-                *self = ContactCardFilter::Email(map.next_value()?);
+                *self = ContactCardFilter::Email(next_lowercase_value(map)?);
             },
             b"phone" => {
-                *self = ContactCardFilter::Phone(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::Phone(next_lowercase_value(map)?);
             },
             b"onlineService" => {
-                *self = ContactCardFilter::OnlineService(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::OnlineService(next_lowercase_value(map)?);
             },
             b"address" => {
-                *self = ContactCardFilter::Address(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::Address(next_lowercase_value(map)?);
             },
             b"note" => {
-                *self = ContactCardFilter::Note(map.next_value::<Cow<str>>()?.to_lowercase());
+                *self = ContactCardFilter::Note(next_lowercase_value(map)?);
             },
             _ => {
-                *self = ContactCardFilter::_T(key.to_string());
-                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                *self = match MetadataFilter::try_deserialize(key, map)? {
+                    Some(filter) => ContactCardFilter::Metadata(filter),
+                    None => {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        ContactCardFilter::_T(key.to_string())
+                    }
+                };
             }
         );
         Ok(())
@@ -195,7 +175,7 @@ impl<'de> DeserializeArguments<'de> for ContactCardComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
             hashify::fnc_map!(value.as_bytes(),
                 b"created" => {
                     *self = ContactCardComparator::Created;
@@ -213,7 +193,7 @@ impl<'de> DeserializeArguments<'de> for ContactCardComparator {
                     *self = ContactCardComparator::NameSurname2;
                 },
                 _ => {
-                    *self = ContactCardComparator::_T(value.to_string());
+                    *self = ContactCardComparator::_T(value.into_owned());
                 }
             );
         } else {
@@ -246,6 +226,7 @@ impl ContactCardFilter {
             ContactCardFilter::OnlineService(_) => "onlineService",
             ContactCardFilter::Address(_) => "address",
             ContactCardFilter::Note(_) => "note",
+            ContactCardFilter::Metadata(filter) => filter.as_str(),
             ContactCardFilter::_T(s) => return Cow::Owned(s),
         }
         .into()
@@ -278,57 +259,6 @@ impl Default for ContactCardComparator {
     }
 }
 
-impl JmapObjectId for JSContactProperty<Id> {
-    fn as_id(&self) -> Option<Id> {
-        if let JSContactProperty::IdValue(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
+metadata_property!(JSContactProperty<Id>);
 
-    fn as_any_id(&self) -> Option<AnyId> {
-        if let JSContactProperty::IdValue(id) = self {
-            Some(AnyId::Id(*id))
-        } else {
-            None
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        match self {
-            JSContactProperty::IdReference(r) => Some(r),
-            JSContactProperty::Pointer(value) => {
-                let value = value.as_slice();
-                match (value.first(), value.get(1)) {
-                    (
-                        Some(JsonPointerItem::Key(Key::Property(
-                            JSContactProperty::AddressBookIds,
-                        ))),
-                        Some(JsonPointerItem::Key(Key::Property(JSContactProperty::IdReference(
-                            r,
-                        )))),
-                    ) => Some(r),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(id) = new_id {
-            if let JSContactProperty::Pointer(value) = self {
-                let value = value.as_mut_slice();
-                if let Some(value) = value.get_mut(1) {
-                    *value = JsonPointerItem::Key(Key::Property(JSContactProperty::IdValue(id)));
-                    return true;
-                }
-            } else {
-                *self = JSContactProperty::IdValue(id);
-                return true;
-            }
-        }
-        false
-    }
-}
+jmap_pointer_ids!(JSContactProperty<Id>, AddressBookIds);

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -8,7 +8,7 @@ use hkdf::Hkdf;
 use p256::{
     PublicKey,
     ecdh::EphemeralSecret,
-    elliptic_curve::{rand_core::OsRng, sec1::ToEncodedPoint},
+    elliptic_curve::{Generate, sec1::ToSec1Point},
 };
 use sha2::Sha256;
 use store::rand::RngExt;
@@ -36,15 +36,32 @@ const ECE_AES_KEY_LENGTH: usize = 16;
 const ECE_NONCE_LENGTH: usize = 12;
 const ECE_TAG_LENGTH: usize = 16;
 
+pub(crate) const WEBPUSH_MAX_BODY_SIZE: usize = 4096;
+
+pub(crate) const ECE_WEBPUSH_MAX_PLAINTEXT_SIZE: usize = {
+    let single_record = ECE_WEBPUSH_DEFAULT_RS as usize - ECE_TAG_LENGTH;
+    let wire_budget = WEBPUSH_MAX_BODY_SIZE
+        - (ECE_AES128GCM_HEADER_LENGTH + ECE_WEBPUSH_PUBLIC_KEY_LENGTH)
+        - ECE_TAG_LENGTH;
+    let budget = if wire_budget < single_record {
+        wire_budget
+    } else {
+        single_record
+    };
+
+    budget / ECE_WEBPUSH_DEFAULT_PADDING_BLOCK_SIZE * ECE_WEBPUSH_DEFAULT_PADDING_BLOCK_SIZE
+        - ECE_AES128GCM_PAD_SIZE
+};
+
 pub fn ece_encrypt(
     p256dh: &[u8],
     client_auth_secret: &[u8],
     mut data: &[u8],
 ) -> Result<Vec<u8>, String> {
     let salt = store::rand::rng().random::<[u8; 16]>();
-    let server_secret = EphemeralSecret::random(&mut OsRng);
+    let server_secret = EphemeralSecret::try_generate().map_err(|e| e.to_string())?;
     let server_public_key = server_secret.public_key();
-    let server_public_key_bytes = server_public_key.to_encoded_point(false);
+    let server_public_key_bytes = server_public_key.to_sec1_point(false);
 
     let client_public_key = PublicKey::from_sec1_bytes(p256dh).map_err(|e| e.to_string())?;
     let shared_secret = server_secret.diffie_hellman(&client_public_key);
@@ -192,3 +209,8 @@ pub fn generate_iv(nonce: &[u8], counter: usize) -> [u8; ECE_NONCE_LENGTH] {
     iv[offset..].copy_from_slice(&(mask ^ (counter as u64)).to_be_bytes());
     iv
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/services/src/state_manager/ece/tests.rs"]
+mod tests;

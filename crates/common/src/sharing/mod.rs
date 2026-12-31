@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -9,7 +9,8 @@ use rkyv::vec::ArchivedVec;
 use types::acl::{Acl, AclGrant, ArchivedAclGrant};
 use utils::map::bitmap::Bitmap;
 
-pub mod acl;
+pub mod file;
+pub mod grants;
 pub mod notification;
 pub mod resources;
 

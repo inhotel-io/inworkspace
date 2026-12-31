@@ -1,19 +1,19 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use super::jose::{Body, eab_sign, sign};
-use crate::network::acme::http::{get_header, https};
+use crate::network::acme::http::{acme_client, get_header, https};
 use crate::network::acme::{AcmeError, AcmeResult, Directory};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, EcdsaSigningAlgorithm};
-use base64::Engine;
-use base64::engine::general_purpose::{self, URL_SAFE_NO_PAD};
-use registry::schema::structs::AcmeProvider;
+use encodify::base64::URL_SAFE_NO_PAD;
+use registry::schema::{enums::AcmeChallengeType, structs::AcmeProvider};
+use registry::types::map::Map;
 use reqwest::Method;
-use utils::sanitize_email;
+use utils::{outbound::OutboundAccess, sanitize_email};
 
 static ALG: &EcdsaSigningAlgorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
 
@@ -36,6 +36,7 @@ pub struct NewAccountPayload<'x> {
 pub async fn acme_create_account(
     provider: &mut AcmeProvider,
     eab: Option<EabSettings>,
+    access: OutboundAccess,
 ) -> AcmeResult<()> {
     if provider.contact.is_empty() {
         return Err(AcmeError::Invalid(
@@ -43,13 +44,19 @@ pub async fn acme_create_account(
         ));
     }
 
+    let mut contact_urls = Vec::with_capacity(provider.contact.len());
     for contact in provider.contact.iter_mut() {
         let email = sanitize_email(contact.trim().strip_prefix("mailto:").unwrap_or(contact))
             .ok_or_else(|| AcmeError::Invalid(format!("Invalid contact email: {}", contact)))?;
-        *contact = format!("mailto:{}", email);
+        contact_urls.push(format!("mailto:{email}"));
+        *contact = email;
     }
 
-    let directory = Directory::discover(&provider.directory, provider.max_retries as u32).await?;
+    let client = acme_client(provider, access);
+    let directory = Directory::discover(&client, &provider.directory).await?;
+    if provider.challenge_type == AcmeChallengeType::DnsPersist01 {
+        directory.meta.require_persist_support()?;
+    }
     let account_key = EcdsaKeyPair::generate_pkcs8(ALG, &SystemRandom::new()).unwrap();
     let key_pair = EcdsaKeyPair::from_pkcs8(ALG, account_key.as_ref())
         .map_err(|err| AcmeError::Crypto(format!("Failed to create ECDSA key pair: {}", err)))?;
@@ -61,36 +68,33 @@ pub async fn acme_create_account(
 
     let payload = serde_json::to_string(&NewAccountPayload {
         tos_agreed: true,
-        contact: provider.contact.as_slice(),
+        contact: &contact_urls,
         eab,
     })
     .unwrap_or_default();
     let body = sign(
         &key_pair,
         None,
-        directory.nonce(provider.max_retries as u32).await?,
+        directory.nonce(&client).await?,
         &directory.new_account,
         &payload,
     )?;
 
     provider.account_uri = get_header(
-        &https(
-            &directory.new_account,
-            Method::POST,
-            Some(body),
-            provider.max_retries as u32,
-        )
-        .await?,
+        &https(&client, &directory.new_account, Method::POST, Some(body)).await?,
         "Location",
     )?;
     provider.account_key = URL_SAFE_NO_PAD.encode(account_key.as_ref());
+    provider.account_hash_prefix = directory.meta.account_hash_prefix;
+    provider.issuer_domain_names = Map::new(directory.meta.issuer_domain_names);
+    provider.caa_identities = Map::new(directory.meta.caa_identities);
 
     Ok(())
 }
 
 impl EabSettings {
     pub fn new(kid: impl Into<String>, hmac_key: impl AsRef<[u8]>) -> AcmeResult<Self> {
-        let key = general_purpose::URL_SAFE_NO_PAD
+        let key = URL_SAFE_NO_PAD
             .decode(hmac_key.as_ref())
             .map_err(|err| AcmeError::Invalid(format!("Failed to decode EAB HMAC key: {}", err)))?;
         Ok(Self {

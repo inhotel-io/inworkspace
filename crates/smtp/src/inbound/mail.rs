@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -9,9 +9,14 @@ use crate::{
     scripts::ScriptResult,
 };
 use common::{config::smtp::session::Stage, network::SessionStream, scripts::ScriptModification};
+use compact_str::CompactString;
 use mail_auth::{IprevOutput, IprevResult, SpfOutput, SpfResult, spf::verify::SpfParameters};
+use mail_parser::DateTime;
 use registry::schema::structs::Rate;
-use smtp_proto::{MAIL_BY_NOTIFY, MAIL_BY_RETURN, MAIL_REQUIRETLS, MailFrom, MtPriority};
+use smtp_proto::{
+    MAIL_BODY_BINARYMIME, MAIL_BY_NOTIFY, MAIL_BY_RETURN, MAIL_REQUIRETLS, MAIL_RET_FULL,
+    MAIL_RET_HDRS, MailFrom, MtPriority,
+};
 use std::{
     borrow::Cow,
     time::{Duration, Instant, SystemTime},
@@ -21,6 +26,8 @@ use utils::DomainPart;
 
 impl<T: SessionStream> Session<T> {
     pub async fn handle_mail_from(&mut self, from: MailFrom<Cow<'_, str>>) -> Result<(), ()> {
+        self.assert_session_access().await?;
+
         if self.data.helo_domain.is_empty()
             && (self.params.ehlo_require
                 || self.params.spf_ehlo.verify()
@@ -116,8 +123,14 @@ impl<T: SessionStream> Session<T> {
             (String::new(), String::new(), String::new())
         };
 
-        let has_dsn = from.env_id.is_some();
+        let has_dsn = from.env_id.is_some() || from.flags & (MAIL_RET_FULL | MAIL_RET_HDRS) != 0;
+        self.data.message_size = from.size;
+        self.data.rcpt_oks = 0;
+        self.data.priority = 0;
+        self.data.delivery_by = 0;
+        self.data.future_release = 0;
         self.data.mail_from = SessionAddress {
+            received: address.as_str().into(),
             address,
             address_lcase,
             domain,
@@ -128,12 +141,7 @@ impl<T: SessionStream> Session<T> {
 
         // Check whether the address is allowed
         if !self
-            .server
-            .eval_if::<bool, _>(
-                &self.server.core.smtp.session.mail.is_allowed,
-                self,
-                self.data.session_id,
-            )
+            .eval_if::<bool>(&self.server.core.smtp.session.mail.is_allowed)
             .await
             .unwrap_or(true)
         {
@@ -150,12 +158,7 @@ impl<T: SessionStream> Session<T> {
 
         // Sieve filtering
         if let Some((script, script_id)) = self
-            .server
-            .eval_if::<String, _>(
-                &self.server.core.smtp.session.mail.script,
-                self,
-                self.data.session_id,
-            )
+            .eval_if::<String>(&self.server.core.smtp.session.mail.script)
             .await
             .and_then(|name| {
                 self.server
@@ -164,14 +167,10 @@ impl<T: SessionStream> Session<T> {
             })
         {
             match self
-                .run_script(
-                    script_id,
-                    script.clone(),
-                    self.build_script_parameters("mail"),
-                )
+                .run_script(script_id, script, self.build_script_parameters("mail"))
                 .await
             {
-                ScriptResult::Accept { modifications } if !modifications.is_empty() => {
+                ScriptResult::Accept { modifications, .. } if !modifications.is_empty() => {
                     for modification in modifications {
                         if let ScriptModification::SetEnvelope { name, value } = modification {
                             self.data.apply_envelope_modification(name, value);
@@ -189,23 +188,18 @@ impl<T: SessionStream> Session<T> {
         // Milter filtering
         if let Err(message) = self.run_milters(Stage::Mail, None, None).await {
             self.data.mail_from = None;
-            return self.write(message.message.as_bytes()).await;
+            return self.write_filter_response(message).await;
         }
 
         // MTAHook filtering
         if let Err(message) = self.run_mta_hooks(Stage::Mail, None, None).await {
             self.data.mail_from = None;
-            return self.write(message.message.as_bytes()).await;
+            return self.write_filter_response(message).await;
         }
 
         // Address rewriting
         if let Some(new_address) = self
-            .server
-            .eval_if::<String, _>(
-                &self.server.core.smtp.session.mail.rewrite,
-                self,
-                self.data.session_id,
-            )
+            .eval_if::<String>(&self.server.core.smtp.session.mail.rewrite)
             .await
         {
             let mail_from = self.data.mail_from.as_mut().unwrap();
@@ -213,7 +207,7 @@ impl<T: SessionStream> Session<T> {
             trc::event!(
                 Smtp(SmtpEvent::MailFromRewritten),
                 SpanId = self.data.session_id,
-                Details = mail_from.address_lcase.clone(),
+                Address = mail_from.address_lcase.clone(),
                 From = new_address.clone(),
             );
 
@@ -229,30 +223,54 @@ impl<T: SessionStream> Session<T> {
         }
 
         // Make sure that the authenticated user is allowed to send from this address
+        let must_match_sender = self.is_authenticated()
+            && self
+                .eval_if(&self.server.core.smtp.session.auth.must_match_sender)
+                .await
+                .unwrap_or(true);
+        if must_match_sender && let Err(err) = self.refresh_authenticated_as().await {
+            trc::error!(
+                err.span_id(self.data.session_id)
+                    .caused_by(trc::location!())
+                    .details("Failed to obtain the addresses of the account.")
+            );
+            self.data.mail_from = None;
+            return self
+                .write(b"451 4.4.3 Unable to verify address at this time.\r\n")
+                .await;
+        }
         match self.authenticated_as() {
-            Some(authenticated_as)
-                if self
-                    .server
-                    .eval_if(
-                        &self.server.core.smtp.session.auth.must_match_sender,
-                        self,
-                        self.data.session_id,
-                    )
-                    .await
-                    .unwrap_or(true) =>
-            {
+            Some(authenticated_as) if must_match_sender => {
                 let address_lcase = self.data.mail_from.as_ref().unwrap().address_lcase.as_str();
-                if authenticated_as != address_lcase
-                    && !self
-                        .authenticated_emails()
-                        .iter()
-                        .any(|e| e == address_lcase)
-                {
+                let is_own_address = |address: &str| {
+                    authenticated_as == address
+                        || self.authenticated_emails().iter().any(|e| e == address)
+                };
+                let is_allowed = is_own_address(address_lcase)
+                    || match self
+                        .server
+                        .sub_address_base(address_lcase, self.data.session_id)
+                        .await
+                    {
+                        Ok(base) => base.is_some_and(|base| is_own_address(&base)),
+                        Err(err) => {
+                            trc::error!(
+                                err.span_id(self.data.session_id)
+                                    .caused_by(trc::location!())
+                                    .details("Failed to resolve sender sub-address.")
+                            );
+                            self.data.mail_from = None;
+                            return self
+                                .write(b"451 4.4.3 Unable to verify address at this time.\r\n")
+                                .await;
+                        }
+                    };
+                if !is_allowed {
                     trc::event!(
                         Smtp(SmtpEvent::MailFromUnauthorized),
                         SpanId = self.data.session_id,
-                        From = address_lcase.to_string(),
-                        Details = [trc::Value::String(authenticated_as.into())]
+                        From = CompactString::from(address_lcase),
+                        Address = [trc::Value::String(authenticated_as.into())]
                             .into_iter()
                             .chain(
                                 self.authenticated_emails()
@@ -273,28 +291,42 @@ impl<T: SessionStream> Session<T> {
         // Validate parameters
         let config = &self.server.core.smtp.session.extensions;
         let config_data = &self.server.core.smtp.session.data;
-        if (from.flags & MAIL_REQUIRETLS) != 0
-            && !self
-                .server
-                .eval_if(&config.requiretls, self, self.data.session_id)
-                .await
-                .unwrap_or(false)
-        {
+        if (from.flags & MAIL_REQUIRETLS) != 0 {
+            let is_tls = self.stream.is_tls();
+            if !is_tls || !self.eval_if(&config.requiretls).await.unwrap_or(true) {
+                let (details, response): (_, &[u8]) = if is_tls {
+                    (
+                        "REQUIRETLS extension is disabled",
+                        b"501 5.5.4 REQUIRETLS has been disabled.\r\n",
+                    )
+                } else {
+                    (
+                        "REQUIRETLS requested without TLS",
+                        b"501 5.5.4 REQUIRETLS is only available over TLS.\r\n",
+                    )
+                };
+                trc::event!(
+                    Smtp(SmtpEvent::RequireTlsDisabled),
+                    SpanId = self.data.session_id,
+                    Details = details,
+                );
+                self.data.mail_from = None;
+                return self.write(response).await;
+            }
+        }
+        if (from.flags & MAIL_BODY_BINARYMIME) != 0 && !self.is_chunking_enabled().await {
             trc::event!(
-                Smtp(SmtpEvent::RequireTlsDisabled),
+                Smtp(SmtpEvent::UnsupportedParameter),
                 SpanId = self.data.session_id,
+                Value = "BODY=BINARYMIME",
             );
             self.data.mail_from = None;
             return self
-                .write(b"501 5.5.4 REQUIRETLS has been disabled.\r\n")
+                .write(b"501 5.5.4 BINARYMIME extension has been disabled.\r\n")
                 .await;
         }
         if (from.flags & (MAIL_BY_NOTIFY | MAIL_BY_RETURN)) != 0 {
-            if let Some(duration) = self
-                .server
-                .eval_if::<Duration, _>(&config.deliver_by, self, self.data.session_id)
-                .await
-            {
+            if let Some(duration) = self.eval_if::<Duration>(&config.deliver_by).await {
                 if from.by.checked_abs().unwrap_or(0) as u64 <= duration.as_secs()
                     && (from.by.is_positive() || (from.flags & MAIL_BY_NOTIFY) != 0)
                 {
@@ -305,7 +337,7 @@ impl<T: SessionStream> Session<T> {
                     trc::event!(
                         Smtp(SmtpEvent::DeliverByInvalid),
                         SpanId = self.data.session_id,
-                        Details = from.by,
+                        Value = from.by,
                     );
 
                     return self
@@ -331,18 +363,17 @@ impl<T: SessionStream> Session<T> {
         }
         if from.mt_priority != 0 {
             if self
-                .server
-                .eval_if::<MtPriority, _>(&config.mt_priority, self, self.data.session_id)
+                .eval_if::<MtPriority>(&config.mt_priority)
                 .await
                 .is_some()
             {
-                if (-6..6).contains(&from.mt_priority) {
+                if (-9..=9).contains(&from.mt_priority) {
                     self.data.priority = from.mt_priority as i16;
                 } else {
                     trc::event!(
                         Smtp(SmtpEvent::MtPriorityInvalid),
                         SpanId = self.data.session_id,
-                        Details = from.mt_priority,
+                        Value = from.mt_priority,
                     );
                     self.data.mail_from = None;
                     return self.write(b"501 5.5.4 Invalid priority value.\r\n").await;
@@ -360,8 +391,7 @@ impl<T: SessionStream> Session<T> {
         }
         if from.size > 0 {
             let max_message_size = self
-                .server
-                .eval_if::<usize, _>(&config_data.max_message_size, self, self.data.session_id)
+                .eval_if::<usize>(&config_data.max_message_size)
                 .await
                 .unwrap_or(25 * 1024 * 1024);
 
@@ -379,20 +409,38 @@ impl<T: SessionStream> Session<T> {
                     .await;
             }
         }
+
         if from.hold_for != 0 || from.hold_until != 0 {
-            if let Some(max_hold) = self
-                .server
-                .eval_if::<Duration, _>(&config.future_release, self, self.data.session_id)
-                .await
-            {
+            if from.hold_for != 0 && from.hold_until != 0 {
+                trc::event!(
+                    Smtp(SmtpEvent::FutureReleaseInvalid),
+                    SpanId = self.data.session_id,
+                    Details = "Both HOLDFOR and HOLDUNTIL were specified",
+                );
+                self.data.mail_from = None;
+                return self
+                    .write(b"501 5.5.4 Only one of HOLDFOR or HOLDUNTIL may be specified.\r\n")
+                    .await;
+            }
+            if let Some(max_hold) = self.eval_if::<Duration>(&config.future_release).await {
                 let max_hold = max_hold.as_secs();
+                let now = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
                 let hold_for = if from.hold_for != 0 {
                     from.hold_for
+                } else if from.hold_until > now {
+                    from.hold_until - now
                 } else {
-                    let now = SystemTime::now()
-                        .duration_since(SystemTime::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_secs());
-                    from.hold_until.saturating_sub(now)
+                    trc::event!(
+                        Smtp(SmtpEvent::FutureReleaseInvalid),
+                        SpanId = self.data.session_id,
+                        Value = from.hold_until,
+                    );
+                    self.data.mail_from = None;
+                    return self
+                        .write(b"501 5.5.4 HOLDUNTIL must be a date and time in the future.\r\n")
+                        .await;
                 };
                 if hold_for <= max_hold {
                     self.data.future_release = hold_for;
@@ -400,17 +448,20 @@ impl<T: SessionStream> Session<T> {
                     trc::event!(
                         Smtp(SmtpEvent::FutureReleaseInvalid),
                         SpanId = self.data.session_id,
-                        Details = hold_for,
+                        Value = hold_for,
                     );
                     self.data.mail_from = None;
-                    return self
-                        .write(
-                            format!(
-                                "501 5.5.4 Requested hold time exceeds maximum of {max_hold} seconds.\r\n"
-                            )
-                            .as_bytes(),
+                    let response = if from.hold_for != 0 {
+                        format!(
+                            "501 5.5.4 Requested hold time exceeds maximum of {max_hold} seconds.\r\n"
                         )
-                        .await;
+                    } else {
+                        format!(
+                            "501 5.5.4 Requested release time exceeds maximum of {}.\r\n",
+                            DateTime::from_timestamp((now + max_hold) as i64).to_rfc3339()
+                        )
+                    };
+                    return self.write(response.as_bytes()).await;
                 }
             } else {
                 trc::event!(
@@ -423,13 +474,7 @@ impl<T: SessionStream> Session<T> {
                     .await;
             }
         }
-        if has_dsn
-            && !self
-                .server
-                .eval_if(&config.dsn, self, self.data.session_id)
-                .await
-                .unwrap_or(false)
-        {
+        if has_dsn && !self.eval_if(&config.dsn).await.unwrap_or(false) {
             trc::event!(Smtp(SmtpEvent::DsnDisabled), SpanId = self.data.session_id,);
             self.data.mail_from = None;
             return self
@@ -484,12 +529,11 @@ impl<T: SessionStream> Session<T> {
                     }),
                     SpanId = self.data.session_id,
                     Domain = self.data.helo_domain.clone(),
-                    From = if !mail_from.address.is_empty() {
+                    From = CompactString::from(if !mail_from.address.is_empty() {
                         mail_from.address.as_str()
                     } else {
                         "<>"
-                    }
-                    .to_string(),
+                    }),
                     Result = trc::Error::from(&spf_output),
                     Elapsed = time.elapsed(),
                 );
@@ -551,12 +595,7 @@ impl<T: SessionStream> Session<T> {
         // Send report
         if let (Some(recipient), Some(rate)) = (
             spf_output.report_address(),
-            self.server
-                .eval_if::<Rate, _>(
-                    &self.server.core.smtp.report.spf.send,
-                    self,
-                    self.data.session_id,
-                )
+            self.eval_if::<Rate>(&self.server.core.smtp.report.spf.send)
                 .await,
         ) {
             // Do not send SPF auth failures to local domains, as they are likely relay attempts (which are blocked later on)

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -22,6 +22,7 @@ use std::{str::FromStr, time::Duration};
 #[derive(Clone)]
 pub struct ReportConfig {
     pub submitter: IfBlock,
+    pub domain: Option<String>,
     pub analysis: ReportAnalysis,
 
     pub dkim: Report,
@@ -36,6 +37,8 @@ pub struct ReportAnalysis {
     pub addresses: Vec<AddressMatch>,
     pub forward: bool,
     pub store: Option<Duration>,
+    pub max_size: usize,
+    pub max_entries: usize,
 }
 
 #[derive(Clone)]
@@ -88,6 +91,7 @@ impl ReportConfig {
                 ObjectType::ReportSettings.singleton(),
                 &report.ctx_outbound_report_submitter(),
             ),
+            domain: report.outbound_report_domain,
             analysis: ReportAnalysis {
                 addresses: report
                     .inbound_report_addresses
@@ -96,6 +100,9 @@ impl ReportConfig {
                     .collect(),
                 forward: report.inbound_report_forwarding,
                 store: dr.hold_mta_reports_for.map(|d| d.into_inner()),
+                max_size: std::cmp::max(report.max_inbound_report_size, 1024) as usize,
+                max_entries: usize::try_from(report.max_inbound_report_entries)
+                    .unwrap_or(usize::MAX),
             },
             dkim: Report {
                 name: bp.compile_expr(
@@ -190,7 +197,7 @@ impl ReportConfig {
                 ),
                 max_size: bp.compile_expr(
                     ObjectType::DmarcReportSettings.singleton(),
-                    &dmarc.ctx_aggregate_max_report_size(),
+                    &dmarc.ctx_max_aggregate_report_size(),
                 ),
             },
             tls: AggregateReport {
@@ -238,6 +245,16 @@ impl<'x> TryFrom<Variable<'x>> for AggregateFrequency {
             Variable::Constant(ExpressionConstant::Weekly) => Ok(AggregateFrequency::Weekly),
             _ => Err(()),
         }
+    }
+}
+
+impl ReportAnalysis {
+    pub fn is_report_address(&self, address: &str) -> bool {
+        self.addresses.iter().any(|addr_match| match addr_match {
+            AddressMatch::StartsWith(prefix) => address.starts_with(prefix),
+            AddressMatch::EndsWith(suffix) => address.ends_with(suffix),
+            AddressMatch::Equals(value) => address == value,
+        })
     }
 }
 

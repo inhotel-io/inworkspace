@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -12,12 +12,14 @@ use crate::{
         email::{EmailProperty, EmailValue},
     },
     request::{
-        MaybeInvalid,
         deserialize::{DeserializeArguments, deserialize_request},
         reference::{MaybeIdReference, MaybeResultReference, ResultReference},
     },
     response::Response,
-    types::{date::UTCDate, state::State},
+    types::{
+        date::UTCDate,
+        state::{ExpectedState, State},
+    },
 };
 use jmap_tools::{Key, Value};
 use serde::{Deserialize, Deserializer};
@@ -33,7 +35,7 @@ pub struct ImportEmailRequest {
 
 #[derive(Debug, Clone, Default)]
 pub struct ImportEmail {
-    pub blob_id: MaybeInvalid<BlobId>,
+    pub blob_id: MaybeIdReference<BlobId>,
     pub mailbox_ids: MaybeResultReference<Vec<MaybeIdReference<Id>>>,
     pub keywords: Vec<Keyword>,
     pub received_at: Option<UTCDate>,
@@ -70,7 +72,7 @@ impl<'de> DeserializeArguments<'de> for ImportEmailRequest {
                 self.account_id = crate::request::deserialize_account_id(map)?;
             },
             b"ifInState" => {
-                self.if_in_state = map.next_value()?;
+                self.if_in_state = map.next_value::<ExpectedState>()?.0;
             },
             b"emails" => {
                 self.emails = map.next_value()?;

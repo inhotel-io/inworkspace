@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -8,7 +8,10 @@ use crate::collection::SyncCollection;
 use jmap_tools::{Element, Property, Value};
 use serde::Serialize;
 use std::{fmt::Display, str::FromStr};
-use utils::map::bitmap::{Bitmap, BitmapItem};
+use utils::{
+    map::bitmap::{Bitmap, BitmapItem},
+    text::CowStr,
+};
 
 #[derive(Debug, Eq, PartialEq, Hash, Clone, Copy, Serialize, PartialOrd, Ord)]
 #[repr(u8)]
@@ -68,6 +71,8 @@ pub struct StateChange {
     pub change_id: u64,
     pub types: Bitmap<DataType>,
 }
+
+const _: () = assert!(size_of::<StateChange>() <= 24);
 
 impl StateChange {
     pub fn new(account_id: u32) -> Self {
@@ -161,6 +166,9 @@ impl DataType {
             (SyncCollection::Identity, _) => DataType::Identity.into(),
             (SyncCollection::EmailSubmission, _) => DataType::EmailSubmission.into(),
             (SyncCollection::SieveScript, _) => DataType::SieveScript.into(),
+            (SyncCollection::CalendarEventNotification, _) => {
+                DataType::CalendarEventNotification.into()
+            }
             _ => None,
         }
     }
@@ -168,7 +176,7 @@ impl DataType {
 
 impl DataType {
     pub fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
+        hashify::map!(value.as_bytes(), DataType,
             b"Email" => DataType::Email,
             b"EmailDelivery" => DataType::EmailDelivery,
             b"EmailSubmission" => DataType::EmailSubmission,
@@ -193,6 +201,7 @@ impl DataType {
             b"ParticipantIdentity" => DataType::ParticipantIdentity,
             b"CalendarAlert" => DataType::CalendarAlert,
         )
+        .copied()
     }
 
     pub fn as_str(&self) -> &'static str {
@@ -244,7 +253,7 @@ impl<'de> serde::Deserialize<'de> for DataType {
     where
         D: serde::Deserializer<'de>,
     {
-        DataType::parse(<&str>::deserialize(deserializer)?)
+        DataType::parse(&CowStr::deserialize(deserializer)?.0)
             .ok_or_else(|| serde::de::Error::custom("invalid JMAP data type"))
     }
 }

@@ -1,14 +1,14 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use super::*;
-use crate::cache::MessageCacheFetch;
-use common::{Server, storage::index::ObjectIndexBuilder};
+use crate::cache::{MessageCacheFetch, mailbox::MailboxCacheAccess};
+use common::{MessageStoreCache, Server, storage::index::ObjectIndexBuilder};
 use registry::schema::enums::StorageQuota;
-use std::future::Future;
+use std::{future::Future, sync::Arc};
 use store::write::BatchBuilder;
 use trc::AddContext;
 use types::collection::Collection;
@@ -24,11 +24,18 @@ pub trait MailboxFnc: Sync + Send {
         account_id: u32,
         path: &str,
     ) -> impl Future<Output = trc::Result<Option<u32>>> + Send;
+
+    fn create_mailbox_path(
+        &self,
+        account_id: u32,
+        path: &str,
+        cache: Arc<MessageStoreCache>,
+    ) -> impl Future<Output = trc::Result<Option<u32>>> + Send;
 }
 
 impl MailboxFnc for Server {
     async fn create_system_folders(&self, account_id: u32) -> trc::Result<()> {
-        #[cfg(feature = "test_mode")]
+        #[cfg(stalwart_tests)]
         if account_id == 0 {
             return Ok(());
         }
@@ -41,6 +48,9 @@ impl MailboxFnc for Server {
         // Create mailboxes
         let mut last_document_id = ARCHIVE_ID;
         for folder in &self.core.email.default_folders {
+            if !folder.create {
+                continue;
+            }
             let document_id = match folder.special_use {
                 SpecialUse::Inbox => INBOX_ID,
                 SpecialUse::Trash => TRASH_ID,
@@ -68,17 +78,10 @@ impl MailboxFnc for Server {
                 .custom(ObjectIndexBuilder::<(), _>::new().with_changes(object))
                 .caused_by(trc::location!())?;
         }
-        self.store()
-            .assign_document_ids(account_id, Collection::Mailbox, (ARCHIVE_ID + 1) as u64)
-            .await
-            .caused_by(trc::location!())?;
 
-        self.core
-            .storage
-            .data
-            .write(batch.build_all())
-            .await
-            .caused_by(trc::location!())?;
+        batch.reserve_document_ids(account_id, Collection::Mailbox, last_document_id + 1);
+
+        self.commit_batch(batch).await.caused_by(trc::location!())?;
 
         Ok(())
     }
@@ -88,36 +91,41 @@ impl MailboxFnc for Server {
             .get_cached_messages(account_id)
             .await
             .caused_by(trc::location!())?;
+        match self.create_mailbox_path(account_id, path, cache).await {
+            Err(err) if err.is_assertion_failure() => {
+                let cache = self
+                    .get_current_messages(account_id)
+                    .await
+                    .caused_by(trc::location!())?;
+                self.create_mailbox_path(account_id, path, cache).await
+            }
+            result => result,
+        }
+    }
 
+    async fn create_mailbox_path(
+        &self,
+        account_id: u32,
+        path: &str,
+        cache: Arc<MessageStoreCache>,
+    ) -> trc::Result<Option<u32>> {
         let mut next_parent_id = 0;
         let mut create_paths = Vec::with_capacity(2);
 
+        let mut found_path = String::with_capacity(path.len());
         let mut path = path.split('/').map(|v| v.trim());
-        let mut found_path = String::with_capacity(16);
-        {
-            while let Some(name) = path.next() {
-                if !found_path.is_empty() {
-                    found_path.push('/');
-                }
+        while let Some(name) = path.next() {
+            if !found_path.is_empty() {
+                found_path.push('/');
+            }
+            found_path.extend(name.chars().flat_map(char::to_lowercase));
 
-                for ch in name.chars() {
-                    for ch in ch.to_lowercase() {
-                        found_path.push(ch);
-                    }
-                }
-
-                if let Some(item) = cache
-                    .mailboxes
-                    .items
-                    .iter()
-                    .find(|item| item.path.to_lowercase() == found_path)
-                {
-                    next_parent_id = item.document_id + 1;
-                } else {
-                    create_paths.push(name.to_string());
-                    create_paths.extend(path.map(|v| v.to_string()));
-                    break;
-                }
+            if let Some(item) = cache.mailbox_by_lowercase_path(&found_path) {
+                next_parent_id = item.document_id + 1;
+            } else {
+                create_paths.push(name.to_string());
+                create_paths.extend(path.map(|v| v.to_string()));
+                break;
             }
         }
 
@@ -125,7 +133,7 @@ impl MailboxFnc for Server {
         if !create_paths.is_empty() {
             if create_paths
                 .iter()
-                .any(|name| name.len() > self.core.email.mailbox_name_max_len)
+                .any(|name| self.core.email.validate_mailbox_name(name).is_err())
             {
                 return Ok(None);
             }
@@ -137,28 +145,33 @@ impl MailboxFnc for Server {
                 return Ok(None);
             }
 
-            let mut next_document_id = self
-                .store()
-                .assign_document_ids(account_id, Collection::Mailbox, create_paths.len() as u64)
-                .await
-                .caused_by(trc::location!())?;
             let mut batch = BatchBuilder::new();
-            for name in create_paths {
-                let document_id = next_document_id;
-                next_document_id -= 1;
+            let slots = batch.reserve_document_ids(
+                account_id,
+                Collection::Mailbox,
+                create_paths.len() as u32,
+            );
+            let mut parent_slot = None;
+
+            for (name, slot) in create_paths.into_iter().zip(slots.iter()) {
+                let mut mailbox = Mailbox::new(name);
+                if parent_slot.is_none() {
+                    mailbox.parent_id = next_parent_id;
+                }
+                let builder = ObjectIndexBuilder::<(), _>::new().with_changes(mailbox);
+
                 batch
                     .with_account_id(account_id)
                     .with_collection(Collection::Mailbox)
-                    .with_document(document_id)
-                    .custom(
-                        ObjectIndexBuilder::<(), _>::new()
-                            .with_changes(Mailbox::new(name).with_parent_id(next_parent_id)),
-                    )
+                    .create_document(slot)
+                    .custom(builder.with_pending_id_opt(parent_slot))
                     .caused_by(trc::location!())?;
-                next_parent_id = document_id + 1;
+                parent_slot = Some(slot);
             }
 
-            self.commit_batch(batch).await.caused_by(trc::location!())?;
+            let assigned_ids = self.commit_batch(batch).await.caused_by(trc::location!())?;
+
+            return Ok(parent_slot.map(|slot| assigned_ids.slot(slot)));
         }
 
         Ok(Some(next_parent_id - 1))

@@ -1,8 +1,10 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
+
+use utils::text::hex_encode;
 
 pub const BLOB_HASH_LEN: usize = 32;
 
@@ -43,11 +45,7 @@ impl BlobHash {
     }
 
     pub fn to_hex(&self) -> String {
-        let mut hex = String::with_capacity(BLOB_HASH_LEN * 2);
-        for byte in self.0.iter() {
-            hex.push_str(&format!("{:02x}", byte));
-        }
-        hex
+        hex_encode(&self.0)
     }
 
     pub fn is_empty(&self) -> bool {

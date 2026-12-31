@@ -1,11 +1,15 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
-    parser::{DavParser, Token, tokenizer::Tokenizer},
+    parser::{
+        DavParser, Token,
+        tokenizer::Tokenizer,
+        value::{InheritedLang, RequestLang},
+    },
     schema::{Element, NamedElement, Namespace, request::MkCol},
 };
 
@@ -15,24 +19,25 @@ impl DavParser for MkCol {
             is_mkcalendar: false,
             props: Vec::new(),
         };
-        match stream.token()? {
+        let request = match stream.token()? {
             Token::ElementStart {
                 name:
                     NamedElement {
                         ns: Namespace::Dav,
                         element: Element::Mkcol,
                     },
-                ..
-            } => {}
+                raw,
+            } => raw,
             Token::ElementStart {
                 name:
                     NamedElement {
                         ns: Namespace::CalDav,
                         element: Element::Mkcalendar,
                     },
-                ..
+                raw,
             } => {
                 mkcol.is_mkcalendar = true;
+                raw
             }
             Token::Eof => {
                 return Ok(mkcol);
@@ -40,6 +45,7 @@ impl DavParser for MkCol {
             other => return Err(other.into_unexpected()),
         };
 
+        let mut request = RequestLang::new(request);
         loop {
             match stream.token()? {
                 Token::ElementStart {
@@ -48,10 +54,13 @@ impl DavParser for MkCol {
                             ns: Namespace::Dav,
                             element: Element::Set,
                         },
-                    ..
+                    raw,
                 } => {
-                    stream.expect_named_element(NamedElement::dav(Element::Prop))?;
-                    stream.collect_property_values(&mut mkcol.props)?;
+                    let prop = stream.expect_named_element_raw(NamedElement::dav(Element::Prop))?;
+                    stream.collect_property_values(
+                        |value| mkcol.props.push(value),
+                        &mut InheritedLang::new(&prop, &raw, &mut request),
+                    )?;
                     stream.expect_element_end()?;
                 }
                 Token::ElementEnd | Token::Eof => {

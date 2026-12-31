@@ -1,12 +1,12 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use std::fmt;
 
-use jsonwebtoken::Header;
+use jsonwebtoken::{Header, Validation};
 
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -93,9 +93,13 @@ pub struct StandardClaims {
     #[serde(default)]
     pub email: Option<String>,
 
+    #[serde(default, deserialize_with = "any_bool")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub email_verified: bool,
+
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
-    pub description: Option<String>,
+    pub name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -111,7 +115,25 @@ struct IdTokenClaims {
     private: StandardClaims,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct IdTokenHint {
+    pub sub: String,
+    pub aud: String,
+}
+
 impl Server {
+    pub fn verify_id_token_hint(&self, token: &str, issuer: &str) -> Option<IdTokenHint> {
+        let key = self.core.oauth.oidc_verifying_key.as_ref()?;
+        let mut validation = Validation::new(self.core.oauth.oidc_signature_algorithm);
+        validation.validate_exp = false;
+        validation.validate_aud = false;
+        validation.set_issuer(&[issuer]);
+        validation.set_required_spec_claims(&["iss", "sub", "aud"]);
+        jsonwebtoken::decode::<IdTokenHint>(token, key, &validation)
+            .ok()
+            .map(|data| data.claims)
+    }
+
     pub fn issue_id_token(
         &self,
         subject: impl Into<String>,
@@ -119,6 +141,16 @@ impl Server {
         audience: impl Into<String>,
         claims: StandardClaims,
     ) -> trc::Result<String> {
+        let signing_key = self
+            .core
+            .oauth
+            .oidc_signing_secret
+            .as_ref()
+            .ok_or_else(|| {
+                trc::AuthEvent::Error
+                    .into_err()
+                    .details("No OIDC signing key available")
+            })?;
         let now = now() as i64;
 
         jsonwebtoken::encode(
@@ -135,7 +167,7 @@ impl Server {
                 exp: now + self.core.oauth.oidc_expiry_id_token as i64,
                 private: claims,
             },
-            &self.core.oauth.oidc_signing_secret,
+            signing_key,
         )
         .map_err(|err| {
             trc::AuthEvent::Error

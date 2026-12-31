@@ -1,13 +1,14 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use crate::object::{AnyId, JmapObject, JmapObjectId};
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Property};
+use crate::object::{AnyId, JmapObject, JmapObjectId, pointer::PointerProperty};
+use jmap_tools::{Element, JsonPointer, Key, PointerDepth, Property};
+use serde::{Serialize, Serializer};
 use std::{borrow::Cow, str::FromStr};
-use types::id::Id;
+use types::{id::Id, text::Text};
 
 #[derive(Debug, Clone, Default)]
 pub struct Identity;
@@ -32,26 +33,21 @@ pub enum IdentityValue {
     Id(Id),
 }
 
-impl Property for IdentityProperty {
-    fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        IdentityProperty::parse(value, key.is_none())
+property_names!(IdentityProperty {
+    "id" => Id,
+    "name" => Name,
+    "email" => Email,
+    "replyTo" => ReplyTo,
+    "bcc" => Bcc,
+    "textSignature" => TextSignature,
+    "htmlSignature" => HtmlSignature,
+    "mayDelete" => MayDelete,
+    dynamic {
+        Pointer(pointer) => Text::Display(pointer),
     }
+});
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            IdentityProperty::Bcc => "bcc",
-            IdentityProperty::Email => "email",
-            IdentityProperty::HtmlSignature => "htmlSignature",
-            IdentityProperty::Id => "id",
-            IdentityProperty::MayDelete => "mayDelete",
-            IdentityProperty::Name => "name",
-            IdentityProperty::ReplyTo => "replyTo",
-            IdentityProperty::TextSignature => "textSignature",
-            IdentityProperty::Pointer(json_pointer) => return json_pointer.to_string().into(),
-        }
-        .into()
-    }
-}
+patch_property!(IdentityProperty);
 
 impl Element for IdentityValue {
     type Property = IdentityProperty;
@@ -67,50 +63,14 @@ impl Element for IdentityValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
+    value_text!();
+}
+
+impl IdentityValue {
+    pub fn text(&self) -> Text<'_> {
         match self {
-            IdentityValue::Id(id) => id.to_string().into(),
+            IdentityValue::Id(id) => Text::Id(*id),
         }
-    }
-}
-
-impl IdentityProperty {
-    fn parse(value: &str, allow_patch: bool) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"id" => IdentityProperty::Id,
-            b"name" => IdentityProperty::Name,
-            b"email" => IdentityProperty::Email,
-            b"replyTo" => IdentityProperty::ReplyTo,
-            b"bcc" => IdentityProperty::Bcc,
-            b"textSignature" => IdentityProperty::TextSignature,
-            b"htmlSignature" => IdentityProperty::HtmlSignature,
-            b"mayDelete" => IdentityProperty::MayDelete,
-        )
-        .or_else(|| {
-            if allow_patch && value.contains('/') {
-                IdentityProperty::Pointer(JsonPointer::parse(value)).into()
-            } else {
-                None
-            }
-        })
-    }
-
-    fn patch_or_prop(&self) -> &IdentityProperty {
-        if let IdentityProperty::Pointer(ptr) = self
-            && let Some(JsonPointerItem::Key(Key::Property(prop))) = ptr.last()
-        {
-            prop
-        } else {
-            self
-        }
-    }
-}
-
-impl FromStr for IdentityProperty {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        IdentityProperty::parse(s, false).ok_or(())
     }
 }
 
@@ -144,47 +104,6 @@ impl From<Id> for IdentityValue {
     }
 }
 
-impl JmapObjectId for IdentityValue {
-    fn as_id(&self) -> Option<Id> {
-        match self {
-            IdentityValue::Id(id) => Some(*id),
-        }
-    }
+jmap_object_ids!(IdentityValue { id Id });
 
-    fn as_any_id(&self) -> Option<AnyId> {
-        match self {
-            IdentityValue::Id(id) => Some(AnyId::Id(*id)),
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(id) = new_id {
-            *self = IdentityValue::Id(id);
-            true
-        } else {
-            false
-        }
-    }
-}
-
-impl JmapObjectId for IdentityProperty {
-    fn as_id(&self) -> Option<Id> {
-        None
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        None
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: AnyId) -> bool {
-        false
-    }
-}
+impl JmapObjectId for IdentityProperty {}

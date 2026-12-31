@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -56,9 +56,11 @@ enum TaskStatus {
 #[derive(Debug, Deserialize)]
 struct MeiliSearchResponse {
     hits: Vec<MeiliHit>,
-    //#[allow(dead_code)]
-    //#[serde(default, rename = "estimatedTotalHits")]
-    //estimated_total_hits: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MeiliDocumentsResponse {
+    results: Vec<MeiliHit>,
 }
 
 #[derive(Debug, Deserialize)]

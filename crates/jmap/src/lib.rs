@@ -1,24 +1,40 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 #![warn(clippy::large_futures)]
+#![recursion_limit = "256"]
 
-use jmap_proto::object::JmapObjectId;
-use jmap_tools::{Element, Property, Value};
-use std::str::FromStr;
-use types::id::Id;
+use std::fmt::{self, Display, Formatter};
 
-pub(crate) fn matches_id<P: Property, E: Element + JmapObjectId>(
-    value: &Value<'_, P, E>,
-    id: Id,
-) -> bool {
-    match value {
-        Value::Element(element) => element.as_id() == Some(id),
-        Value::Str(value) => Id::from_str(value.as_ref()).is_ok_and(|value| value == id),
-        _ => false,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RandomUuid(u128);
+
+impl RandomUuid {
+    const VERSION_MASK: u128 = 0xf << 76;
+    const VERSION_4: u128 = 0x4 << 76;
+    const VARIANT_MASK: u128 = 0b11 << 62;
+    const VARIANT: u128 = 0b10 << 62;
+
+    pub fn generate() -> Self {
+        let bits = rand::random::<u128>() & !(Self::VERSION_MASK | Self::VARIANT_MASK);
+        RandomUuid(bits | Self::VERSION_4 | Self::VARIANT)
+    }
+}
+
+impl Display for RandomUuid {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+            self.0 >> 96,
+            (self.0 >> 80) & 0xffff,
+            (self.0 >> 64) & 0xffff,
+            (self.0 >> 48) & 0xffff,
+            self.0 & 0xffff_ffff_ffff
+        )
     }
 }
 
@@ -34,6 +50,7 @@ pub mod email;
 pub mod file;
 pub mod identity;
 pub mod mailbox;
+pub mod mdn;
 pub mod participant_identity;
 pub mod principal;
 pub mod push;

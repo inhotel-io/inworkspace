@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -17,6 +17,10 @@ impl<const N: usize> Bitset<N> {
 
     pub const fn all() -> Self {
         Self([usize::MAX; N])
+    }
+
+    pub const fn insert(&mut self, index: usize) {
+        self.0[index / USIZE_BITS] |= 1 << (index & USIZE_BITS_MASK);
     }
 
     #[inline(always)]
@@ -62,18 +66,11 @@ impl<const N: usize> Bitset<N> {
     }
 
     pub fn clear_all(&mut self) {
-        for i in 0..N {
-            self.0[i] = 0;
-        }
+        self.0 = [0; N];
     }
 
     pub fn is_empty(&self) -> bool {
-        for i in 0..N {
-            if self.0[i] != 0 {
-                return false;
-            }
-        }
-        true
+        self.0.iter().all(|&word| word == 0)
     }
 
     pub fn inner(&self) -> &[usize; N] {

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -12,13 +12,13 @@ use jmap_proto::{
     object::email_submission::{self, EmailSubmissionComparator, EmailSubmissionFilter},
     request::IntoValid,
 };
-use std::future::Future;
+use std::{future::Future, mem};
 use store::{
     IterateParams, U32_LEN, U64_LEN, ValueKey,
     ahash::AHashSet,
     roaring::RoaringBitmap,
     search::{SearchFilter, SearchQuery},
-    write::{IndexPropertyClass, SearchIndex, ValueClass, key::DeserializeBigEndian, now},
+    write::{IndexPropertyClass, QueueClass, SearchIndex, ValueClass, key::DeserializeBigEndian},
 };
 use trc::AddContext;
 use types::{
@@ -39,6 +39,7 @@ struct Submission {
     email_id: u32,
     thread_id: u32,
     identity_id: u32,
+    queue_id: u64,
     undo_status: u8,
 }
 
@@ -48,6 +49,9 @@ impl EmailSubmissionQuery for Server {
         mut request: QueryRequest<email_submission::EmailSubmission>,
     ) -> trc::Result<QueryResponse> {
         let account_id = request.account_id.document_id();
+        let state = self
+            .get_state(account_id, SyncCollection::EmailSubmission)
+            .await?;
 
         let mut submissions = Vec::with_capacity(16);
         let mut document_ids = RoaringBitmap::new();
@@ -61,7 +65,7 @@ impl EmailSubmissionQuery for Server {
                         document_id: 0,
                         class: ValueClass::IndexProperty(IndexPropertyClass::Integer {
                             property: EmailSubmissionField::Metadata.into(),
-                            value: now() - (3 * 86400),
+                            value: 0,
                         }),
                     },
                     ValueKey {
@@ -84,7 +88,10 @@ impl EmailSubmissionQuery for Server {
                         email_id: value.deserialize_be_u32(0)?,
                         thread_id: value.deserialize_be_u32(U32_LEN)?,
                         identity_id: value.deserialize_be_u32(U32_LEN + U32_LEN)?,
-                        undo_status: value.last().copied().unwrap(),
+                        queue_id: value.deserialize_be_u64(U32_LEN * 3)?,
+                        undo_status: value.get(U32_LEN * 3 + U64_LEN).copied().ok_or_else(
+                            || trc::Error::corrupted_key(key, value.into(), trc::location!()),
+                        )?,
                     });
 
                     document_ids.insert(document_id);
@@ -95,8 +102,31 @@ impl EmailSubmissionQuery for Server {
             .await
             .caused_by(trc::location!())?;
 
+        if request
+            .filter
+            .iter()
+            .any(|cond| matches!(cond, Filter::Property(EmailSubmissionFilter::UndoStatus(_))))
+        {
+            let pending = UndoStatus::Pending.as_index();
+            for submission in submissions
+                .iter_mut()
+                .filter(|s| s.undo_status == pending && s.queue_id != 0)
+            {
+                if !self
+                    .store()
+                    .key_exists(ValueKey::from(ValueClass::Queue(QueueClass::Message(
+                        submission.queue_id,
+                    ))))
+                    .await
+                    .caused_by(trc::location!())?
+                {
+                    submission.undo_status = UndoStatus::Final.as_index();
+                }
+            }
+        }
+
         let mut filters = Vec::with_capacity(request.filter.len());
-        for cond in std::mem::take(&mut request.filter) {
+        for cond in mem::take(&mut request.filter) {
             match cond {
                 Filter::Property(cond) => match cond {
                     EmailSubmissionFilter::IdentityIds(ids) => {
@@ -202,8 +232,7 @@ impl EmailSubmissionQuery for Server {
         let mut response = QueryResponseBuilder::new(
             results.len() as usize,
             self.core.jmap.query_max_results,
-            self.get_state(account_id, SyncCollection::EmailSubmission)
-                .await?,
+            state,
             &request,
         );
 

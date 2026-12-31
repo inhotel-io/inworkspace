@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: LicenseRef-SEL
  *
@@ -13,7 +13,7 @@
  * Any attempt to modify, bypass, or disable the license validation mechanism
  * constitutes a severe violation of the Stalwart Enterprise License Agreement.
  * Such actions may result in immediate termination of your license, legal action,
- * and substantial financial penalties. Stalwart Labs LLC actively monitors for
+ * and substantial financial penalties. Stalwart Labs actively monitors for
  * unauthorized modifications and will pursue all available legal remedies against
  * violators to the fullest extent of the law, including but not limited to claims
  * for copyright infringement, breach of contract, and fraud.
@@ -21,8 +21,10 @@
 
 use crate::manager::fetch_resource;
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use compact_str::ToCompactString;
+use encodify::base64::STANDARD;
 use hyper::{HeaderMap, header::AUTHORIZATION};
+use mail_parser::DateTime;
 use std::{
     fmt::{Display, Formatter},
     time::Duration,
@@ -199,6 +201,7 @@ impl LicenseKey {
             headers.into(),
             Duration::from_secs(60),
             1024,
+            false,
         )
         .await
         .and_then(|bytes| {
@@ -206,12 +209,22 @@ impl LicenseKey {
                 .map_err(|_| String::from("Failed to UTF-8 decode server response"))
         }) {
             Ok(encoded_key) => match LicenseKey::new(&encoded_key, &self.domain) {
-                Ok(key) => Ok(RenewedLicense { key, encoded_key }),
+                Ok(key) => {
+                    trc::event!(
+                        Server(ServerEvent::Licensing),
+                        Details = "Enterprise license renewed",
+                        Domain = key.domain.clone(),
+                        Limit = key.accounts,
+                        ValidFrom = DateTime::from_timestamp(key.valid_from as i64).to_rfc3339(),
+                        ValidTo = DateTime::from_timestamp(key.valid_to as i64).to_rfc3339(),
+                    );
+                    Ok(RenewedLicense { key, encoded_key })
+                }
                 Err(err) => {
                     trc::event!(
                         Server(ServerEvent::Licensing),
                         Details = "Failed to decode license renewal",
-                        Reason = err.to_string(),
+                        Reason = err.to_compact_string(),
                     );
                     Err(err)
                 }

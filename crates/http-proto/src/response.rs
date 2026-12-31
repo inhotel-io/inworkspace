@@ -1,21 +1,25 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use common::manager::application::Resource;
-use http_body_util::{BodyExt, Full};
+use common::{
+    config::network::{CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS},
+    manager::application::Resource,
+};
+use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{
     StatusCode,
     body::Bytes,
     header::{self, HeaderName, HeaderValue},
 };
 use serde_json::json;
+use std::io;
 
 use crate::{
     DownloadResponse, HtmlResponse, HttpResponse, HttpResponseBody, JsonProblemResponse,
-    JsonResponse, ToHttpResponse,
+    JsonResponse, ToHttpResponse, body::PrefixedBody, range::ContentRange,
 };
 
 impl HttpResponse {
@@ -53,6 +57,16 @@ impl HttpResponse {
 
     pub fn with_content_length(mut self, content_length: usize) -> Self {
         self.builder = self.builder.header(header::CONTENT_LENGTH, content_length);
+        self
+    }
+
+    pub fn with_content_range(mut self, content_range: String) -> Self {
+        self.builder = self.builder.header(header::CONTENT_RANGE, content_range);
+        self
+    }
+
+    pub fn with_accept_ranges(mut self) -> Self {
+        self.builder = self.builder.header(header::ACCEPT_RANGES, "bytes");
         self
     }
 
@@ -111,16 +125,23 @@ impl HttpResponse {
         self.with_content_length(body_len)
     }
 
-    pub fn with_binary_body(mut self, body: impl Into<Vec<u8>>) -> Self {
+    pub fn with_binary_body(mut self, body: impl Into<Bytes>) -> Self {
         let body = body.into();
         let body_len = body.len();
         self.body = HttpResponseBody::Binary(body);
         self.with_content_length(body_len)
     }
 
+    pub fn with_prefixed_body(mut self, prefix: Bytes, body: Bytes) -> Self {
+        let body = PrefixedBody::new(prefix, body);
+        let body_len = body.len();
+        self.body = HttpResponseBody::Prefixed(body);
+        self.with_content_length(body_len)
+    }
+
     pub fn with_stream_body(
         mut self,
-        stream: http_body_util::combinators::BoxBody<hyper::body::Bytes, hyper::Error>,
+        stream: http_body_util::combinators::BoxBody<hyper::body::Bytes, io::Error>,
     ) -> Self {
         self.body = HttpResponseBody::Stream(stream);
         self
@@ -183,13 +204,29 @@ impl HttpResponse {
         self.builder = self
             .builder
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::ACCESS_CONTROL_ALLOW_HEADERS, CORS_ALLOW_HEADERS)
+            .header(header::ACCESS_CONTROL_ALLOW_METHODS, CORS_ALLOW_METHODS);
+        self
+    }
+
+    pub fn with_sandbox_policy(mut self) -> Self {
+        self.builder = self
+            .builder
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header(
-                header::ACCESS_CONTROL_ALLOW_HEADERS,
-                "Authorization, Content-Type, Accept, X-Requested-With",
-            )
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox",
+            );
+        self
+    }
+
+    pub fn with_image_sandbox_policy(mut self) -> Self {
+        self.builder = self
+            .builder
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header(
-                header::ACCESS_CONTROL_ALLOW_METHODS,
-                "POST, GET, PATCH, PUT, DELETE, HEAD, OPTIONS",
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
             );
         self
     }
@@ -198,30 +235,42 @@ impl HttpResponse {
         match &self.body {
             HttpResponseBody::Text(value) => value.len(),
             HttpResponseBody::Binary(value) => value.len(),
+            HttpResponseBody::Prefixed(value) => value.len(),
             _ => 0,
         }
     }
 
-    pub fn build(
-        self,
-    ) -> hyper::Response<http_body_util::combinators::BoxBody<hyper::body::Bytes, hyper::Error>>
-    {
+    pub fn build(self) -> hyper::Response<BoxBody<Bytes, io::Error>> {
+        let status = self.status;
         match self.body {
             HttpResponseBody::Text(body) => self.builder.body(
                 Full::new(Bytes::from(body))
                     .map_err(|never| match never {})
                     .boxed(),
             ),
-            HttpResponseBody::Binary(body) => self.builder.body(
-                Full::new(Bytes::from(body))
-                    .map_err(|never| match never {})
-                    .boxed(),
-            ),
-            HttpResponseBody::Empty => self.builder.header(header::CONTENT_LENGTH, 0).body(
-                Full::new(Bytes::new())
-                    .map_err(|never| match never {})
-                    .boxed(),
-            ),
+            HttpResponseBody::Binary(body) => self
+                .builder
+                .body(Full::new(body).map_err(|never| match never {}).boxed()),
+            HttpResponseBody::Prefixed(body) => self
+                .builder
+                .body(body.map_err(|never| match never {}).boxed()),
+            HttpResponseBody::Empty => {
+                let has_content_length = self
+                    .builder
+                    .headers_ref()
+                    .is_some_and(|headers| headers.contains_key(header::CONTENT_LENGTH));
+                let builder = if has_content_length {
+                    self.builder
+                } else {
+                    self.builder.header(header::CONTENT_LENGTH, 0)
+                };
+
+                builder.body(
+                    Full::new(Bytes::new())
+                        .map_err(|never| match never {})
+                        .boxed(),
+                )
+            }
             HttpResponseBody::Stream(stream) => self.builder.body(stream),
             HttpResponseBody::WebsocketUpgrade(derived_key) => self
                 .builder
@@ -235,7 +284,7 @@ impl HttpResponse {
                         .boxed(),
                 ),
         }
-        .unwrap()
+        .unwrap_or_else(|err| build_failed(status, err))
     }
 
     pub fn body(&self) -> &HttpResponseBody {
@@ -249,6 +298,27 @@ impl HttpResponse {
     pub fn headers(&self) -> Option<&hyper::HeaderMap<HeaderValue>> {
         self.builder.headers_ref()
     }
+}
+
+#[cold]
+#[inline(never)]
+fn build_failed(
+    status: StatusCode,
+    err: hyper::http::Error,
+) -> hyper::Response<BoxBody<Bytes, io::Error>> {
+    trc::event!(
+        Http(trc::HttpEvent::Error),
+        Details = "Failed to build HTTP response",
+        Code = status.as_u16(),
+        Reason = err.to_string(),
+    );
+    let mut response = hyper::Response::new(
+        Full::new(Bytes::new())
+            .map_err(|never| match never {})
+            .boxed(),
+    );
+    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+    response
 }
 
 impl<T: serde::Serialize> ToHttpResponse for JsonResponse<T> {
@@ -267,18 +337,30 @@ impl<T: serde::Serialize> ToHttpResponse for JsonResponse<T> {
 
 impl ToHttpResponse for DownloadResponse {
     fn into_http_response(self) -> HttpResponse {
-        HttpResponse::new(StatusCode::OK)
+        let response = HttpResponse::new(StatusCode::OK)
             .with_content_type(self.content_type)
             .with_content_disposition(format!(
                 "attachment; filename=\"{}\"",
                 self.filename.replace('\"', "\\\"")
             ))
             .with_cache_control("private, immutable, max-age=31536000")
-            .with_binary_body(self.blob)
+            .with_etag(self.etag)
+            .with_accept_ranges();
+        let len = self.prefix.as_ref().map_or(0, Bytes::len) + self.blob.len();
+        let response = match self.range {
+            Some(ContentRange { start, total }) if len > 0 => response
+                .with_status_code(StatusCode::PARTIAL_CONTENT)
+                .with_content_range(format!("bytes {start}-{}/{total}", start + len as u64 - 1)),
+            _ => response,
+        };
+        match self.prefix {
+            Some(prefix) => response.with_prefixed_body(prefix, self.blob),
+            None => response.with_binary_body(self.blob),
+        }
     }
 }
 
-impl ToHttpResponse for Resource<Vec<u8>> {
+impl<T: Into<Bytes>> ToHttpResponse for Resource<T> {
     fn into_http_response(self) -> HttpResponse {
         HttpResponse::new(StatusCode::OK)
             .with_content_type(self.content_type.as_ref())
@@ -311,3 +393,8 @@ impl ToHttpResponse for JsonProblemResponse {
             )
     }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../stalwart-tests/unit/http-proto/src/response/tests.rs"]
+mod tests;

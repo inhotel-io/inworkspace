@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -7,7 +7,10 @@
 use super::{
     Collation, Namespace,
     request::DavPropertyValue,
-    response::{Ace, AclRestrictions, Href, List, Response, SupportedPrivilege},
+    response::{
+        Ace, AclRestrictions, CalendarUserAddresses, EmailAddress, Href, List, RenderedResponse,
+        SupportedPrivilege,
+    },
 };
 use crate::{Depth, Timeout};
 use calcard::{
@@ -16,23 +19,29 @@ use calcard::{
 };
 use types::{
     TimeRange,
-    dead_property::{DeadElementTag, DeadProperty},
+    metadata::{EncodedDavValue, XmlName, XmlValue},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(test, serde(tag = "type", content = "data"))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(all(test, stalwart_tests), serde(tag = "type", content = "data"))]
 pub enum DavProperty {
     WebDav(WebDavProperty),
     CardDav(CardDavProperty),
     CalDav(CalDavProperty),
     Principal(PrincipalProperty),
-    DeadProperty(DeadElementTag),
+    Dead(XmlName<'static>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(test, serde(tag = "type", content = "data"))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(all(test, stalwart_tests), serde(tag = "type", content = "data"))]
 pub enum WebDavProperty {
     CreationDate,
     DisplayName,
@@ -46,12 +55,9 @@ pub enum WebDavProperty {
     SupportedLock,
     SupportedReportSet,
     CurrentUserPrincipal,
-    // Quota properties
     QuotaAvailableBytes,
     QuotaUsedBytes,
-    // Sync properties
     SyncToken,
-    // ACL properties (all protected)
     Owner,
     Group,
     SupportedPrivilegeSet,
@@ -60,13 +66,15 @@ pub enum WebDavProperty {
     AclRestrictions,
     InheritedAclSet,
     PrincipalCollectionSet,
-    // Apple proprietary properties
     GetCTag,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(test, serde(tag = "type", content = "data"))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(all(test, stalwart_tests), serde(tag = "type", content = "data"))]
 pub enum CardDavProperty {
     AddressbookDescription,
     SupportedAddressData,
@@ -74,13 +82,16 @@ pub enum CardDavProperty {
     MaxResourceSize,
     AddressData {
         properties: Vec<CardDavPropertyName>,
-        #[cfg_attr(test, serde(skip))]
+        #[cfg_attr(all(test, stalwart_tests), serde(skip))]
         version: Option<VCardVersion>,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct CardDavPropertyName {
     pub group: Option<String>,
     pub name: VCardProperty,
@@ -88,8 +99,11 @@ pub struct CardDavPropertyName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(test, serde(tag = "type", content = "data"))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(all(test, stalwart_tests), serde(tag = "type", content = "data"))]
 pub enum CalDavProperty {
     CalendarDescription,
     CalendarTimezone,
@@ -107,11 +121,27 @@ pub enum CalDavProperty {
     ScheduleDefaultCalendarURL,
     ScheduleTag,
     ScheduleCalendarTransp,
+    CalendarAvailability(AvailabilityNamespace),
+    CalendarColor,
+    CalendarOrder,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+pub enum AvailabilityNamespace {
+    CalDav,
+    CalendarServer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(test, serde(tag = "type", content = "data"))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(all(test, stalwart_tests), serde(tag = "type", content = "data"))]
 pub enum PrincipalProperty {
     AlternateURISet,
     PrincipalURL,
@@ -124,10 +154,14 @@ pub enum PrincipalProperty {
     CalendarUserType,
     ScheduleInboxURL,
     ScheduleOutboxURL,
+    EmailAddressSet,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct CalendarData {
     pub properties: Vec<CalDavPropertyName>,
     pub expand: Option<TimeRange>,
@@ -136,7 +170,10 @@ pub struct CalendarData {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct CalDavPropertyName {
     pub component: Option<ICalendarComponentType>,
     pub name: Option<ICalendarProperty>,
@@ -144,16 +181,23 @@ pub struct CalDavPropertyName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[repr(transparent)]
 pub struct Rfc1123DateTime(pub(crate) i64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum DavValue {
     Timestamp(i64),
     Rfc1123Date(Rfc1123DateTime),
     Uint64(u64),
+    ETag(u64),
     String(String),
     CData(String),
     ResourceTypes(List<ResourceType>),
@@ -167,17 +211,26 @@ pub enum DavValue {
     PrivilegeSet(List<SupportedPrivilege>),
     Privileges(List<Privilege>),
     Href(List<Href>),
+    CalendarUserAddresses(CalendarUserAddresses),
+    EmailAddresses(List<EmailAddress>),
     Acl(List<Ace>),
     AclRestrictions(AclRestrictions),
-    Response(Box<Response>),
-    DeadProperty(DeadProperty),
+    Response(RenderedResponse),
+    Dead(Box<XmlValue<'static>>),
+    #[cfg_attr(all(test, stalwart_tests), serde(skip))]
+    DeadEncoded(EncodedDavValue),
     SupportedAddressData,
     SupportedCalendarData,
+    Opaque,
+    Transparent,
     Null,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum ReportSet {
     SyncCollection,
     ExpandProperty,
@@ -193,18 +246,27 @@ pub enum ReportSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Comp(pub ICalendarComponentType);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct SupportedCollation {
     pub collation: Collation,
     pub namespace: Namespace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum ResourceType {
     Collection,
     Principal,
@@ -215,48 +277,70 @@ pub enum ResourceType {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct LockDiscovery(pub List<ActiveLock>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct ActiveLock {
     pub lock_scope: LockScope,
     pub lock_type: LockType,
     pub depth: Depth,
-    pub owner: Option<DeadProperty>,
+    #[cfg_attr(all(test, stalwart_tests), serde(skip))]
+    pub owner: Option<EncodedDavValue>,
     pub timeout: Timeout,
     pub lock_token: Option<Href>,
     pub lock_root: Href,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct SupportedLock(pub List<LockEntry>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct LockEntry {
     pub lock_scope: LockScope,
     pub lock_type: LockType,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum LockType {
     Write,
     Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum LockScope {
     Exclusive,
     Shared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    all(test, stalwart_tests),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Privilege {
     Read,
     Write,
@@ -366,7 +450,7 @@ impl Rfc1123DateTime {
 }
 
 impl DavProperty {
-    pub const ALL_PROPS: [DavProperty; 11] = [
+    pub const ALL_PROPS: [DavProperty; 10] = [
         DavProperty::WebDav(WebDavProperty::CreationDate),
         DavProperty::WebDav(WebDavProperty::DisplayName),
         DavProperty::WebDav(WebDavProperty::GetETag),
@@ -374,7 +458,6 @@ impl DavProperty {
         DavProperty::WebDav(WebDavProperty::ResourceType),
         DavProperty::WebDav(WebDavProperty::LockDiscovery),
         DavProperty::WebDav(WebDavProperty::SupportedLock),
-        DavProperty::WebDav(WebDavProperty::CurrentUserPrincipal),
         DavProperty::WebDav(WebDavProperty::GetContentLanguage),
         DavProperty::WebDav(WebDavProperty::GetContentLength),
         DavProperty::WebDav(WebDavProperty::GetContentType),
@@ -390,11 +473,19 @@ impl DavProperty {
                 | DavProperty::WebDav(WebDavProperty::ResourceType)
                 | DavProperty::WebDav(WebDavProperty::LockDiscovery)
                 | DavProperty::WebDav(WebDavProperty::SupportedLock)
-                | DavProperty::WebDav(WebDavProperty::CurrentUserPrincipal)
                 | DavProperty::WebDav(WebDavProperty::GetContentLanguage)
                 | DavProperty::WebDav(WebDavProperty::GetContentLength)
                 | DavProperty::WebDav(WebDavProperty::GetContentType)
-                | DavProperty::DeadProperty(_)
+                | DavProperty::Dead(_)
+        )
+    }
+
+    pub fn is_quota(&self) -> bool {
+        matches!(
+            self,
+            DavProperty::WebDav(
+                WebDavProperty::QuotaAvailableBytes | WebDavProperty::QuotaUsedBytes
+            )
         )
     }
 }

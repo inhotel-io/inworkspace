@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -125,21 +125,44 @@ pub enum Modification {
     },
     AddHeader {
         name: String,
-        value: String,
+        value: Vec<u8>,
     },
     InsertHeader {
         index: u32,
         name: String,
-        value: String,
+        value: Vec<u8>,
     },
     ChangeHeader {
         index: u32,
         name: String,
-        value: String,
+        value: Vec<u8>,
     },
     Quarantine {
         reason: String,
     },
+}
+
+impl Modification {
+    pub fn is_body(&self) -> bool {
+        matches!(self, Modification::ReplaceBody { .. })
+    }
+}
+
+pub(crate) trait MergeModifications {
+    fn merge(&mut self, modifications: Vec<Modification>);
+}
+
+impl MergeModifications for Vec<Modification> {
+    fn merge(&mut self, modifications: Vec<Modification>) {
+        if self.is_empty() {
+            *self = modifications;
+            return;
+        }
+        if modifications.iter().any(Modification::is_body) {
+            self.retain(|modification| !modification.is_body());
+        }
+        self.extend(modifications);
+    }
 }
 
 #[derive(Debug)]
@@ -319,17 +342,34 @@ impl Display for Modification {
                 write!(f, "REPLACE_BODY ({} bytes)", value.len())
             }
             Modification::AddHeader { name, value } => {
-                write!(f, "ADD_HEADER ({}: {})", name, value)
+                write!(
+                    f,
+                    "ADD_HEADER ({}: {})",
+                    name,
+                    String::from_utf8_lossy(value)
+                )
             }
             Modification::ChangeHeader { index, name, value } => {
-                write!(f, "CHANGE_HEADER (index: {}, {}: {})", index, name, value)
+                write!(
+                    f,
+                    "CHANGE_HEADER (index: {}, {}: {})",
+                    index,
+                    name,
+                    String::from_utf8_lossy(value)
+                )
             }
             Modification::Quarantine { reason } => write!(f, "QUARANTINE ({})", reason),
             Modification::ChangeFrom { sender, args } => {
                 write!(f, "CHANGE_FROM (<{}> {})", sender, args)
             }
             Modification::InsertHeader { index, name, value } => {
-                write!(f, "INSERT_HEADER (index: {}, {}: {})", index, name, value)
+                write!(
+                    f,
+                    "INSERT_HEADER (index: {}, {}: {})",
+                    index,
+                    name,
+                    String::from_utf8_lossy(value)
+                )
             }
         }
     }

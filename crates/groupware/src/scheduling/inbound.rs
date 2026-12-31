@@ -1,18 +1,36 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use crate::scheduling::{
-    InstanceId, ItipError, ItipMessage, ItipSnapshots, organizer::organizer_request_full,
+use crate::{
+    SizeWriter,
+    scheduling::{
+        InstanceId, ItipError, ItipMessage, ItipSnapshot, ItipSnapshots, ScheduleTime,
+        busy_status::CdoStatus,
+        recipient::{RecipientPolicy, series::Series},
+    },
 };
 use ahash::AHashSet;
+use align::RecurrenceForm;
+use answer::UpdatedInstance;
 use calcard::icalendar::{
-    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarMethod,
-    ICalendarParameter, ICalendarParameterName, ICalendarProperty, ICalendarStatus, ICalendarValue,
-    Uri,
+    ICalendar, ICalendarComponent, ICalendarEntry, ICalendarMethod, ICalendarParameter,
+    ICalendarParameterName, ICalendarProperty, ICalendarStatus, ICalendarValue,
 };
+use change::EntryChange;
+use merge::ICalendarMerge;
+use reply::ReplyKind;
+use std::cell::LazyCell;
+
+mod align;
+pub(crate) mod answer;
+mod change;
+mod delegation;
+mod instance;
+pub mod merge;
+mod reply;
 
 #[derive(Debug)]
 pub enum MergeAction {
@@ -35,11 +53,17 @@ pub enum MergeAction {
         parameters: Vec<ICalendarParameterName>,
     },
     AddComponent {
-        component: ICalendarComponent,
+        components: Vec<ICalendarComponent>,
     },
     RemoveComponent {
         component_id: u16,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UninvitedReply {
+    Merge,
+    Refuse,
 }
 
 pub enum MergeResult {
@@ -48,574 +72,506 @@ pub enum MergeResult {
     None,
 }
 
-pub fn itip_process_message(
-    ical: &ICalendar,
-    snapshots: ItipSnapshots<'_>,
-    itip: &ICalendar,
-    itip_snapshots: ItipSnapshots<'_>,
-    sender: String,
-) -> Result<MergeResult, ItipError> {
-    if snapshots.organizer.email != itip_snapshots.organizer.email {
-        return Err(ItipError::OrganizerMismatch);
-    }
+pub struct InboundItip<'x> {
+    pub ical: &'x ICalendar,
+    pub snapshots: ItipSnapshots<'x>,
+    pub itip: &'x ICalendar,
+    pub itip_snapshots: ItipSnapshots<'x>,
+    pub sender: String,
+    pub last_change: Option<i64>,
+    pub policy: RecipientPolicy,
+    pub uninvited: UninvitedReply,
+}
 
-    let method = itip_method(itip)?;
-    let mut merge_actions = Vec::new();
+struct MergeActions {
+    actions: Vec<MergeAction>,
+    copy_budget: usize,
+}
 
-    if snapshots.organizer.email.is_local {
-        // Handle attendee updates
-        if snapshots.organizer.email.email == sender {
-            return Err(ItipError::OrganizerIsLocalAddress);
-        }
-        match method {
-            ICalendarMethod::Reply => {
-                handle_reply(&snapshots, &itip_snapshots, &sender, &mut merge_actions)?;
-            }
-            ICalendarMethod::Refresh => {
-                return organizer_request_full(ical, &snapshots, None, false).and_then(
-                    |messages| {
-                        messages
-                            .into_iter()
-                            .next()
-                            .map(|mut message| {
-                                message.to = vec![sender];
-                                MergeResult::Message(message)
-                            })
-                            .ok_or(ItipError::NothingToSend)
-                    },
-                );
-            }
-            _ => return Err(ItipError::UnsupportedMethod(method.clone())),
-        }
-    } else {
-        // Handle organizer and attendees updates
-        match method {
-            ICalendarMethod::Request => {
-                let mut is_full_update = false;
-                for (instance_id, itip_snapshot) in &itip_snapshots.components {
-                    is_full_update = is_full_update || instance_id == &InstanceId::Main;
-                    let itip_component = &itip.components[itip_snapshot.comp_id as usize];
-
-                    if let Some(snapshot) = snapshots.components.get(instance_id) {
-                        // Merge instances
-                        if itip_snapshot.sequence.unwrap_or_default()
-                            >= snapshot.sequence.unwrap_or_default()
-                        {
-                            let mut changed_entries = itip_snapshot
-                                .entries
-                                .symmetric_difference(&snapshot.entries)
-                                .map(|entry| entry.name.clone())
-                                .collect::<AHashSet<_>>();
-                            if itip_snapshot.attendees != snapshot.attendees {
-                                changed_entries.insert(ICalendarProperty::Attendee);
-                            }
-                            if itip_snapshot.dtstamp.is_some()
-                                && itip_snapshot.dtstamp != snapshot.dtstamp
-                            {
-                                changed_entries.insert(ICalendarProperty::Dtstamp);
-                            }
-                            changed_entries.insert(ICalendarProperty::Sequence);
-
-                            if !changed_entries.is_empty() {
-                                let entries = itip_component
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| changed_entries.contains(&entry.name))
-                                    .cloned()
-                                    .collect();
-                                merge_actions.push(MergeAction::RemoveEntries {
-                                    component_id: snapshot.comp_id,
-                                    entries: changed_entries,
-                                });
-                                merge_actions.push(MergeAction::AddEntries {
-                                    component_id: snapshot.comp_id,
-                                    entries,
-                                });
-                            }
-                        } else {
-                            return Err(ItipError::OutOfSequence);
-                        }
-                    } else {
-                        // Add instance
-                        merge_actions.push(MergeAction::AddComponent {
-                            component: ICalendarComponent {
-                                component_type: itip_component.component_type.clone(),
-                                entries: itip_component
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| {
-                                        !matches!(entry.name, ICalendarProperty::Other(_))
-                                    })
-                                    .cloned()
-                                    .collect(),
-                                component_ids: vec![],
-                            },
-                        });
-                    }
-                }
-
-                if is_full_update {
-                    for (instance_id, snapshot) in &snapshots.components {
-                        if !itip_snapshots.components.contains_key(instance_id) {
-                            // Remove instance
-                            merge_actions.push(MergeAction::RemoveComponent {
-                                component_id: snapshot.comp_id,
-                            });
-                        }
-                    }
-                }
-            }
-            ICalendarMethod::Add => {
-                for (instance_id, itip_snapshot) in &itip_snapshots.components {
-                    if !snapshots.components.contains_key(instance_id) {
-                        let itip_component = &itip.components[itip_snapshot.comp_id as usize];
-                        merge_actions.push(MergeAction::AddComponent {
-                            component: ICalendarComponent {
-                                component_type: itip_component.component_type.clone(),
-                                entries: itip_component
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| {
-                                        !matches!(entry.name, ICalendarProperty::Other(_))
-                                    })
-                                    .cloned()
-                                    .collect(),
-                                component_ids: vec![],
-                            },
-                        });
-                    }
-                }
-            }
-            ICalendarMethod::Cancel => {
-                let mut cancel_all_instances = false;
-                for (instance_id, itip_snapshot) in &itip_snapshots.components {
-                    if let Some(snapshot) = snapshots.components.get(instance_id) {
-                        if itip_snapshot.sequence.unwrap_or_default()
-                            >= snapshot.sequence.unwrap_or_default()
-                        {
-                            // Cancel instance
-                            let itip_component = itip_snapshot.comp;
-                            merge_actions.push(MergeAction::RemoveEntries {
-                                component_id: snapshot.comp_id,
-                                entries: [
-                                    ICalendarProperty::Organizer,
-                                    ICalendarProperty::Attendee,
-                                    ICalendarProperty::Status,
-                                    ICalendarProperty::Sequence,
-                                ]
-                                .into_iter()
-                                .collect(),
-                            });
-                            merge_actions.push(MergeAction::AddEntries {
-                                component_id: snapshot.comp_id,
-                                entries: itip_component
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| {
-                                        matches!(
-                                            entry.name,
-                                            ICalendarProperty::Organizer
-                                                | ICalendarProperty::Attendee
-                                        )
-                                    })
-                                    .cloned()
-                                    .chain([ICalendarEntry {
-                                        name: ICalendarProperty::Status,
-                                        params: vec![],
-                                        values: vec![ICalendarValue::Status(
-                                            ICalendarStatus::Cancelled,
-                                        )],
-                                    }])
-                                    .collect(),
-                            });
-                            cancel_all_instances =
-                                cancel_all_instances || instance_id == &InstanceId::Main;
-                        } else {
-                            return Err(ItipError::OutOfSequence);
-                        }
-                    } else {
-                        let itip_component = itip_snapshot.comp;
-                        merge_actions.push(MergeAction::AddComponent {
-                            component: ICalendarComponent {
-                                component_type: itip_component.component_type.clone(),
-                                entries: itip_component
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| {
-                                        !matches!(
-                                            entry.name,
-                                            ICalendarProperty::Status | ICalendarProperty::Other(_)
-                                        )
-                                    })
-                                    .cloned()
-                                    .chain([ICalendarEntry {
-                                        name: ICalendarProperty::Status,
-                                        params: vec![],
-                                        values: vec![ICalendarValue::Status(
-                                            ICalendarStatus::Cancelled,
-                                        )],
-                                    }])
-                                    .collect(),
-                                component_ids: vec![],
-                            },
-                        });
-                    }
-                }
-
-                if cancel_all_instances {
-                    // Remove all instances
-                    let itip_main = itip_snapshots.components.get(&InstanceId::Main).unwrap();
-                    let itip_component = itip_main.comp;
-                    for (instance_id, snapshot) in &snapshots.components {
-                        if !itip_snapshots.components.contains_key(instance_id) {
-                            merge_actions.push(MergeAction::RemoveEntries {
-                                component_id: snapshot.comp_id,
-                                entries: [
-                                    ICalendarProperty::Organizer,
-                                    ICalendarProperty::Attendee,
-                                    ICalendarProperty::Status,
-                                ]
-                                .into_iter()
-                                .collect(),
-                            });
-                            merge_actions.push(MergeAction::AddEntries {
-                                component_id: snapshot.comp_id,
-                                entries: itip_component
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| {
-                                        matches!(
-                                            entry.name,
-                                            ICalendarProperty::Organizer
-                                                | ICalendarProperty::Attendee
-                                        )
-                                    })
-                                    .cloned()
-                                    .chain([ICalendarEntry {
-                                        name: ICalendarProperty::Status,
-                                        params: vec![],
-                                        values: vec![ICalendarValue::Status(
-                                            ICalendarStatus::Cancelled,
-                                        )],
-                                    }])
-                                    .collect(),
-                            });
-                        }
-                    }
-                }
-            }
-            ICalendarMethod::Reply
-                if itip_snapshots.components.values().any(|snapshot| {
-                    snapshot.external_attendees().any(|a| {
-                        a.email.email == sender && a.delegated_from.iter().any(|a| a.is_local)
-                    })
-                }) =>
-            {
-                handle_reply(&snapshots, &itip_snapshots, &sender, &mut merge_actions)?;
-            }
-            _ => return Err(ItipError::UnsupportedMethod(method.clone())),
+impl MergeActions {
+    fn new(copy_budget: usize) -> Self {
+        MergeActions {
+            actions: Vec::new(),
+            copy_budget,
         }
     }
 
-    if !merge_actions.is_empty() {
-        Ok(MergeResult::Actions(merge_actions))
-    } else {
-        Ok(MergeResult::None)
+    fn take(&mut self, size: usize) -> Result<(), ItipError> {
+        self.copy_budget = self
+            .copy_budget
+            .checked_sub(size)
+            .ok_or(ItipError::EventTooLarge)?;
+        Ok(())
+    }
+
+    fn copy(&mut self, components: Vec<ICalendarComponent>) -> Result<(), ItipError> {
+        self.take(components.iter().map(SizeWriter::ical_component).sum())?;
+        self.actions.push(MergeAction::AddComponent { components });
+        Ok(())
+    }
+
+    fn copy_change(&mut self, component_id: u16, change: EntryChange) -> Result<(), ItipError> {
+        self.take(match &change {
+            EntryChange::Parameters { add, .. } => add.iter().map(SizeWriter::ical_parameter).sum(),
+            EntryChange::Entries { add, .. } => SizeWriter::ical_entries(add),
+        })?;
+        change.push_actions(component_id, &mut self.actions);
+        Ok(())
+    }
+
+    fn replace(
+        &mut self,
+        component_id: u16,
+        remove: AHashSet<ICalendarProperty>,
+        add: Vec<ICalendarEntry>,
+    ) {
+        self.actions.push(MergeAction::RemoveEntries {
+            component_id,
+            entries: remove,
+        });
+        self.actions.push(MergeAction::AddEntries {
+            component_id,
+            entries: add,
+        });
     }
 }
 
-pub fn itip_import_message(ical: &mut ICalendar) -> Result<(), ItipError> {
-    let mut expect_object_type = None;
-    for comp in ical.components.iter_mut() {
-        if comp.component_type.is_scheduling_object() {
-            match expect_object_type {
-                Some(expected) if expected != &comp.component_type => {
-                    return Err(ItipError::MultipleObjectTypes);
-                }
-                None => {
-                    expect_object_type = Some(&comp.component_type);
-                }
-                _ => {}
-            }
-        } else if comp.component_type == ICalendarComponentType::VCalendar {
-            comp.entries
-                .retain(|entry| !matches!(entry.name, ICalendarProperty::Method));
-        }
-    }
-
-    Ok(())
-}
-
-fn handle_reply(
-    snapshots: &ItipSnapshots<'_>,
-    itip_snapshots: &ItipSnapshots<'_>,
-    sender: &str,
-    merge_actions: &mut Vec<MergeAction>,
-) -> Result<(), ItipError> {
-    for (instance_id, itip_snapshot) in &itip_snapshots.components {
-        if let Some(snapshot) = snapshots.components.get(instance_id) {
-            if let (Some(attendee), Some(updated_attendee)) = (
-                snapshot.attendee_by_email(sender),
-                itip_snapshot.attendee_by_email(sender),
-            ) {
-                let itip_component = itip_snapshot.comp;
-                let changed_part_stat = attendee.part_stat != updated_attendee.part_stat;
-                let changed_rsvp = attendee.rsvp != updated_attendee.rsvp;
-                let changed_delegated_to = attendee.delegated_to != updated_attendee.delegated_to;
-                let has_request_status = !itip_snapshot.request_status.is_empty();
-
-                if changed_part_stat || changed_rsvp || changed_delegated_to || has_request_status {
-                    // Update participant status
-                    let mut add_parameters = Vec::new();
-                    let mut remove_parameters = Vec::new();
-                    if changed_part_stat {
-                        remove_parameters.push(ICalendarParameterName::Partstat);
-                        if let Some(part_stat) = updated_attendee.part_stat {
-                            add_parameters.push(ICalendarParameter::partstat(part_stat.clone()));
-                        }
-                    }
-
-                    if changed_rsvp {
-                        remove_parameters.push(ICalendarParameterName::Rsvp);
-                        if let Some(rsvp) = updated_attendee.rsvp {
-                            add_parameters.push(ICalendarParameter::rsvp(rsvp));
-                        }
-                    }
-
-                    if changed_delegated_to {
-                        remove_parameters.push(ICalendarParameterName::DelegatedTo);
-                        if !updated_attendee.delegated_to.is_empty() {
-                            add_parameters.extend(updated_attendee.delegated_to.iter().map(
-                                |email| {
-                                    ICalendarParameter::delegated_to(Uri::Location(
-                                        email.to_string(),
-                                    ))
-                                },
-                            ));
-                        }
-                    }
-
-                    if has_request_status {
-                        remove_parameters.push(ICalendarParameterName::ScheduleStatus);
-                        add_parameters.push(ICalendarParameter::schedule_status(
-                            itip_snapshot.request_status.join(","),
-                        ));
-                    }
-
-                    merge_actions.push(MergeAction::RemoveParameters {
-                        component_id: snapshot.comp_id,
-                        entry_id: attendee.entry_id,
-                        parameters: remove_parameters,
-                    });
-                    merge_actions.push(MergeAction::AddParameters {
-                        component_id: snapshot.comp_id,
-                        entry_id: attendee.entry_id,
-                        parameters: add_parameters,
-                    });
-
-                    // Add unknown delegated attendees
-                    for delegated_to in &updated_attendee.delegated_to {
-                        if let Some(itip_delegated) =
-                            itip_snapshot.attendee_by_email(&delegated_to.email)
-                        {
-                            if let Some(delegated) = snapshot.attendee_by_email(&delegated_to.email)
-                            {
-                                if delegated != itip_delegated {
-                                    merge_actions.push(MergeAction::RemoveParameters {
-                                        component_id: snapshot.comp_id,
-                                        entry_id: delegated.entry_id,
-                                        parameters: vec![
-                                            ICalendarParameterName::DelegatedTo,
-                                            ICalendarParameterName::DelegatedFrom,
-                                            ICalendarParameterName::Partstat,
-                                            ICalendarParameterName::Rsvp,
-                                            ICalendarParameterName::ScheduleStatus,
-                                            ICalendarParameterName::Role,
-                                        ],
-                                    });
-                                    merge_actions.push(MergeAction::AddParameters {
-                                        component_id: snapshot.comp_id,
-                                        entry_id: delegated.entry_id,
-                                        parameters: itip_component.entries
-                                            [itip_delegated.entry_id as usize]
-                                            .params
-                                            .iter()
-                                            .filter(|param| {
-                                                matches!(
-                                                    param.name,
-                                                    ICalendarParameterName::DelegatedTo
-                                                        | ICalendarParameterName::DelegatedFrom
-                                                        | ICalendarParameterName::Partstat
-                                                        | ICalendarParameterName::Rsvp
-                                                        | ICalendarParameterName::ScheduleStatus
-                                                        | ICalendarParameterName::Role
-                                                )
-                                            })
-                                            .cloned()
-                                            .collect(),
-                                    });
-                                }
-                            } else {
-                                merge_actions.push(MergeAction::AddEntries {
-                                    component_id: snapshot.comp_id,
-                                    entries: vec![
-                                        itip_component.entries[itip_delegated.entry_id as usize]
-                                            .clone(),
-                                    ],
-                                });
-                            }
-                        }
-                    }
-                }
-
-                // Add changed properties for VTODO
-                if snapshot.comp.component_type == ICalendarComponentType::VTodo {
-                    let mut remove_entries = AHashSet::new();
-                    let mut add_entries = Vec::new();
-
-                    for entry in itip_component.entries.iter() {
-                        if matches!(
-                            entry.name,
-                            ICalendarProperty::PercentComplete
-                                | ICalendarProperty::Status
-                                | ICalendarProperty::Completed
-                        ) {
-                            remove_entries.insert(entry.name.clone());
-                            add_entries.push(entry.clone());
-                        }
-                    }
-
-                    if !add_entries.is_empty() {
-                        merge_actions.push(MergeAction::RemoveEntries {
-                            component_id: snapshot.comp_id,
-                            entries: remove_entries,
-                        });
-                        merge_actions.push(MergeAction::AddEntries {
-                            component_id: snapshot.comp_id,
-                            entries: add_entries,
-                        });
-                    }
-                }
-            } else {
-                return Err(ItipError::SenderIsNotParticipant(sender.to_string()));
-            }
-        } else if itip_snapshot.attendee_by_email(sender).is_some() {
-            // Add component
-            let itip_component = itip_snapshot.comp;
-            let is_todo = itip_component.component_type == ICalendarComponentType::VTodo;
-            merge_actions.push(MergeAction::AddComponent {
-                component: ICalendarComponent {
-                    component_type: itip_component.component_type.clone(),
-                    entries: itip_component
-                        .entries
-                        .iter()
-                        .filter(|entry| {
-                            matches!(
-                                entry.name,
-                                ICalendarProperty::Organizer
-                                    | ICalendarProperty::Attendee
-                                    | ICalendarProperty::Uid
-                                    | ICalendarProperty::Dtstamp
-                                    | ICalendarProperty::Sequence
-                                    | ICalendarProperty::RecurrenceId
-                            ) || (is_todo
-                                && matches!(
-                                    entry.name,
-                                    ICalendarProperty::PercentComplete
-                                        | ICalendarProperty::Status
-                                        | ICalendarProperty::Completed
-                                ))
-                        })
-                        .cloned()
-                        .collect(),
-                    component_ids: vec![],
-                },
-            });
+impl From<MergeActions> for MergeResult {
+    fn from(merge: MergeActions) -> Self {
+        if merge.actions.is_empty() {
+            MergeResult::None
         } else {
-            return Err(ItipError::SenderIsNotParticipant(sender.to_string()));
+            MergeResult::Actions(merge.actions)
         }
-    }
-
-    Ok(())
-}
-
-pub fn itip_merge_changes(ical: &mut ICalendar, changes: Vec<MergeAction>) {
-    let mut remove_component_ids: Vec<u32> = Vec::new();
-    for action in changes {
-        match action {
-            MergeAction::AddEntries {
-                component_id,
-                entries,
-            } => {
-                let component = &mut ical.components[component_id as usize];
-                component.entries.extend(entries);
-            }
-            MergeAction::RemoveEntries {
-                component_id,
-                entries,
-            } => {
-                let component = &mut ical.components[component_id as usize];
-                component
-                    .entries
-                    .retain(|entry| !entries.contains(&entry.name));
-            }
-            MergeAction::AddParameters {
-                component_id,
-                entry_id,
-                parameters,
-            } => {
-                ical.components[component_id as usize].entries[entry_id as usize]
-                    .params
-                    .extend(parameters);
-            }
-            MergeAction::RemoveParameters {
-                component_id,
-                entry_id,
-                parameters,
-            } => {
-                ical.components[component_id as usize].entries[entry_id as usize]
-                    .params
-                    .retain(|param| !parameters.contains(&param.name));
-            }
-            MergeAction::AddComponent { component } => {
-                let comp_id = ical.components.len() as u32;
-                if let Some(root) = ical
-                    .components
-                    .get_mut(0)
-                    .filter(|c| c.component_type == ICalendarComponentType::VCalendar)
-                {
-                    root.component_ids.push(comp_id);
-                    ical.components.push(component);
-                }
-            }
-            MergeAction::RemoveComponent { component_id } => {
-                remove_component_ids.push(component_id as u32);
-            }
-        }
-    }
-
-    if !remove_component_ids.is_empty() {
-        ical.remove_component_ids(&remove_component_ids);
     }
 }
 
-pub fn itip_method(ical: &ICalendar) -> Result<&ICalendarMethod, ItipError> {
-    ical.components
-        .first()
-        .and_then(|comp| {
-            comp.entries.iter().find_map(|entry| {
-                if entry.name == ICalendarProperty::Method {
-                    entry.values.first().and_then(|value| {
-                        if let ICalendarValue::Method(method) = value {
-                            Some(method)
-                        } else {
-                            None
-                        }
-                    })
-                } else {
-                    None
+impl<'x> InboundItip<'x> {
+    pub fn process(mut self) -> Result<MergeResult, ItipError> {
+        if self.snapshots.organizer.email != self.itip_snapshots.organizer.email {
+            return Err(ItipError::OrganizerMismatch);
+        }
+
+        let method = self.itip.itip_method()?;
+        let is_from_organizer = self.snapshots.organizer.email.email == self.sender;
+        let mut merge = MergeActions::new(self.policy.max_ical_size);
+
+        if self.snapshots.organizer.email.is_local {
+            if is_from_organizer {
+                return Err(ItipError::OrganizerIsLocalAddress);
+            }
+            let kind = match method {
+                ICalendarMethod::Reply => ReplyKind::Reply(self.uninvited),
+                ICalendarMethod::Counter => ReplyKind::Counter,
+                ICalendarMethod::Refresh => return self.refresh(),
+                _ => return Err(ItipError::UnsupportedMethod(method.clone())),
+            };
+            self.reply(kind, &mut merge)?;
+        } else {
+            match method {
+                ICalendarMethod::Request if !is_from_organizer => {
+                    return self
+                        .snapshots
+                        .delegated_request(&self.itip_snapshots, &self.sender);
                 }
+                ICalendarMethod::Add | ICalendarMethod::Cancel if !is_from_organizer => {
+                    return Err(ItipError::SenderIsNotOrganizer);
+                }
+                ICalendarMethod::Request => self.request(&mut merge)?,
+                ICalendarMethod::Add => self.add(&mut merge)?,
+                ICalendarMethod::Cancel => self.cancel(&mut merge)?,
+                ICalendarMethod::Reply if self.is_from_delegate() => {
+                    self.reply(ReplyKind::Reply(UninvitedReply::Refuse), &mut merge)?
+                }
+                _ => return Err(ItipError::UnsupportedMethod(method.clone())),
+            }
+        }
+
+        Ok(merge.into())
+    }
+
+    fn is_from_delegate(&self) -> bool {
+        self.itip_snapshots.components.values().any(|snapshot| {
+            snapshot.external_attendees().any(|attendee| {
+                attendee.email.email == self.sender
+                    && attendee.delegated_from.iter().any(|from| from.is_local)
             })
         })
-        .ok_or(ItipError::MissingMethod)
+    }
+
+    fn stored_main(&self) -> Option<&'x ICalendarComponent> {
+        self.snapshots.main_instance().map(|main| main.comp)
+    }
+
+    fn refresh(self) -> Result<MergeResult, ItipError> {
+        if !self
+            .snapshots
+            .components
+            .values()
+            .any(|instance| instance.attendee_by_email(&self.sender).is_some())
+        {
+            return Err(ItipError::SenderIsNotParticipant(self.sender));
+        }
+        let message = self
+            .snapshots
+            .request_full(self.ical, None, false)?
+            .into_iter()
+            .next()
+            .ok_or(ItipError::NothingToSend)?;
+        self.policy
+            .split_messages(vec![ItipMessage {
+                to: vec![self.sender],
+                ..message
+            }])?
+            .into_iter()
+            .next()
+            .map(MergeResult::Message)
+            .ok_or(ItipError::NothingToSend)
+    }
+
+    fn reply(&mut self, kind: ReplyKind, merge: &mut MergeActions) -> Result<(), ItipError> {
+        let (ical, main, max_instances) =
+            (self.ical, self.stored_main(), self.policy.max_instances);
+        let series = LazyCell::new(|| Series::new(ical, main, max_instances));
+        merge.add_reply(
+            &series,
+            &self.snapshots,
+            &mut self.itip_snapshots,
+            &self.sender,
+            kind,
+        )
+    }
+
+    fn request(&mut self, merge: &mut MergeActions) -> Result<(), ItipError> {
+        let stored_main = self.stored_main();
+        let itip_main = self.itip_snapshots.main_instance().map(|main| main.comp);
+        let main = itip_main.or(stored_main);
+        let source = if itip_main.is_some() {
+            self.itip
+        } else {
+            self.ical
+        };
+        let max_instances = self.policy.max_instances;
+        let series = LazyCell::new(|| Series::new(source, main, max_instances));
+
+        for itip_snapshot in
+            self.itip_snapshots
+                .align_to(&self.snapshots, main, &ICalendarMethod::Request, || {
+                    &*series
+                })
+        {
+            merge.add_instance(
+                self.ical,
+                stored_main,
+                itip_snapshot.comp,
+                itip_snapshot.new_instance_entries(),
+            )?;
+        }
+
+        let is_in_series = |instance_id: &InstanceId| {
+            matches!(instance_id, InstanceId::Recurrence(recurrence_id)
+                if series.has_occurrence(recurrence_id.date))
+        };
+        let is_update_of_dates = itip_main.is_none() && self.snapshots.is_guest_of_dates();
+        let unmoved_series = self.snapshots.main_instance().filter(|stored| {
+            self.itip_snapshots
+                .main_instance()
+                .is_none_or(|update| stored.has_same_times(update))
+        });
+        for (instance_id, itip_snapshot) in &self.itip_snapshots.components {
+            if let Some(snapshot) = self.snapshots.components.get(instance_id) {
+                if itip_snapshot.sequence.unwrap_or_default()
+                    < snapshot.sequence.unwrap_or_default()
+                {
+                    return Err(ItipError::OutOfSequence);
+                }
+                let changed_entries = snapshot.entries_changed_by(itip_snapshot);
+                let entries = UpdatedInstance::of_stored(itip_snapshot, snapshot, self.last_change)
+                    .entries(|name| changed_entries.contains(name));
+                merge.replace(snapshot.comp_id, changed_entries, entries);
+            } else {
+                if is_update_of_dates
+                    && itip_snapshot.is_declined()
+                    && matches!(instance_id, InstanceId::Recurrence(recurrence_id)
+                        if series.is_exdate(recurrence_id.date))
+                {
+                    continue;
+                }
+                let mut entries = unmoved_series
+                    .and_then(|series| self.answered_occurrence(series, instance_id, itip_snapshot))
+                    .filter(|_| is_in_series(instance_id))
+                    .unwrap_or_else(|| UpdatedInstance::new(itip_snapshot))
+                    .new_instance_entries();
+                if let InstanceId::Recurrence(recurrence_id) = instance_id
+                    && let Some(main) = main
+                    && let Some(entry) = itip_snapshot.recurrence_entry(recurrence_id)
+                    && entry.is_zoned()
+                    && !entry.has_form_of(main)
+                    && itip_snapshot.has_known_recurrence_zone(entry)
+                    && let Some(aligned) = series.recurrence_id(entry, recurrence_id.date)
+                    && let Some(entry) = entries
+                        .iter_mut()
+                        .find(|entry| entry.name == ICalendarProperty::RecurrenceId)
+                {
+                    *entry = aligned;
+                }
+                merge.add_instance(
+                    self.ical,
+                    self.snapshots.alarm_source(instance_id),
+                    itip_snapshot.comp,
+                    entries,
+                )?;
+            }
+        }
+
+        if let Some(itip_main) = self.itip_snapshots.main_instance() {
+            let sequence = itip_main.sequence.unwrap_or_default();
+            for (instance_id, snapshot) in &self.snapshots.components {
+                if snapshot.sequence.unwrap_or_default() > sequence
+                    || self.itip_snapshots.components.contains_key(instance_id)
+                {
+                    continue;
+                }
+                let answered = unmoved_series
+                    .and_then(|series| {
+                        UpdatedInstance::of_answered_occurrence(
+                            itip_main,
+                            series,
+                            snapshot,
+                            instance_id,
+                            self.last_change,
+                        )
+                    })
+                    .filter(|_| is_in_series(instance_id));
+                if let Some(answered) = answered {
+                    let mut changed_entries = snapshot.entries_changed_by(itip_main);
+                    changed_entries.retain(|name| !name.is_schedule_time());
+                    let entries = answered.entries(|name| changed_entries.contains(name));
+                    merge.take(SizeWriter::ical_entries(&entries))?;
+                    merge.replace(snapshot.comp_id, changed_entries, entries);
+                } else {
+                    merge.actions.push(MergeAction::RemoveComponent {
+                        component_id: snapshot.comp_id,
+                    });
+                }
+            }
+            Ok(())
+        } else {
+            self.restore_invited_dates(|| &*series, merge)
+        }
+    }
+
+    fn restore_invited_dates<'y>(
+        &self,
+        stored_series: impl FnOnce() -> &'y Series<'y>,
+        merge: &mut MergeActions,
+    ) -> Result<(), ItipError> {
+        let Some(main) = self
+            .snapshots
+            .main_instance()
+            .filter(|_| self.snapshots.is_guest_of_dates())
+        else {
+            return Ok(());
+        };
+        let invited = self
+            .itip_snapshots
+            .components
+            .iter()
+            .filter(|(_, itip_snapshot)| {
+                itip_snapshot.has_local_attendee() && !itip_snapshot.is_declined()
+            })
+            .filter_map(|(instance_id, _)| match instance_id {
+                InstanceId::Recurrence(recurrence_id) => Some(recurrence_id.date),
+                InstanceId::Main => None,
+            })
+            .collect::<AHashSet<_>>();
+        if let Some(exdates) = stored_series().exdates_without(&invited) {
+            merge.take(SizeWriter::ical_entries(&exdates))?;
+            merge.replace(
+                main.comp_id,
+                AHashSet::from_iter([ICalendarProperty::Exdate]),
+                exdates,
+            );
+        }
+        Ok(())
+    }
+
+    fn answered_occurrence<'y>(
+        &'y self,
+        series: &'y ItipSnapshot<'y>,
+        instance_id: &InstanceId,
+        itip_snapshot: &'y ItipSnapshot<'y>,
+    ) -> Option<UpdatedInstance<'y>> {
+        let InstanceId::Recurrence(recurrence_id) = instance_id else {
+            return None;
+        };
+        self.snapshots
+            .occurrence_source(recurrence_id)
+            .filter(|source| source.comp_id == series.comp_id)
+            .and_then(|series| {
+                UpdatedInstance::of_occurrence(
+                    itip_snapshot,
+                    self.itip_snapshots.main_instance(),
+                    series,
+                    instance_id,
+                    self.last_change,
+                )
+            })
+    }
+
+    fn add(&self, merge: &mut MergeActions) -> Result<(), ItipError> {
+        for (instance_id, itip_snapshot) in &self.itip_snapshots.components {
+            if !self.snapshots.components.contains_key(instance_id) {
+                merge.add_instance(
+                    self.ical,
+                    self.snapshots.alarm_source(instance_id),
+                    itip_snapshot.comp,
+                    itip_snapshot.new_instance_entries(),
+                )?;
+            }
+        }
+        let series =
+            LazyCell::new(|| Series::new(self.ical, self.stored_main(), self.policy.max_instances));
+        self.restore_invited_dates(|| &*series, merge)
+    }
+
+    fn cancel(&mut self, merge: &mut MergeActions) -> Result<(), ItipError> {
+        let (ical, main, max_instances) =
+            (self.ical, self.stored_main(), self.policy.max_instances);
+        let series = LazyCell::new(|| Series::new(ical, main, max_instances));
+
+        merge.actions.extend(
+            self.itip_snapshots
+                .align_to(&self.snapshots, main, &ICalendarMethod::Cancel, || &*series)
+                .iter()
+                .map(|itip_snapshot| MergeAction::AddComponent {
+                    components: vec![itip_snapshot.cancelled()],
+                }),
+        );
+        for (instance_id, itip_snapshot) in &self.itip_snapshots.components {
+            if let Some(snapshot) = self.snapshots.components.get(instance_id) {
+                if itip_snapshot.sequence.unwrap_or_default()
+                    < snapshot.sequence.unwrap_or_default()
+                {
+                    return Err(ItipError::OutOfSequence);
+                }
+                merge.replace(
+                    snapshot.comp_id,
+                    AHashSet::from_iter([
+                        ICalendarProperty::Organizer,
+                        ICalendarProperty::Attendee,
+                        ICalendarProperty::Status,
+                        ICalendarProperty::Sequence,
+                    ]),
+                    itip_snapshot.cancelled_participation(),
+                );
+            } else if let InstanceId::Recurrence(recurrence_id) = instance_id
+                && let Some(source) = self.snapshots.occurrence_source(recurrence_id)
+                && let Some(components) =
+                    itip_snapshot.cancelled_occurrence(source, &series, recurrence_id)
+            {
+                merge.copy(components)?;
+            } else {
+                merge.actions.push(MergeAction::AddComponent {
+                    components: vec![itip_snapshot.cancelled()],
+                });
+            }
+        }
+
+        if let Some(itip_main) = self
+            .itip_snapshots
+            .main_instance()
+            .filter(|_| self.snapshots.main_instance().is_some())
+        {
+            let entries = itip_main.cancelled_participation();
+            let entries_size = SizeWriter::ical_entries(&entries);
+            for (instance_id, snapshot) in &self.snapshots.components {
+                if !self.itip_snapshots.components.contains_key(instance_id) {
+                    merge.take(entries_size)?;
+                    merge.replace(
+                        snapshot.comp_id,
+                        AHashSet::from_iter([
+                            ICalendarProperty::Organizer,
+                            ICalendarProperty::Attendee,
+                            ICalendarProperty::Status,
+                        ]),
+                        entries.clone(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
+
+impl ItipSnapshot<'_> {
+    fn entries_changed_by(&self, itip_snapshot: &ItipSnapshot<'_>) -> AHashSet<ICalendarProperty> {
+        let mut changed = itip_snapshot
+            .entries
+            .symmetric_difference(&self.entries)
+            .map(|entry| entry.name.clone())
+            .collect::<AHashSet<_>>();
+        changed.extend(
+            itip_snapshot
+                .entries
+                .iter()
+                .filter(|entry| {
+                    self.entries
+                        .get(*entry)
+                        .is_some_and(|stored| !entry.value.has_form_of(&stored.value))
+                })
+                .map(|entry| entry.name.clone()),
+        );
+        if changed.contains(&ICalendarProperty::Dtstart)
+            || changed.contains(&ICalendarProperty::Dtend)
+        {
+            changed.insert(ICalendarProperty::Duration);
+        }
+        if itip_snapshot.attendees != self.attendees {
+            changed.insert(ICalendarProperty::Attendee);
+        }
+        if itip_snapshot.dtstamp.is_some() && itip_snapshot.dtstamp != self.dtstamp {
+            changed.insert(ICalendarProperty::Dtstamp);
+        }
+        changed.insert(ICalendarProperty::Sequence);
+        changed.extend(CdoStatus::names(itip_snapshot.comp, self.comp).cloned());
+        if !itip_snapshot
+            .styled_descriptions()
+            .eq(self.styled_descriptions())
+        {
+            changed.insert(ICalendarProperty::StyledDescription);
+        }
+        changed
+    }
+
+    fn styled_descriptions(&self) -> impl Iterator<Item = &ICalendarEntry> {
+        self.comp
+            .entries
+            .iter()
+            .filter(|entry| entry.name == ICalendarProperty::StyledDescription)
+    }
+
+    fn cancelled_participation(&self) -> Vec<ICalendarEntry> {
+        self.comp
+            .entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.name,
+                    ICalendarProperty::Organizer | ICalendarProperty::Attendee
+                )
+            })
+            .cloned()
+            .chain([ICalendarEntry {
+                name: ICalendarProperty::Status,
+                params: vec![],
+                values: [ICalendarValue::Status(ICalendarStatus::Cancelled)].into(),
+            }])
+            .collect()
+    }
+}
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/groupware/src/scheduling/inbound/tests.rs"]
+mod tests;

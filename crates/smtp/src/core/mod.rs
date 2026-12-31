@@ -1,16 +1,21 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use crate::{inbound::auth::SaslToken, queue::QueueId};
+use crate::{
+    inbound::{NO_REPLY, auth::SaslToken},
+    queue::{QueueId, RCPT_REWRITTEN},
+};
 use common::{
     Inner, Server,
-    auth::AccountInfo,
+    auth::{AccessToken, AccountInfo},
     config::smtp::auth::VerifyStrategy,
-    network::{ServerInstance, asn::AsnGeoLookupResult},
+    expr::{Bump, Variable, if_block::IfBlock},
+    network::{ServerInstance, SessionStream, asn::AsnGeoLookupResult, memory::MemoryReservation},
 };
+use email::message::delivery::{ORCPT_ADDR_TYPE, ORCPT_UTF8_ADDR_TYPE};
 use mail_auth::{IprevOutput, SpfOutput};
 use smtp_proto::request::receiver::{
     BdatReceiver, DataReceiver, DummyDataReceiver, DummyLineReceiver, LineReceiver, RequestReceiver,
@@ -40,13 +45,22 @@ impl SmtpSessionManager {
 
 pub enum State {
     Request(RequestReceiver),
-    Bdat(BdatReceiver),
+    Bdat {
+        receiver: BdatReceiver,
+        bytes_left: usize,
+    },
     Data(DataReceiver),
     Sasl(LineReceiver<SaslToken>),
-    SkipData(DummyDataReceiver, &'static [u8]),
+    SkipData(DummyDataReceiver, &'static [u8], DataFailure),
     RequestTooLarge(DummyLineReceiver),
     Accepted(QueueId),
     None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataFailure {
+    Chunk { is_last: bool },
+    Transaction,
 }
 
 pub struct Session<T: AsyncWrite + AsyncRead> {
@@ -69,14 +83,18 @@ pub struct SessionData {
     pub remote_port: u16,
     pub asn_geo_data: AsnGeoLookupResult,
     pub helo_domain: String,
+    pub helo_domains: usize,
 
     pub mail_from: Option<SessionAddress>,
     pub rcpt_to: Vec<SessionAddress>,
     pub rcpt_errors: usize,
     pub rcpt_oks: usize,
     pub message: Vec<u8>,
+    pub message_size: usize,
+    pub message_memory: Option<MemoryReservation>,
 
     pub authenticated_as: Option<AccountInfo>,
+    pub access_token: Option<AccessToken>,
     pub auth_errors: usize,
 
     pub priority: i16,
@@ -100,6 +118,7 @@ pub struct SessionAddress {
     pub domain: String,
     pub flags: u64,
     pub dsn_info: Option<String>,
+    pub received: Box<str>,
 }
 
 #[derive(Debug, Default)]
@@ -150,14 +169,18 @@ impl SessionData {
             remote_port,
             asn_geo_data,
             helo_domain: String::new(),
+            helo_domains: 0,
             mail_from: None,
             rcpt_to: Vec::new(),
             authenticated_as: None,
+            access_token: None,
             priority: 0,
             valid_until: Instant::now(),
             rcpt_errors: 0,
             rcpt_oks: 0,
             message: Vec::with_capacity(0),
+            message_size: 0,
+            message_memory: None,
             auth_errors: 0,
             messages_sent: 0,
             bytes_left: 0,
@@ -206,6 +229,18 @@ impl PartialOrd for SessionAddress {
     }
 }
 
+impl<T: SessionStream> Session<T> {
+    pub async fn eval_if<R>(&self, if_block: &IfBlock) -> Option<R>
+    where
+        R: for<'b> TryFrom<Variable<'b>>,
+    {
+        let mut arena = Bump::new();
+        self.server
+            .eval_if(if_block, self, &mut arena, self.data.session_id)
+            .await
+    }
+}
+
 impl Session<common::network::stream::NullIo> {
     pub fn local(
         server: Server,
@@ -241,7 +276,9 @@ impl Session<common::network::stream::NullIo> {
     }
 
     pub fn has_failed(&mut self) -> Option<String> {
-        if self.stream.tx_buf.first().is_none_or(|&c| c == b'2') {
+        if self.stream.tx_buf.is_empty() {
+            Some(NO_REPLY.into())
+        } else if self.stream.tx_buf.starts_with(b"2") {
             self.stream.tx_buf.clear();
             None
         } else {
@@ -273,12 +310,16 @@ impl SessionData {
             session_id,
             asn_geo_data: AsnGeoLookupResult::default(),
             helo_domain: "localhost".into(),
+            helo_domains: 0,
             mail_from,
             rcpt_to,
             rcpt_errors: 0,
             rcpt_oks: 0,
             message,
+            message_size: 0,
+            message_memory: None,
             authenticated_as: Some(authenticated_as),
+            access_token: None,
             auth_errors: 0,
             priority: 0,
             delivery_by: 0,
@@ -297,12 +338,40 @@ impl SessionData {
 impl SessionAddress {
     pub fn new(address: String) -> Self {
         let address_lcase = address.to_lowercase();
+        Self::with_lcase(address, address_lcase)
+    }
+
+    pub fn with_lcase(address: String, address_lcase: String) -> Self {
         SessionAddress {
             domain: address_lcase.domain_part().into(),
+            received: address.as_str().into(),
             address_lcase,
             address,
             flags: 0,
             dsn_info: None,
         }
+    }
+
+    pub fn mark_rewritten(&mut self, received: String) {
+        if self.flags & RCPT_REWRITTEN == 0 {
+            self.flags |= RCPT_REWRITTEN;
+            self.dsn_info = Some(received);
+        }
+    }
+
+    pub fn orig_address(&self) -> &str {
+        self.dsn_info.as_deref().unwrap_or(&self.address_lcase)
+    }
+
+    pub fn orcpt_parameter(&self) -> Option<String> {
+        self.dsn_info.as_deref().map(|orcpt| {
+            if orcpt.is_ascii() {
+                let mut parameter = format!("{ORCPT_ADDR_TYPE}{orcpt}");
+                parameter.make_ascii_lowercase();
+                parameter
+            } else {
+                format!("{ORCPT_UTF8_ADDR_TYPE}{}", orcpt.to_lowercase())
+            }
+        })
     }
 }

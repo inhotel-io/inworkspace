@@ -1,0 +1,171 @@
+/*
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+ */
+
+use crate::{DavError, PropStatBuilder, request::DavRequest};
+use calcard::icalendar::ICalendar;
+use dav_proto::{
+    Return,
+    schema::{
+        Namespace,
+        property::{CalDavProperty, DavProperty, DavValue},
+        request::{DavPropertyValue, PropertyUpdate, PropertyUpdateOp},
+        response::{CalCondition, MultiStatus, Response},
+    },
+};
+use groupware::calendar::{
+    SCHEDULE_INBOX_ID,
+    working_hours::{
+        WorkingHoursChange, WorkingHoursHandler, WorkingHoursUpdate, WorkingSchedule,
+        ical::VAvailabilityFormat,
+    },
+};
+use http_proto::HttpResponse;
+use hyper::StatusCode;
+use registry::schema::{enums::Permission, structs::WorkingHours};
+use store::write::now;
+use trc::AddContext;
+use types::collection::SyncCollection;
+
+impl DavRequest<'_> {
+    pub(crate) async fn handle_scheduling_proppatch_request(
+        &self,
+        request: PropertyUpdate,
+    ) -> crate::Result<HttpResponse> {
+        let resource_ = self.request_uri().await?;
+        let account_id = resource_.account_id;
+        let resources = self
+            .groupware_resources(account_id, SyncCollection::CalendarEventNotification)
+            .await?;
+        let resource = resource_
+            .resource
+            .and_then(|path| resources.by_path(path))
+            .ok_or(DavError::Code(StatusCode::NOT_FOUND))?;
+        if !resource.is_container() || resource.document_id() != SCHEDULE_INBOX_ID {
+            return Err(DavError::Code(StatusCode::METHOD_NOT_ALLOWED));
+        }
+        if !self.access_token.is_member(account_id)
+            || !self
+                .access_token
+                .has_permission(Permission::SysCalendarSettingsUpdate)
+        {
+            return Err(DavError::Code(StatusCode::FORBIDDEN));
+        }
+        if request.ops.is_empty() {
+            return Ok(HttpResponse::new(StatusCode::NO_CONTENT));
+        }
+
+        let mut items = PropStatBuilder::default();
+        let mut change = None;
+        let mut multistatus = MultiStatus::default().with_namespace(Namespace::CalDav);
+        for op in request.ops {
+            multistatus.set_namespace(match &op {
+                PropertyUpdateOp::Set(DavPropertyValue { property, .. })
+                | PropertyUpdateOp::Remove(property) => property.namespace(),
+            });
+            match op {
+                PropertyUpdateOp::Set(DavPropertyValue {
+                    property:
+                        property @ DavProperty::CalDav(CalDavProperty::CalendarAvailability(_)),
+                    value,
+                }) => match value {
+                    DavValue::ICalendar(ical)
+                        if ical.size() > self.server.core.groupware.max_ical_size =>
+                    {
+                        items.insert_error_with_description(
+                            property,
+                            StatusCode::INSUFFICIENT_STORAGE,
+                            "Property value is too long",
+                        );
+                    }
+                    DavValue::ICalendar(ical) => match ical.working_hours_change() {
+                        Ok(new_change) => {
+                            change = Some(new_change);
+                            items.insert_ok(property);
+                        }
+                        Err(description) => {
+                            items.insert_precondition_failed_with_description(
+                                property,
+                                StatusCode::FORBIDDEN,
+                                CalCondition::ValidCalendarData,
+                                description,
+                            );
+                        }
+                    },
+                    _ => {
+                        items.insert_precondition_failed_with_description(
+                            property,
+                            StatusCode::FORBIDDEN,
+                            CalCondition::ValidCalendarData,
+                            "Invalid calendar data",
+                        );
+                    }
+                },
+                PropertyUpdateOp::Remove(
+                    property @ DavProperty::CalDav(CalDavProperty::CalendarAvailability(_)),
+                ) => {
+                    change = Some(WorkingHoursChange::Disable);
+                    items.insert_ok(property);
+                }
+                PropertyUpdateOp::Set(DavPropertyValue { property, .. })
+                | PropertyUpdateOp::Remove(property) => {
+                    items.insert_error_with_description(
+                        property,
+                        StatusCode::FORBIDDEN,
+                        "Property cannot be modified",
+                    );
+                }
+            }
+        }
+
+        let is_success = !items.has_errors();
+        if is_success {
+            if let Some(change) = change {
+                match self
+                    .server
+                    .update_working_hours(account_id, change)
+                    .await
+                    .caused_by(trc::location!())?
+                {
+                    WorkingHoursUpdate::Updated => {}
+                    WorkingHoursUpdate::NotSupported => {
+                        return Err(DavError::Code(StatusCode::FORBIDDEN));
+                    }
+                    WorkingHoursUpdate::Rejected => {
+                        return Err(DavError::Code(StatusCode::CONFLICT));
+                    }
+                }
+            }
+        } else {
+            items.fail_dependencies();
+        }
+
+        if self.headers.ret != Return::Minimal || !is_success {
+            multistatus.add_response(Response::new_propstat(self.headers.uri, items.build()));
+            Ok(HttpResponse::new(StatusCode::MULTI_STATUS).with_xml_body(multistatus.into_xml()))
+        } else {
+            Ok(HttpResponse::new(StatusCode::NO_CONTENT))
+        }
+    }
+}
+
+trait PostedAvailability {
+    fn working_hours_change(&self) -> Result<WorkingHoursChange, String>;
+}
+
+impl PostedAvailability for ICalendar {
+    fn working_hours_change(&self) -> Result<WorkingHoursChange, String> {
+        let hours =
+            WorkingHours::from_vavailability(self, now() as i64).map_err(|err| err.to_string())?;
+        if WorkingSchedule::parse(&hours, None)
+            .map_err(|err| err.to_string())?
+            .covers_whole_week()
+        {
+            Ok(WorkingHoursChange::Disable)
+        } else {
+            Ok(WorkingHoursChange::Replace(hours))
+        }
+    }
+}

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -91,4 +91,9 @@ impl Urgency {
             Urgency::High => "high",
         }
     }
+}
+
+impl store::write::ArchiveCompression for PushSubscriptions {
+    const COMPRESSION: store::write::Compression =
+        store::write::Compression::Zstd(Some(store::write::Dictionary::Common));
 }
