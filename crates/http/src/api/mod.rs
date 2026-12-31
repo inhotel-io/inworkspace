@@ -1,11 +1,11 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 // SPDX-SnippetBegin
-// SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+// SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
 // SPDX-License-Identifier: LicenseRef-SEL
 #[cfg(feature = "enterprise")]
 pub mod telemetry;
@@ -13,9 +13,11 @@ pub mod telemetry;
 pub mod diagnose;
 
 use crate::{
-    api::diagnose::{DeliveryStage, spawn_delivery_diagnose},
+    api::diagnose::{DeliveryStage, DeliveryTarget, spawn_delivery_diagnose},
     auth::{
-        authenticate::Authenticator, oauth::auth::OAuthApiHandler, permissions::AccountApiHandler,
+        authenticate::{Authenticator, HttpAuthenticated, HttpHeaders},
+        oauth::{auth::OAuthApiHandler, request_origin},
+        permissions::AccountApiHandler,
     },
 };
 use common::{
@@ -35,8 +37,11 @@ use hyper::{
 use jmap::api::{ToJmapHttpResponse, ToRequestError};
 use jmap_proto::error::request::RequestError;
 use registry::schema::enums::Permission;
+use scheduling::api::{ApiRequest, SchedulingApi, rate_limited_reply};
 use std::time::Duration;
 use utils::url_params::UrlParams;
+
+const MAX_ANONYMOUS_BODY_SIZE: usize = 64 * 1024;
 
 pub trait ManagementApi: Sync + Send {
     fn handle_api_request(
@@ -60,48 +65,137 @@ impl ManagementApi for Server {
         session: &HttpSessionData,
     ) -> trc::Result<HttpResponse> {
         let is_post = req.method() == Method::POST;
-        let body = if is_post {
-            fetch_body(req, 1024 * 1024, session.session_id).await
-        } else {
-            None
-        };
         let path = req.uri().path().split('/').skip(2).collect::<Vec<_>>();
 
         match path.first().copied().unwrap_or_default() {
             "auth" if is_post => {
+                let is_json = req
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| {
+                        value
+                            .split_once(';')
+                            .map_or(value, |(media_type, _)| media_type)
+                            .trim()
+                            .eq_ignore_ascii_case("application/json")
+                    });
+                if !is_json || req.is_cross_origin() {
+                    return Err(trc::ResourceEvent::BadParameters
+                        .into_err()
+                        .details("Cross-origin or non-JSON sign-in requests are not accepted."));
+                }
                 self.is_http_anonymous_request_allowed(session.remote_ip)
                     .await?;
-                Box::pin(self.handle_login_request(
+                let body = fetch_body(req, MAX_ANONYMOUS_BODY_SIZE, session.session_id)
+                    .await
+                    .ok_or_else(|| trc::LimitEvent::SizeRequest.into_err())?;
+                self.handle_login_request(session, request_origin(req, session), body)
+                    .await
+            }
+            "auth" if path.get(1).copied() == Some("client") => {
+                self.is_http_anonymous_request_allowed(session.remote_ip)
+                    .await?;
+                self.handle_client_info_request(
                     session,
-                    body.ok_or_else(|| trc::LimitEvent::SizeRequest.into_err())?,
-                ))
+                    request_origin(req, session),
+                    req.uri().query().unwrap_or_default(),
+                )
                 .await
+            }
+            "booking" | "poll" | "pow" | "rsvp" | "signin" if is_post => {
+                if let Err(err) = self
+                    .is_http_anonymous_request_allowed(session.remote_ip)
+                    .await
+                {
+                    if !err.matches(trc::EventType::Limit(trc::LimitEvent::TooManyRequests)) {
+                        return Err(err);
+                    }
+                    let reply =
+                        rate_limited_reply(err.value_as_uint(trc::Key::Expires).unwrap_or(1));
+                    trc::error!(err.span_id(session.session_id));
+                    return Ok(HttpResponse::new(StatusCode::TOO_MANY_REQUESTS)
+                        .with_no_store()
+                        .with_content_type("application/json; charset=utf-8")
+                        .with_text_body(reply.body));
+                }
+                let body = fetch_body(req, MAX_ANONYMOUS_BODY_SIZE, session.session_id)
+                    .await
+                    .ok_or_else(|| trc::LimitEvent::SizeRequest.into_err())?;
+                let endpoint = req.uri().path().strip_prefix("/api/").unwrap_or_default();
+                let bearer = req
+                    .headers()
+                    .get(header::AUTHORIZATION)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.strip_prefix("Bearer "))
+                    .map(str::trim);
+                let origin = request_origin(req, session);
+                let reply = Box::pin(self.handle_scheduling_api(ApiRequest {
+                    endpoint,
+                    body: &body,
+                    remote_ip: session.remote_ip,
+                    host: origin.authority,
+                    is_tls: origin.is_tls,
+                    bearer,
+                }))
+                .await;
+                Ok(
+                    HttpResponse::new(StatusCode::from_u16(reply.status).unwrap_or(StatusCode::OK))
+                        .with_no_store()
+                        .with_content_type("application/json; charset=utf-8")
+                        .with_text_body(reply.body),
+                )
             }
             "discover" => {
                 if let Some(email) = path.get(1).copied() {
                     self.is_http_anonymous_request_allowed(session.remote_ip)
                         .await?;
-                    self.handle_discover_request(session, decode_path_element(email).as_ref())
-                        .await
+                    self.handle_discover_request(
+                        session,
+                        request_origin(req, session),
+                        decode_path_element(email).as_ref(),
+                    )
+                    .await
                 } else {
                     Err(trc::ResourceEvent::NotFound.into_err())
                 }
             }
             "account" => {
                 // Authenticate request
-                let (_in_flight, access_token) = self.authenticate_headers(req, session).await?;
+                let HttpAuthenticated {
+                    in_flight: _in_flight,
+                    access_token,
+                    ..
+                } = self.authenticate_headers(req, session).await?;
                 self.handle_account_request(&access_token).await
             }
             "schema" => {
                 // Authenticate request
-                let (_in_flight, access_token) = self.authenticate_headers(req, session).await?;
+                let HttpAuthenticated {
+                    in_flight: _in_flight,
+                    access_token,
+                    ..
+                } = self.authenticate_headers(req, session).await?;
+                // SPDX-SnippetBegin
+                // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                // SPDX-License-Identifier: LicenseRef-SEL
+                #[cfg(feature = "enterprise")]
                 static SCHEMA_JSON: &[u8] =
                     include_bytes!("../../../../resources/schema/schema.json.gz");
+                #[cfg(feature = "enterprise")]
                 const SCHEMA_HASH: &str =
                     include_str!("../../../../resources/schema/schema.json.sha256");
+                // SPDX-SnippetEnd
+
+                #[cfg(not(feature = "enterprise"))]
+                static SCHEMA_JSON: &[u8] =
+                    include_bytes!("../../../../resources/schema/schema_oss.json.gz");
+                #[cfg(not(feature = "enterprise"))]
+                const SCHEMA_HASH: &str =
+                    include_str!("../../../../resources/schema/schema_oss.json.sha256");
 
                 if path.get(1).is_some_and(|hash| hash == &SCHEMA_HASH) {
-                    Ok(Resource::new("application/json", SCHEMA_JSON.to_vec())
+                    Ok(Resource::new("application/json", SCHEMA_JSON)
                         .into_http_response()
                         .with_immutable_cache()
                         .with_header(CONTENT_ENCODING, "gzip"))
@@ -114,7 +208,7 @@ impl ManagementApi for Server {
                 let account_id = access_token.account_id();
                 match path.get(1).copied() {
                     // SPDX-SnippetBegin
-                    // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+                    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
                     // SPDX-License-Identifier: LicenseRef-SEL
                     #[cfg(feature = "enterprise")]
                     Some("tracing") if self.core.is_enterprise_edition() => {
@@ -204,11 +298,13 @@ impl ManagementApi for Server {
                                 .unwrap_or(30),
                         );
 
-                        let mut rx = spawn_delivery_diagnose(
-                            self.clone(),
-                            decode_path_element(target).to_lowercase(),
-                            timeout,
-                        );
+                        let target = DeliveryTarget::parse(&decode_path_element(target))
+                            .ok_or_else(|| {
+                                trc::ResourceEvent::BadParameters
+                                    .into_err()
+                                    .details("Invalid delivery target")
+                            })?;
+                        let mut rx = spawn_delivery_diagnose(self.clone(), target, timeout);
 
                         Ok(HttpResponse::new(StatusCode::OK)
                             .with_content_type("text/event-stream")
@@ -223,7 +319,7 @@ impl ManagementApi for Server {
                             ))))
                     }
                     // SPDX-SnippetBegin
-                    // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+                    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
                     // SPDX-License-Identifier: LicenseRef-SEL
                     #[cfg(feature = "enterprise")]
                     ("tracing", _, &Method::GET) if self.core.is_enterprise_edition() => {
@@ -263,7 +359,7 @@ impl ManagementApi for Server {
                 Some((GrantType::LiveDelivery, Permission::LiveDeliveryTest))
             } else {
                 // SPDX-SnippetBegin
-                // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+                // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
                 // SPDX-License-Identifier: LicenseRef-SEL
                 #[cfg(feature = "enterprise")]
                 {
@@ -295,48 +391,101 @@ impl ManagementApi for Server {
             } else {
                 self.authenticate_headers(req, session)
                     .await
-                    .map(|(_, token)| token)
+                    .map(|auth| auth.access_token)
             }
         } else {
             self.authenticate_headers(req, session)
                 .await
-                .map(|(_, token)| token)
+                .map(|auth| auth.access_token)
         }
     }
 }
 
 pub trait ToManageHttpResponse {
-    fn into_http_response(self) -> HttpResponse;
+    fn into_http_response(
+        self,
+        challenge: AuthChallenge,
+        resource_metadata: impl FnOnce() -> String,
+    ) -> HttpResponse;
 }
 
 impl ToManageHttpResponse for &trc::Error {
-    fn into_http_response(self) -> HttpResponse {
+    fn into_http_response(
+        self,
+        challenge: AuthChallenge,
+        resource_metadata: impl FnOnce() -> String,
+    ) -> HttpResponse {
         match self.as_ref() {
             trc::EventType::Auth(
-                trc::AuthEvent::Failed | trc::AuthEvent::Error | trc::AuthEvent::TokenExpired,
-            ) => HttpResponse::unauthorized(true),
+                trc::AuthEvent::Failed
+                | trc::AuthEvent::CredentialsRequired
+                | trc::AuthEvent::Error
+                | trc::AuthEvent::TokenExpired
+                | trc::AuthEvent::CredentialExpired,
+            ) => HttpResponse::unauthorized(challenge, resource_metadata),
             _ => self.to_request_error().into_http_response(),
         }
     }
 }
 
+pub fn accept_language(req: &HttpRequest) -> &str {
+    req.headers()
+        .get(header::ACCEPT_LANGUAGE)
+        .and_then(|value| value.to_str().ok())
+        .map(|language| {
+            let language = language.split_once(',').map_or(language, |(l, _)| l);
+            language.split_once(';').map_or(language, |(l, _)| l).trim()
+        })
+        .filter(|language| !language.is_empty())
+        .unwrap_or("en")
+}
+
+pub(crate) const BASIC_CHALLENGE: &str = "Basic realm=\"Stalwart Server\"";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthChallenge {
+    Basic,
+    Bearer,
+    BearerAndBasic,
+}
+
+#[cfg(feature = "exchange")]
+impl AuthChallenge {
+    pub fn exchange(authorization: Option<(&str, &str)>) -> Self {
+        if authorization.is_some_and(|(mechanism, _)| mechanism.eq_ignore_ascii_case("bearer")) {
+            AuthChallenge::BearerAndBasic
+        } else {
+            AuthChallenge::Basic
+        }
+    }
+}
+
 pub trait UnauthorizedResponse {
-    fn unauthorized(include_realms: bool) -> Self;
+    fn unauthorized(challenge: AuthChallenge, resource_metadata: impl FnOnce() -> String) -> Self;
 }
 
 impl UnauthorizedResponse for HttpResponse {
-    fn unauthorized(include_realms: bool) -> Self {
-        (if include_realms {
-            HttpResponse::new(StatusCode::UNAUTHORIZED)
-                .with_header(
-                    header::WWW_AUTHENTICATE,
-                    "Bearer realm=\"Stalwart Server\", resource_metadata=\"/.well-known/oauth-protected-resource\"",
-                )
-                .with_header(header::WWW_AUTHENTICATE, "Basic realm=\"Stalwart Server\"")
-        } else {
-            HttpResponse::new(StatusCode::UNAUTHORIZED)
-        })
+    fn unauthorized(challenge: AuthChallenge, resource_metadata: impl FnOnce() -> String) -> Self {
+        let response = HttpResponse::new(StatusCode::UNAUTHORIZED);
+        let bearer = || {
+            format!(
+                "Bearer realm=\"Stalwart Server\", resource_metadata=\"{}\"",
+                resource_metadata()
+            )
+        };
+        match challenge {
+            AuthChallenge::Basic => response.with_header(header::WWW_AUTHENTICATE, BASIC_CHALLENGE),
+            AuthChallenge::Bearer => response.with_header(header::WWW_AUTHENTICATE, bearer()),
+            AuthChallenge::BearerAndBasic => response
+                .with_header(header::WWW_AUTHENTICATE, bearer())
+                .with_header(header::WWW_AUTHENTICATE, BASIC_CHALLENGE),
+        }
         .with_content_type("application/problem+json")
         .with_text_body(serde_json::to_string(&RequestError::unauthorized()).unwrap_or_default())
     }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/http/src/api/tests.rs"]
+mod tests;

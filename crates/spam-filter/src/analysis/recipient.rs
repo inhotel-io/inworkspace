@@ -1,17 +1,23 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use std::future::Future;
-
+use crate::{
+    SpamFilterContext,
+    analysis::{ExcessEncoding, excess_encoding},
+};
 use common::{Server, scripts::functions::text::levenshtein_distance};
 use mail_parser::HeaderName;
 use smtp_proto::{MAIL_BODY_8BITMIME, MAIL_BODY_BINARYMIME, MAIL_SMTPUTF8};
+use std::future::Future;
 use store::ahash::HashSet;
 
-use crate::SpamFilterContext;
+const MAX_SIMILARITY_RECIPIENTS: usize = 50;
+const MAX_LOCAL_PART_LEN: usize = 64;
+const MAX_FQDN_LEN: usize = 255;
+const MAX_SUBJECT_SCAN: usize = 1024;
 
 pub trait SpamFilterAnalyzeRecipient: Sync + Send {
     fn spam_filter_analyze_recipient(
@@ -29,21 +35,10 @@ impl SpamFilterAnalyzeRecipient for Server {
         let mut has_list_id = false;
 
         for header in ctx.input.message.headers() {
-            match &header.name {
-                HeaderName::To | HeaderName::Cc | HeaderName::Bcc => {
-                    let raw = ctx
-                        .input
-                        .message
-                        .raw_message()
-                        .get(header.offset_start as usize..header.offset_end as usize)
-                        .unwrap_or_default();
-                    match header.name {
-                        HeaderName::To => to_raw = raw,
-                        HeaderName::Cc => cc_raw = raw,
-                        HeaderName::Bcc => bcc_raw = raw,
-                        _ => unreachable!(),
-                    }
-                }
+            match header.name() {
+                HeaderName::To => to_raw = header.raw_value(),
+                HeaderName::Cc => cc_raw = header.raw_value(),
+                HeaderName::Bcc => bcc_raw = header.raw_value(),
                 HeaderName::ListUnsubscribe => {
                     has_list_unsubscribe = true;
                 }
@@ -87,15 +82,17 @@ impl SpamFilterAnalyzeRecipient for Server {
                 if recipients.iter().all(|rcpt| {
                     rcpt.name.as_ref().is_none_or(|name| name.is_ascii())
                         && rcpt.email.address.is_ascii()
-                }) && raw_utf8.contains("=?")
-                    && raw_utf8.contains("?=")
-                {
-                    if raw_utf8.contains("?q?") || raw_utf8.contains("?Q?") {
-                        // To header is unnecessarily encoded in quoted-printable
-                        ctx.result.add_tag("TO_EXCESS_QP");
-                    } else if raw_utf8.contains("?b?") || raw_utf8.contains("?B?") {
-                        // To header is unnecessarily encoded in base64
-                        ctx.result.add_tag("TO_EXCESS_BASE64");
+                }) {
+                    match excess_encoding(raw_utf8) {
+                        ExcessEncoding::QuotedPrintable => {
+                            // To header is unnecessarily encoded in quoted-printable
+                            ctx.result.add_tag("TO_EXCESS_QP");
+                        }
+                        ExcessEncoding::Base64 => {
+                            // To header is unnecessarily encoded in base64
+                            ctx.result.add_tag("TO_EXCESS_BASE64");
+                        }
+                        ExcessEncoding::None | ExcessEncoding::Other => {}
                     }
                 }
 
@@ -111,11 +108,17 @@ impl SpamFilterAnalyzeRecipient for Server {
             }
         }
 
-        let unique_recipients = ctx
-            .output
-            .all_recipients()
-            .filter(|rcpt| !rcpt.email.address.is_empty())
-            .collect::<HashSet<_>>();
+        let mut unique_recipients: HashSet<_> = HashSet::with_capacity_and_hasher(
+            ctx.output.recipients_to.len()
+                + ctx.output.recipients_cc.len()
+                + ctx.output.recipients_bcc.len(),
+            Default::default(),
+        );
+        unique_recipients.extend(
+            ctx.output
+                .all_recipients()
+                .filter(|rcpt| !rcpt.email.address.is_empty()),
+        );
         let rcpt_count = unique_recipients.len();
 
         match unique_recipients.len() {
@@ -138,10 +141,10 @@ impl SpamFilterAnalyzeRecipient for Server {
             6 | 7 => {
                 ctx.result.add_tag("RCPT_COUNT_SEVEN");
             }
-            8..=12 => {
+            8..=50 => {
                 ctx.result.add_tag("RCPT_COUNT_TWELVE");
             }
-            13.. => {
+            51.. => {
                 ctx.result.add_tag("RCPT_COUNT_GT_50");
             }
         }
@@ -150,6 +153,11 @@ impl SpamFilterAnalyzeRecipient for Server {
         let mut to_dn_count = 0;
         let mut to_match_envrcpt = 0;
 
+        let subject_lc = ctx
+            .output
+            .subject_lc
+            .get(..ctx.output.subject_lc.floor_char_boundary(MAX_SUBJECT_SCAN))
+            .unwrap_or_default();
         for rcpt in &unique_recipients {
             // Validate name
             if let Some(rcpt_name) = &rcpt.name {
@@ -167,13 +175,10 @@ impl SpamFilterAnalyzeRecipient for Server {
 
             // Check if the local part is present in the subject
             if !rcpt.email.local_part.is_empty() {
-                if ctx.output.subject_lc.contains(rcpt.email.address.as_str()) {
+                if subject_lc.contains(rcpt.email.address.as_str()) {
                     ctx.result.add_tag("RCPT_IN_SUBJECT");
                 } else if rcpt.email.local_part.len() > 3
-                    && ctx
-                        .output
-                        .subject_lc
-                        .contains(rcpt.email.local_part.as_str())
+                    && subject_lc.contains(rcpt.email.local_part.as_str())
                 {
                     ctx.result.add_tag("RCPT_LOCAL_IN_SUBJECT");
                 }
@@ -201,9 +206,12 @@ impl SpamFilterAnalyzeRecipient for Server {
                 ctx.result.add_tag("TO_MATCH_ENVRCPT_SOME");
             }
 
-            if !has_list_id && !has_list_unsubscribe {
+            if to_match_envrcpt < ctx.output.env_to_orig_addr.len()
+                && !has_list_id
+                && !has_list_unsubscribe
+            {
                 for env_rcpt in &ctx.output.env_to_orig_addr {
-                    if !unique_recipients.iter().any(|rcpt| rcpt.email == *env_rcpt)
+                    if (to_match_envrcpt == 0 || !unique_recipients.contains(env_rcpt))
                         && env_rcpt != &ctx.output.env_from_addr
                     {
                         ctx.result.add_tag("FORGED_RECIPIENTS");
@@ -218,51 +226,97 @@ impl SpamFilterAnalyzeRecipient for Server {
             ctx.result.add_tag("RCPT_BOUNCEMOREONE");
         }
 
-        let rcpts = ctx
-            .output
-            .recipients_to
-            .iter()
-            .chain(ctx.output.recipients_cc.iter())
-            .collect::<Vec<_>>();
+        let mut rcpts =
+            Vec::with_capacity(ctx.output.recipients_to.len() + ctx.output.recipients_cc.len());
+        rcpts.extend(
+            ctx.output
+                .recipients_to
+                .iter()
+                .chain(ctx.output.recipients_cc.iter()),
+        );
 
         let mut is_sorted = false;
-        if rcpts.len() >= 6 {
+        if rcpts.len() >= 6
+            && rcpts
+                .windows(2)
+                .all(|pair| pair[0].email.address <= pair[1].email.address)
+        {
             // Check if the recipients list is sorted
-            let mut sorted = true;
-            for i in 1..rcpts.len() {
-                if rcpts[i - 1].email.address > rcpts[i].email.address {
-                    sorted = false;
-                    break;
-                }
-            }
-            if sorted {
-                ctx.result.add_tag("SORTED_RECIPS");
-                is_sorted = true;
-            }
+            ctx.result.add_tag("SORTED_RECIPS");
+            is_sorted = true;
         }
 
-        if !is_sorted && rcpt_count >= 5 {
+        rcpts.retain(|rcpt| {
+            rcpt.email.local_part.len() <= MAX_LOCAL_PART_LEN
+                && rcpt.email.domain_part.fqdn.len() <= MAX_FQDN_LEN
+        });
+        rcpts.truncate(MAX_SIMILARITY_RECIPIENTS);
+        let sample = rcpts.as_slice();
+        let combinations = sample.len() * sample.len().saturating_sub(1) / 2;
+        if !is_sorted && rcpt_count >= 5 && combinations != 0 {
             // Look for similar recipients
             let mut hits = 0;
-            let mut combinations = 0;
-            for i in 0..rcpts.len() {
-                for j in i + 1..rcpts.len() {
-                    let a = &rcpts[i].email;
-                    let b = &rcpts[j].email;
+            let mut remaining = combinations;
+            let is_suspicious = |hits: usize| hits as f64 / combinations as f64 > 0.65;
 
-                    if levenshtein_distance(&a.local_part, &b.local_part) < 3
+            'pairs: for (pos, a) in sample.iter().enumerate() {
+                let a = &a.email;
+                for b in sample.iter().skip(pos + 1) {
+                    let b = &b.email;
+
+                    if levenshtein_below(&a.local_part, &b.local_part, 3)
                         || (a.domain_part.fqdn != b.domain_part.fqdn
-                            && levenshtein_distance(&a.domain_part.fqdn, &b.domain_part.fqdn) < 4)
+                            && levenshtein_below(&a.domain_part.fqdn, &b.domain_part.fqdn, 4))
                     {
                         hits += 1;
                     }
-                    combinations += 1;
+                    remaining -= 1;
+
+                    if is_suspicious(hits) || !is_suspicious(hits + remaining) {
+                        break 'pairs;
+                    }
                 }
             }
 
-            if hits as f64 / combinations as f64 > 0.65 {
+            if is_suspicious(hits) {
                 ctx.result.add_tag("SUSPICIOUS_RECIPS");
             }
         }
     }
 }
+
+fn levenshtein_below(left: &str, right: &str, limit: usize) -> bool {
+    if left.is_ascii() && right.is_ascii() {
+        let (left, right) = (left.as_bytes(), right.as_bytes());
+        (left.len() == right.len()
+            && left.iter().zip(right).filter(|(a, b)| a != b).count() < limit)
+            || limit
+                .checked_sub(1)
+                .is_some_and(|edits| is_within_edits(left, right, edits))
+    } else {
+        levenshtein_distance(left, right) < limit
+    }
+}
+
+fn is_within_edits(mut left: &[u8], mut right: &[u8], edits: usize) -> bool {
+    if left.len().abs_diff(right.len()) > edits {
+        return false;
+    }
+    while let ([a, left_rest @ ..], [b, right_rest @ ..]) = (left, right) {
+        if a != b {
+            return edits.checked_sub(1).is_some_and(|edits| {
+                is_within_edits(left_rest, right_rest, edits)
+                    || is_within_edits(left_rest, right, edits)
+                    || is_within_edits(left, right_rest, edits)
+            });
+        }
+        left = left_rest;
+        right = right_rest;
+    }
+    true
+}
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/spam-filter/src/analysis/recipient/tests.rs"]
+mod tests;

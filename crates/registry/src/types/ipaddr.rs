@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -12,6 +12,7 @@ use crate::{
     types::error::PatchError,
 };
 use std::{fmt::Display, net::Ipv4Addr, str::FromStr};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
@@ -60,7 +61,7 @@ impl<'de> serde::Deserialize<'de> for IpAddr {
     where
         D: serde::Deserializer<'de>,
     {
-        IpAddr::from_str(<&str>::deserialize(deserializer)?)
+        IpAddr::from_str(&CowStr::deserialize(deserializer)?.0)
             .map_err(|_| serde::de::Error::custom("invalid IpAddr"))
     }
 }
@@ -92,18 +93,13 @@ impl Pickle for std::net::IpAddr {
     }
 
     fn unpickle(data: &mut PickledStream<'_>) -> Option<Self> {
-        let kind = data.read()?;
-        match kind {
-            4 => {
-                let mut arr = [0u8; 4];
-                arr.copy_from_slice(data.read_bytes(4)?);
-                Some(std::net::IpAddr::V4(Ipv4Addr::from(arr)))
-            }
-            6 => {
-                let mut arr = [0u8; 16];
-                arr.copy_from_slice(data.read_bytes(16)?);
-                Some(std::net::IpAddr::V6(std::net::Ipv6Addr::from(arr)))
-            }
+        match data.read()? {
+            4 => data
+                .read_array::<4>()
+                .map(|octets| std::net::IpAddr::V4(Ipv4Addr::from(octets))),
+            6 => data
+                .read_array::<16>()
+                .map(|octets| std::net::IpAddr::V6(std::net::Ipv6Addr::from(octets))),
             _ => None,
         }
     }

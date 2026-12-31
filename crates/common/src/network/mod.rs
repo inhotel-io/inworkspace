@@ -1,23 +1,33 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use self::limiter::{ConcurrencyLimiter, InFlight};
-use crate::{
-    Server,
-    config::server::ServerProtocol,
-    expr::{functions::ResolveVariable, *},
+use self::{
+    limiter::{ConcurrencyLimiter, InFlight},
+    tls::PeerCertificate,
 };
-use compact_str::ToCompactString;
-use registry::{schema::enums::ExpressionVariable, types::ipmask::IpAddrOrMask};
+use crate::{Server, config::server::ServerProtocol};
+use compact_str::{CompactString, ToCompactString};
+use futures::FutureExt;
+use registry::types::ipmask::IpAddrOrMask;
 use rustls::ServerConfig;
 use std::fmt::Debug;
-use std::{borrow::Cow, net::IpAddr, sync::Arc, time::Instant};
+use std::{
+    borrow::Cow,
+    future::Future,
+    io,
+    net::{IpAddr, Ipv6Addr},
+    pin::pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tinyvec::ArrayVec;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::watch,
+    time::timeout,
 };
 use tokio_rustls::{Accept, TlsAcceptor};
 use trc::{Event, EventType, Key};
@@ -28,8 +38,11 @@ pub mod asn;
 pub mod autoconfig;
 pub mod dkim;
 pub mod dns;
+pub mod forwarded;
 pub mod limiter;
 pub mod listen;
+pub mod masked;
+pub mod memory;
 pub mod mta;
 pub mod security;
 pub mod stream;
@@ -52,6 +65,7 @@ pub struct ServerInstance {
     pub acceptor: TcpAcceptor,
     pub limiter: ConcurrencyLimiter,
     pub proxy_networks: Vec<IpAddrOrMask>,
+    pub tls_timeout: Duration,
     pub shutdown_rx: watch::Receiver<bool>,
     pub span_id_gen: Arc<SnowflakeIdGenerator>,
 }
@@ -94,6 +108,16 @@ pub trait SessionStream: AsyncRead + AsyncWrite + Unpin + 'static + Sync + Send 
     fn tls_version_and_cipher(&self) -> (Cow<'static, str>, Cow<'static, str>);
 }
 
+pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub async fn ready_or_timeout<F: Future>(duration: Duration, future: F) -> Option<F::Output> {
+    let mut future = pin!(future);
+    match future.as_mut().now_or_never() {
+        Some(output) => Some(output),
+        None => timeout(duration, future).await.ok(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionResult {
     Continue,
@@ -118,59 +142,75 @@ pub trait SessionManager: Sync + Send + 'static + Clone {
             let session_id;
 
             if is_tls {
-                match session
-                    .instance
-                    .acceptor
-                    .accept(session.stream, acme_core, &session.instance)
-                    .await
+                let tls_timeout = session.instance.tls_timeout;
+                match timeout(
+                    tls_timeout,
+                    session
+                        .instance
+                        .acceptor
+                        .accept(session.stream, acme_core, &session.instance),
+                )
+                .await
                 {
-                    TcpAcceptorResult::Tls(accept) => match accept.await {
-                        Ok(stream) => {
-                            // Generate sessionId
-                            session.session_id = session.instance.span_id_gen.generate();
-                            session_id = session.session_id;
+                    Ok(TcpAcceptorResult::Tls(accept)) => {
+                        match timeout(tls_timeout.saturating_sub(start_time.elapsed()), accept)
+                            .await
+                            .unwrap_or_else(|_| Err(io::Error::from(io::ErrorKind::TimedOut)))
+                        {
+                            Ok(stream) => {
+                                // Generate sessionId
+                                session.session_id = session.instance.span_id_gen.generate();
+                                session_id = session.session_id;
 
-                            // Send span
-                            Event::with_keys(
-                                span_start,
-                                vec![
-                                    (Key::ListenerId, session.instance.id.clone().into()),
+                                // Send span
+                                let mut keys = Vec::with_capacity(7);
+                                keys.extend([
+                                    (
+                                        Key::ListenerId,
+                                        CompactString::from(session.instance.id.as_str()).into(),
+                                    ),
                                     (Key::LocalPort, session.local_port.into()),
                                     (Key::RemoteIp, session.remote_ip.into()),
                                     (Key::RemotePort, session.remote_port.into()),
                                     (Key::SpanId, session.session_id.into()),
-                                ],
-                            )
-                            .send_with_metrics();
+                                ]);
+                                if let Some(peer) =
+                                    PeerCertificate::from_connection(stream.get_ref().1)
+                                {
+                                    keys.push((Key::Subject, peer.subject.into()));
+                                    keys.push((Key::Fingerprint, peer.fingerprint.into()));
+                                }
+                                Event::with_keys(span_start, keys).send_with_metrics();
 
-                            manager
-                                .handle(SessionData {
-                                    stream,
-                                    local_ip: session.local_ip,
-                                    local_port: session.local_port,
-                                    remote_ip: session.remote_ip,
-                                    remote_port: session.remote_port,
-                                    protocol: session.protocol,
-                                    session_id: session.session_id,
-                                    in_flight: session.in_flight,
-                                    instance: session.instance,
-                                })
-                                .await;
-                        }
-                        Err(err) => {
-                            trc::event!(
-                                Tls(trc::TlsEvent::HandshakeError),
-                                ListenerId = session.instance.id.clone(),
-                                LocalPort = local_port,
-                                RemoteIp = session.remote_ip,
-                                RemotePort = session.remote_port,
-                                Reason = err.to_string(),
-                            );
+                                manager
+                                    .handle(SessionData {
+                                        stream,
+                                        local_ip: session.local_ip,
+                                        local_port: session.local_port,
+                                        remote_ip: session.remote_ip,
+                                        remote_port: session.remote_port,
+                                        protocol: session.protocol,
+                                        session_id: session.session_id,
+                                        in_flight: session.in_flight,
+                                        instance: session.instance,
+                                    })
+                                    .await;
+                            }
+                            Err(err) => {
+                                trc::event!(
+                                    Tls(trc::TlsEvent::HandshakeError),
+                                    ListenerId = session.instance.id.clone(),
+                                    LocalPort = local_port,
+                                    RemoteIp = session.remote_ip,
+                                    RemotePort = session.remote_port,
+                                    Reason = err.to_compact_string(),
+                                );
 
-                            return;
+                                return;
+                            }
                         }
-                    },
-                    TcpAcceptorResult::Plain(stream) => {
+                    }
+                    Ok(TcpAcceptorResult::Plain(stream)) => {
                         // Generate sessionId
                         session.session_id = session.instance.span_id_gen.generate();
                         session_id = session.session_id;
@@ -179,7 +219,10 @@ pub trait SessionManager: Sync + Send + 'static + Clone {
                         Event::with_keys(
                             span_start,
                             vec![
-                                (Key::ListenerId, session.instance.id.clone().into()),
+                                (
+                                    Key::ListenerId,
+                                    CompactString::from(session.instance.id.as_str()).into(),
+                                ),
                                 (Key::LocalPort, session.local_port.into()),
                                 (Key::RemoteIp, session.remote_ip.into()),
                                 (Key::RemotePort, session.remote_port.into()),
@@ -191,7 +234,19 @@ pub trait SessionManager: Sync + Send + 'static + Clone {
                         session.stream = stream;
                         manager.handle(session).await;
                     }
-                    TcpAcceptorResult::Close => return,
+                    Ok(TcpAcceptorResult::Close) => return,
+                    Err(_) => {
+                        trc::event!(
+                            Tls(trc::TlsEvent::HandshakeError),
+                            ListenerId = session.instance.id.clone(),
+                            LocalPort = local_port,
+                            RemoteIp = session.remote_ip,
+                            RemotePort = session.remote_port,
+                            Reason = io::Error::from(io::ErrorKind::TimedOut).to_compact_string(),
+                        );
+
+                        return;
+                    }
                 }
             } else {
                 // Generate sessionId
@@ -202,7 +257,10 @@ pub trait SessionManager: Sync + Send + 'static + Clone {
                 Event::with_keys(
                     span_start,
                     vec![
-                        (Key::ListenerId, session.instance.id.clone().into()),
+                        (
+                            Key::ListenerId,
+                            CompactString::from(session.instance.id.as_str()).into(),
+                        ),
                         (Key::LocalPort, session.local_port.into()),
                         (Key::RemoteIp, session.remote_ip.into()),
                         (Key::RemotePort, session.remote_port.into()),
@@ -234,25 +292,6 @@ pub trait SessionManager: Sync + Send + 'static + Clone {
     fn shutdown(&self) -> impl std::future::Future<Output = ()> + Send;
 }
 
-impl<T: SessionStream> ResolveVariable for SessionData<T> {
-    fn resolve_variable(&self, variable: ExpressionVariable) -> crate::expr::Variable<'_> {
-        match variable {
-            ExpressionVariable::RemoteIp => self.remote_ip.to_compact_string().into(),
-            ExpressionVariable::RemotePort => self.remote_port.into(),
-            ExpressionVariable::LocalIp => self.local_ip.to_compact_string().into(),
-            ExpressionVariable::LocalPort => self.local_port.into(),
-            ExpressionVariable::Listener => self.instance.id.as_str().into(),
-            ExpressionVariable::Protocol => self.protocol.as_str().into(),
-            ExpressionVariable::IsTls => self.stream.is_tls().into(),
-            _ => crate::expr::Variable::default(),
-        }
-    }
-
-    fn resolve_global(&self, _: &str) -> Variable<'_> {
-        Variable::Integer(0)
-    }
-}
-
 impl Debug for TcpAcceptor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -268,11 +307,19 @@ impl Debug for TcpAcceptor {
     }
 }
 
-pub fn ip_to_bytes(ip: &IpAddr) -> Vec<u8> {
-    match ip {
-        IpAddr::V4(ip) => ip.octets().to_vec(),
-        IpAddr::V6(ip) => ip.octets().to_vec(),
+pub const IPV6_PREFIX_MASK: u128 = u128::MAX << 64;
+
+pub fn ipv6_prefix(addr: Ipv6Addr) -> Ipv6Addr {
+    Ipv6Addr::from_bits(addr.to_bits() & IPV6_PREFIX_MASK)
+}
+
+pub fn ip_rate_key(ip: &IpAddr) -> ArrayVec<[u8; 16]> {
+    let mut bytes = ArrayVec::new();
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => bytes.extend_from_slice(&ip.octets()),
+        IpAddr::V6(ip) => bytes.extend_from_slice(&((ip.to_bits() >> 64) as u64).to_be_bytes()),
     }
+    bytes
 }
 
 pub fn ip_to_bytes_prefix(prefix: u8, ip: &IpAddr) -> Vec<u8> {
@@ -291,3 +338,8 @@ pub fn ip_to_bytes_prefix(prefix: u8, ip: &IpAddr) -> Vec<u8> {
         }
     }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/common/src/network/tests.rs"]
+mod tests;

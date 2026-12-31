@@ -1,0 +1,52 @@
+[package]
+name = "exchange"
+version = "1.4.0"
+edition = "2024"
+
+[dependencies]
+exchange-proto = { path = "../exchange-proto" }
+common = { path = "../common", features = ["exchange"] }
+jmap_proto = { path = "../jmap-proto" }
+store = { path = "../store", features = ["exchange"] }
+nlp = { path = "../nlp" }
+email = { path = "../email" }
+sieve-rs = { path = "../sieve" }
+groupware = { path = "../groupware" }
+utils = { path = "../utils" }
+http_proto = { path = "../http-proto" }
+types = { path = "../types" }
+registry = { path = "../registry" }
+trc = { path = "../trc" }
+ahash = { version = "0.8.17" }
+hashify = "0.3"
+hyper = { version = "1.13.1", features = ["server", "http1", "http2"] }
+jiff = "1.1.1"
+rkyv.workspace = true
+smallvec = "2.0"
+mail-builder = { version = "2.1" }
+smtp = { path = "../smtp" }
+smtp-proto = { path = "../smtp-proto" }
+tokio = { version = "1.55", features = ["rt", "sync", "time"] }
+http-body-util = "0.1.5"
+async-stream = "0.3.6"
+bytes = "1"
+flate2 = "1.1"
+mail-parser = { version = "1.1.2", features = ["full_encoding"] }
+futures = "0.3"
+memchr = "2"
+calcard = { path = "../calcard" }
+compact_str = "0.10.0"
+dav-proto = { path = "../dav-proto" }
+sha1 = "0.11"
+serde_json = "1.0"
+zstd = { version = "0.14", default-features = false }
+unicode-normalization = "0.1.26"
+
+[dev-dependencies]
+tokio = { version = "1.55", features = ["full"] }
+
+[features]
+enterprise = ["common/enterprise", "smtp/enterprise", "store/enterprise", "email/enterprise", "groupware/enterprise", "utils/enterprise", "http_proto/enterprise", "trc/enterprise", "registry/enterprise"]
+
+[lints]
+workspace = true

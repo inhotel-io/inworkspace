@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -56,7 +56,7 @@ impl<'de> DeserializeArguments<'de> for GetSearchSnippetRequest {
                 self.account_id = crate::request::deserialize_account_id(map)?;
             },
             b"filter" => {
-                self.filter = map.next_value::<FilterWrapper<EmailFilter>>()?.0;
+                self.filter = map.next_value::<FilterWrapper<EmailFilter>>()?.filter;
             },
             b"emailIds" => {
                 self.email_ids = MaybeResultReference::Value(map.next_value::<Vec<MaybeInvalid<Id>>>()?);

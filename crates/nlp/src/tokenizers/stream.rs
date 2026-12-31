@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -13,9 +13,15 @@ use crate::{
     },
     tokenizers::{chinese::JIEBA, japanese},
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::OnceCell};
 
-pub struct WordStemTokenizer {
+pub struct WordStemTokenizer<'t> {
+    text: &'t str,
+    language: OnceCell<LanguageStemmer>,
+}
+
+struct LanguageStemmer {
+    language: Language,
     stemmer: Stemmer,
     stop_words: Option<StopwordFnc>,
 }
@@ -27,9 +33,8 @@ enum Stemmer {
     None,
 }
 
-impl WordStemTokenizer {
-    pub fn new(text: &str) -> Self {
-        // Detect language
+impl LanguageStemmer {
+    fn detect(text: &str) -> Self {
         let (mut language, score) =
             LanguageDetector::detect_single(text).unwrap_or((Language::English, 1.0));
         if score < MIN_LANGUAGE_SCORE {
@@ -37,6 +42,7 @@ impl WordStemTokenizer {
         }
 
         Self {
+            language,
             stemmer: match language {
                 Language::Mandarin => Stemmer::Mandarin,
                 Language::Japanese => Stemmer::Japanese,
@@ -47,12 +53,35 @@ impl WordStemTokenizer {
             stop_words: STOP_WORDS[language as usize],
         }
     }
+}
+
+impl<'t> WordStemTokenizer<'t> {
+    pub fn new(text: &'t str) -> Self {
+        WordStemTokenizer {
+            text,
+            language: OnceCell::new(),
+        }
+    }
+
+    pub fn language(&self) -> Language {
+        self.stemmer().language
+    }
+
+    pub fn used_language(&self) -> Option<Language> {
+        self.language.get().map(|stemmer| stemmer.language)
+    }
+
+    fn stemmer(&self) -> &LanguageStemmer {
+        self.language
+            .get_or_init(|| LanguageStemmer::detect(self.text))
+    }
 
     pub fn tokenize<'x>(&self, word: &'x str, mut cb: impl FnMut(Cow<'x, str>)) {
-        if self.stop_words.is_some_and(|sw| sw(word)) {
+        let language = self.stemmer();
+        if language.stop_words.is_some_and(|sw| sw(word)) {
             return;
         }
-        match &self.stemmer {
+        match &language.stemmer {
             Stemmer::IndoEuropean(stemmer) => {
                 cb(stemmer.stem(word));
             }
@@ -73,108 +102,7 @@ impl WordStemTokenizer {
     }
 }
 
-#[cfg(test)]
-pub mod tests {
-    use crate::tokenizers::{
-        stream::WordStemTokenizer,
-        types::{TokenType, TypesTokenizer},
-    };
-
-    #[test]
-    fn stream_tokenizer() {
-        let inputs = [
-            (
-                "The quick brown fox jumps over the lazy dog",
-                vec!["quick", "brown", "fox", "jump", "lazi", "dog"],
-            ),
-            (
-                "Jovencillo emponzoñado de whisky: ¡qué figurota exhibe!",
-                vec!["jovencill", "emponzoñ", "whisky", "figurot", "exhib"],
-            ),
-            (
-                "Ma la volpe col suo balzo ha raggiunto il quieto Fido",
-                vec!["volp", "balz", "raggiunt", "quiet", "fid"],
-            ),
-            (
-                "Jaz em prisão bota que vexa dez cegonhas felizes",
-                vec!["jaz", "prisã", "bot", "vex", "dez", "cegonh", "feliz"],
-            ),
-            (
-                "Zwölf Boxkämpfer jagten Victor quer über den großen Sylter Deich",
-                vec![
-                    "zwolf", "boxkampf", "jagt", "victor", "quer", "gross", "sylt", "deich",
-                ],
-            ),
-            (
-                "עטלף אבק נס דרך מזגן שהתפוצץ כי חם",
-                vec!["עטלף", "אבק", "נס", "דרך", "מזגן", "שהתפוצץ", "כי", "חם"],
-            ),
-            (
-                "Съешь ещё этих мягких французских булок, да выпей же чаю",
-                vec![
-                    "съеш",
-                    "ещё",
-                    "эт",
-                    "мягк",
-                    "французск",
-                    "булок",
-                    "вып",
-                    "ча",
-                ],
-            ),
-            (
-                "Чуєш їх, доцю, га? Кумедна ж ти, прощайся без ґольфів!",
-                vec![
-                    "чуєш",
-                    "їх",
-                    "доцю",
-                    "га",
-                    "кумедна",
-                    "ж",
-                    "ти",
-                    "прощайся",
-                    "без",
-                    "ґольфів",
-                ],
-            ),
-            (
-                "Љубазни фењерџија чађавог лица хоће да ми покаже штос",
-                vec![
-                    "љубазни",
-                    "фењерџија",
-                    "чађавог",
-                    "лица",
-                    "хоће",
-                    "да",
-                    "ми",
-                    "покаже",
-                    "штос",
-                ],
-            ),
-            (
-                "Pijamalı hasta yağız şoföre çabucak güvendi",
-                vec!["pijamalı", "hasta", "yağız", "şoför", "çabucak", "güvendi"],
-            ),
-            ("己所不欲,勿施于人。", vec!["己所不欲", "勿施于人"]),
-            (
-                "井の中の蛙大海を知らず",
-                vec!["井", "の", "中", "の", "蛙大", "海", "を", "知ら", "ず"],
-            ),
-            ("시작이 반이다", vec!["시작이", "반이다"]),
-        ];
-
-        for (input, expect) in inputs.iter() {
-            let tokenizer = WordStemTokenizer::new(input);
-            let mut result = Vec::new();
-            for token in TypesTokenizer::new(&input.to_lowercase()) {
-                if let TokenType::Alphabetic(word) = token.word {
-                    tokenizer.tokenize(word, |t| {
-                        result.push(t.into_owned());
-                    });
-                }
-            }
-
-            assert_eq!(&result, expect,);
-        }
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/nlp/src/tokenizers/stream/tests.rs"]
+pub mod tests;

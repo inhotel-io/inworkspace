@@ -1,17 +1,17 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
+use crate::protocol::push_int;
+use compact_str::CompactString;
 
-use crate::utf7::utf7_encode;
-
-use super::{ObjectId, quoted_string};
+use super::{ImapResponse, ObjectId, quoted_mailbox_name};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Arguments {
-    pub tag: String,
-    pub mailbox_name: String,
+    pub tag: CompactString,
+    pub mailbox_name: CompactString,
     pub items: Vec<Status>,
 }
 
@@ -30,8 +30,14 @@ pub enum Status {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub is_utf8: bool,
+    pub item: StatusItem,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusItem {
-    pub mailbox_name: String,
+    pub mailbox_name: CompactString,
     pub items: Vec<(Status, StatusItemType)>,
 }
 
@@ -45,11 +51,7 @@ pub enum StatusItemType {
 impl StatusItem {
     pub fn serialize(&self, buf: &mut Vec<u8>, is_utf8: bool) {
         buf.extend_from_slice(b"* STATUS ");
-        if is_utf8 {
-            quoted_string(buf, &self.mailbox_name);
-        } else {
-            quoted_string(buf, &utf7_encode(&self.mailbox_name));
-        }
+        quoted_mailbox_name(buf, &self.mailbox_name, is_utf8);
         buf.extend_from_slice(b" (");
         for (pos, (status_item, value)) in self.items.iter().enumerate() {
             if pos > 0 {
@@ -71,7 +73,7 @@ impl StatusItem {
 
             match value {
                 StatusItemType::Number(num) => {
-                    buf.extend_from_slice(num.to_string().as_bytes());
+                    push_int(buf, *num);
                 }
                 StatusItemType::String(str) => {
                     buf.push(b'(');
@@ -85,41 +87,26 @@ impl StatusItem {
         }
         buf.extend_from_slice(b")\r\n");
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use crate::protocol::{
-        ObjectId,
-        status::{Status, StatusItem, StatusItemType},
-    };
-    use types::id::Id;
+    pub(crate) fn size_hint(&self) -> usize {
+        const STATUS_FRAMING_LEN: usize = 24;
+        const STATUS_ITEM_LEN: usize = 24;
 
-    #[test]
-    fn serialize_status() {
-        let objectid = ObjectId {
-            mailbox_id: Some(Id::from(1u32)),
-            account_id: Some(Id::from(2u32)),
-            ..Default::default()
-        };
-        let mut kvpairs = Vec::new();
-        objectid.serialize_kvpairs(&mut kvpairs);
-        let kvpairs = String::from_utf8(kvpairs).unwrap();
-
-        let mut buf = Vec::new();
-        StatusItem {
-            mailbox_name: "blurdybloop".into(),
-            items: vec![
-                (Status::Messages, StatusItemType::Number(231)),
-                (Status::UidNext, StatusItemType::Number(44292)),
-                (Status::ObjectId, StatusItemType::ObjectId(objectid.clone())),
-            ],
-        }
-        .serialize(&mut buf, true);
-
-        assert_eq!(
-            String::from_utf8(buf).unwrap(),
-            format!("* STATUS \"blurdybloop\" (MESSAGES 231 UIDNEXT 44292 OBJECTID {kvpairs})\r\n")
-        );
+        STATUS_FRAMING_LEN + self.mailbox_name.len() * 2 + self.items.len() * STATUS_ITEM_LEN
     }
 }
+
+impl ImapResponse for Response {
+    fn serialize_into(&self, buf: &mut Vec<u8>) {
+        self.item.serialize(buf, self.is_utf8);
+    }
+
+    fn size_hint(&self) -> usize {
+        self.item.size_hint()
+    }
+}
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/imap-proto/src/protocol/status/tests.rs"]
+mod tests;

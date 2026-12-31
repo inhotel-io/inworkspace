@@ -1,6 +1,6 @@
 [package]
 name = "jmap_proto"
-version = "0.16.16"
+version = "1.4.0"
 edition = "2024"
 
 [dependencies]
@@ -8,15 +8,24 @@ utils = { path = "../utils" }
 types = { path = "../types" }
 trc = { path = "../trc" }
 registry = { path = "../registry" }
-jmap-tools = { version = "0.1" }
-calcard = { version = "0.3" }
-mail-parser = { version = "0.11", features = ["full_encoding", "rkyv"] } 
+jmap-tools = { path = "../jmap-tools" }
+calcard = { path = "../calcard" }
+mail-parser = { version = "1.1.2", features = ["full_encoding"] } 
 serde = { version = "1.0", features = ["derive"]}
-ahash = { version = "0.8.12", features = ["serde"] }
+ahash = { version = "0.8.17", features = ["serde"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
-hashify = "0.2"
-rkyv = { version = "0.8.17", features = ["little_endian"] }
+simdutf8 = "0.1.5"
+sonic-rs = "0.5.12"
+hashify = "0.3"
+memchr = "2.8.4"
+rkyv.workspace = true
 compact_str = { version = "0.10.0", features = ["rkyv", "serde"] }
+encodify = "1.0"
 
 [dev-dependencies]
-tokio = { version = "1.53", features = ["full"] }
+
+[lints]
+workspace = true
+
+[features]
+enterprise = ["utils/enterprise", "trc/enterprise", "registry/enterprise"]

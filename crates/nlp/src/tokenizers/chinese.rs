@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -8,7 +8,7 @@ use std::{borrow::Cow, sync::LazyLock, vec::IntoIter};
 
 use jieba_rs::Jieba;
 
-use super::{InnerToken, Token};
+use super::{InnerToken, SourceOffsets, Token};
 
 pub(crate) static JIEBA: LazyLock<Jieba> = LazyLock::new(Jieba::new);
 
@@ -17,9 +17,9 @@ where
     T: Iterator<Item = Token<I>>,
     I: InnerToken<'x>,
 {
+    text: &'x str,
     tokenizer: T,
     tokens: IntoIter<Token<I>>,
-    phantom: std::marker::PhantomData<&'x str>,
 }
 
 impl<'x, T, I> ChineseTokenizer<'x, T, I>
@@ -27,11 +27,11 @@ where
     T: Iterator<Item = Token<I>>,
     I: InnerToken<'x>,
 {
-    pub fn new(tokenizer: T) -> Self {
+    pub fn new(text: &'x str, tokenizer: T) -> Self {
         ChineseTokenizer {
+            text,
             tokenizer,
             tokens: Vec::new().into_iter(),
-            phantom: std::marker::PhantomData,
         }
     }
 }
@@ -69,7 +69,7 @@ where
                                 .into_iter();
                         }
                         Cow::Owned(word) => {
-                            self.tokens = JIEBA
+                            let mut tokens = JIEBA
                                 .cut(&word, false)
                                 .into_iter()
                                 .map(|cut| {
@@ -81,8 +81,17 @@ where
                                         to: token_to,
                                     }
                                 })
-                                .collect::<Vec<_>>()
-                                .into_iter();
+                                .collect::<Vec<_>>();
+                            if let Some(mut offsets) =
+                                SourceOffsets::new(self.text, token.from..token.to, &word)
+                            {
+                                for token in &mut tokens {
+                                    let source = offsets.advance(token.to - token.from);
+                                    token.from = source.start;
+                                    token.to = source.end;
+                                }
+                            }
+                            self.tokens = tokens.into_iter();
                         }
                     }
                 } else {
@@ -93,110 +102,7 @@ where
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::tokenizers::{Token, chinese::ChineseTokenizer, word::WordTokenizer};
-
-    #[test]
-    fn chinese_tokenizer() {
-        assert_eq!(
-            ChineseTokenizer::new(WordTokenizer::new(
-                "孫子曰：兵者，國之大事，死生之地，存亡之道，不可不察也。",
-                40
-            ),)
-            .collect::<Vec<_>>(),
-            vec![
-                Token {
-                    word: "孫".into(),
-                    from: 0,
-                    to: 3
-                },
-                Token {
-                    word: "子".into(),
-                    from: 3,
-                    to: 6
-                },
-                Token {
-                    word: "曰".into(),
-                    from: 6,
-                    to: 9
-                },
-                Token {
-                    word: "兵".into(),
-                    from: 12,
-                    to: 15
-                },
-                Token {
-                    word: "者".into(),
-                    from: 15,
-                    to: 18
-                },
-                Token {
-                    word: "國".into(),
-                    from: 21,
-                    to: 24
-                },
-                Token {
-                    word: "之".into(),
-                    from: 24,
-                    to: 27
-                },
-                Token {
-                    word: "大事".into(),
-                    from: 27,
-                    to: 33
-                },
-                Token {
-                    word: "死".into(),
-                    from: 36,
-                    to: 39
-                },
-                Token {
-                    word: "生".into(),
-                    from: 39,
-                    to: 42
-                },
-                Token {
-                    word: "之".into(),
-                    from: 42,
-                    to: 45
-                },
-                Token {
-                    word: "地".into(),
-                    from: 45,
-                    to: 48
-                },
-                Token {
-                    word: "存亡".into(),
-                    from: 51,
-                    to: 57
-                },
-                Token {
-                    word: "之".into(),
-                    from: 57,
-                    to: 60
-                },
-                Token {
-                    word: "道".into(),
-                    from: 60,
-                    to: 63
-                },
-                Token {
-                    word: "不可不".into(),
-                    from: 66,
-                    to: 75
-                },
-                Token {
-                    word: "察".into(),
-                    from: 75,
-                    to: 78
-                },
-                Token {
-                    word: "也".into(),
-                    from: 78,
-                    to: 81
-                }
-            ]
-        );
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/nlp/src/tokenizers/chinese/tests.rs"]
+mod tests;

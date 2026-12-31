@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -8,9 +8,12 @@ use super::{ManageSieveSessionManager, Session, State};
 use crate::SERVER_GREETING;
 use common::{
     BuildServer,
-    network::{SessionData, SessionManager, SessionResult, SessionStream},
+    network::{
+        CLOSE_TIMEOUT, SessionData, SessionManager, SessionResult, SessionStream, ready_or_timeout,
+    },
 };
-use imap_proto::receiver::{self, Receiver};
+use imap_proto::receiver::{self, MAX_UNAUTHENTICATED_REQUEST_SIZE, Receiver};
+use tokio::io::AsyncWriteExt;
 use tokio_rustls::server::TlsStream;
 
 impl SessionManager for ManageSieveSessionManager {
@@ -23,11 +26,14 @@ impl SessionManager for ManageSieveSessionManager {
             // Create session
             let server = self.inner.build_server();
             let mut session = Session {
-                receiver: Receiver::with_max_request_size(server.core.imap.max_request_size)
+                receiver: Receiver::with_max_request_size(MAX_UNAUTHENTICATED_REQUEST_SIZE)
                     .with_start_state(receiver::State::Command { is_uid: false }),
                 server,
                 instance: session.instance,
-                state: State::NotAuthenticated { auth_failures: 0 },
+                state: State::NotAuthenticated {
+                    auth_failures: 0,
+                    sasl_failure: None,
+                },
                 session_id: session.session_id,
                 stream: session.stream,
                 in_flight: session.in_flight,
@@ -40,12 +46,16 @@ impl SessionManager for ManageSieveSessionManager {
                 .is_ok()
                 && session.handle_conn().await
                 && session.instance.acceptor.is_tls()
-                && let Ok(mut session) = session.into_tls().await
             {
-                let _ = session
-                    .write(&session.handle_capability(SERVER_GREETING).await.unwrap())
-                    .await;
-                session.handle_conn().await;
+                if let Ok(mut session) = session.into_tls().await {
+                    let _ = session
+                        .write(&session.handle_capability(SERVER_GREETING).await.unwrap())
+                        .await;
+                    session.handle_conn().await;
+                    ready_or_timeout(CLOSE_TIMEOUT, session.stream.shutdown()).await;
+                }
+            } else {
+                ready_or_timeout(CLOSE_TIMEOUT, session.stream.shutdown()).await;
             }
         }
     }
@@ -64,11 +74,7 @@ impl<T: SessionStream> Session<T> {
         loop {
             tokio::select! {
                 result = tokio::time::timeout(
-                    if !matches!(self.state, State::NotAuthenticated {..}) {
-                        self.server.core.imap.timeout_auth
-                    } else {
-                        self.server.core.imap.timeout_unauth
-                    },
+                    self.timeout(),
                     self.read(&mut buf)) => {
                         match result {
                             Ok(Ok(bytes_read)) => {
@@ -130,7 +136,11 @@ impl<T: SessionStream> Session<T> {
         false
     }
 
-    pub async fn into_tls(self) -> Result<Session<TlsStream<T>>, ()> {
+    pub async fn into_tls(mut self) -> Result<Session<TlsStream<T>>, ()> {
+        self.state.take_sasl_failure();
+        let receiver = Receiver::with_max_request_size(self.receiver.max_request_size)
+            .with_start_state(receiver::State::Command { is_uid: false });
+
         Ok(Session {
             stream: self
                 .instance
@@ -141,7 +151,7 @@ impl<T: SessionStream> Session<T> {
             in_flight: self.in_flight,
             session_id: self.session_id,
             server: self.server,
-            receiver: self.receiver,
+            receiver,
             remote_addr: self.remote_addr,
         })
     }

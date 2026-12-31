@@ -1,10 +1,11 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use common::config::smtp::session::Milter;
+use compact_str::ToCompactString;
 use rustls_pki_types::ServerName;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -28,6 +29,7 @@ impl MilterClient<TcpStream> {
             for addr in &config.addrs {
                 match TcpStream::connect(addr).await {
                     Ok(stream) => {
+                        let _ = stream.set_nodelay(true);
                         return Ok(MilterClient {
                             stream,
                             timeout_cmd: config.timeout_command,
@@ -139,7 +141,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> MilterClient<T> {
             }
         }
 
-        Ok(Action::Accept)
+        Ok(Action::Continue)
     }
 
     pub async fn helo(
@@ -160,7 +162,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> MilterClient<T> {
                 return self.read().await?.into_action();
             }
         }
-        Ok(Action::Accept)
+        Ok(Action::Continue)
     }
 
     pub async fn mail_from<A, V>(
@@ -187,7 +189,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> MilterClient<T> {
                 return self.read().await?.into_action();
             }
         }
-        Ok(Action::Accept)
+        Ok(Action::Continue)
     }
 
     pub async fn rcpt_to<A, V>(
@@ -214,38 +216,39 @@ impl<T: AsyncRead + AsyncWrite + Unpin> MilterClient<T> {
                 return self.read().await?.into_action();
             }
         }
-        Ok(Action::Accept)
+        Ok(Action::Continue)
     }
 
     pub async fn headers<I, H, V>(&mut self, headers: I) -> super::Result<Action>
     where
         I: Iterator<Item = (H, V)>,
-        H: AsRef<str>,
-        V: AsRef<str>,
+        H: AsRef<[u8]>,
+        V: AsRef<[u8]>,
     {
         if !self.has_option(SMFIP_NOHDRS) {
             for (name, value) in headers {
                 self.write(Command::Header {
-                    name: name.as_ref().trim().as_bytes(),
-                    value: value.as_ref().trim().as_bytes(),
+                    name: name.as_ref().trim_ascii(),
+                    value: value.as_ref().trim_ascii(),
                 })
                 .await?;
                 if !self.has_option(SMFIP_NR_HDR) {
                     match self.read().await? {
-                        Response::Action(Action::Accept | Action::Continue) => (),
+                        Response::Action(Action::Continue) => (),
                         Response::Action(action) => return Ok(action),
                         response => return Err(Error::Unexpected(response)),
                     }
                 }
             }
+        }
 
-            // Write EndOfHeaders
+        if !self.has_option(SMFIP_NOEOH) {
             self.write(Command::EndOfHeader).await?;
             if !self.has_option(SMFIP_NR_EOH) {
                 return self.read().await?.into_action();
             }
         }
-        Ok(Action::Accept)
+        Ok(Action::Continue)
     }
 
     pub async fn data(&mut self) -> super::Result<Action> {
@@ -255,48 +258,42 @@ impl<T: AsyncRead + AsyncWrite + Unpin> MilterClient<T> {
                 return self.read().await?.into_action();
             }
         }
-        Ok(Action::Accept)
+        Ok(Action::Continue)
     }
 
     pub async fn body(&mut self, body: &[u8]) -> super::Result<(Action, Vec<Modification>)> {
         if !self.has_option(SMFIP_NOBODY) {
-            // Write body chunks
             for value in body.chunks(MILTER_CHUNK_SIZE) {
                 self.write(Command::Body { value }).await?;
                 if !self.has_option(SMFIP_NR_BODY) {
                     match self.read().await? {
-                        Response::Action(Action::Accept | Action::Continue)
-                        | Response::Progress => (),
+                        Response::Action(Action::Continue) | Response::Progress => (),
                         Response::Skip => break,
-                        Response::Action(reject) => {
-                            return Ok((reject, Vec::new()));
+                        Response::Action(action) => {
+                            return Ok((action, Vec::new()));
                         }
                         response => return Err(Error::Unexpected(response)),
                     }
                 }
             }
+        }
 
-            // Write EndOfBody
-            self.write(Command::EndOfBody).await?;
+        self.write(Command::EndOfBody).await?;
 
-            // Collect responses
-            let mut modifications = Vec::new();
-            loop {
-                match self.read().await? {
-                    Response::Action(action) => {
-                        return Ok((action, modifications));
-                    }
-                    Response::Modification(modification) => {
-                        modifications.push(modification);
-                    }
-                    Response::Progress => (),
-                    unexpected => {
-                        return Err(Error::Unexpected(unexpected));
-                    }
+        let mut modifications = Vec::new();
+        loop {
+            match self.read().await? {
+                Response::Action(action) => {
+                    return Ok((action, modifications));
+                }
+                Response::Modification(modification) => {
+                    modifications.push(modification);
+                }
+                Response::Progress => (),
+                unexpected => {
+                    return Err(Error::Unexpected(unexpected));
                 }
             }
-        } else {
-            Ok((Action::Accept, vec![]))
         }
     }
 
@@ -312,8 +309,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> MilterClient<T> {
         trc::event!(
             Milter(MilterEvent::Write),
             SpanId = self.session_id,
-            Id = self.id.to_string(),
-            Contents = action.to_string(),
+            Name = self.id.to_compact_string(),
+            Contents = action.to_compact_string(),
         );
 
         tokio::time::timeout(self.timeout_cmd, async {
@@ -332,8 +329,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> MilterClient<T> {
                         trc::event!(
                             Milter(MilterEvent::Read),
                             SpanId = self.session_id,
-                            Id = self.id.to_string(),
-                            Contents = response.to_string(),
+                            Name = self.id.to_compact_string(),
+                            Contents = response.to_compact_string(),
                         );
 
                         return Ok(response);

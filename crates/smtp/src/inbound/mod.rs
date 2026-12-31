@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -24,6 +24,54 @@ pub mod vrfy;
 pub struct FilterResponse {
     pub message: Cow<'static, str>,
     pub disconnect: bool,
+}
+
+pub(crate) const NO_REPLY: &str = "451 4.3.0 A filter closed the connection.";
+
+#[derive(Debug)]
+pub struct DataResponse {
+    pub reply: Cow<'static, [u8]>,
+    pub disconnect: bool,
+}
+
+impl DataResponse {
+    pub fn reason(&self) -> Cow<'_, str> {
+        if self.reply.is_empty() {
+            Cow::Borrowed(NO_REPLY)
+        } else {
+            String::from_utf8_lossy(self.reply.trim_ascii())
+        }
+    }
+}
+
+impl From<&'static [u8]> for DataResponse {
+    fn from(reply: &'static [u8]) -> Self {
+        Self {
+            reply: Cow::Borrowed(reply),
+            disconnect: false,
+        }
+    }
+}
+
+impl From<Vec<u8>> for DataResponse {
+    fn from(reply: Vec<u8>) -> Self {
+        Self {
+            reply: Cow::Owned(reply),
+            disconnect: false,
+        }
+    }
+}
+
+impl From<FilterResponse> for DataResponse {
+    fn from(response: FilterResponse) -> Self {
+        Self {
+            reply: match response.message {
+                Cow::Borrowed(message) => Cow::Borrowed(message.as_bytes()),
+                Cow::Owned(message) => Cow::Owned(message.into_bytes()),
+            },
+            disconnect: response.disconnect,
+        }
+    }
 }
 
 pub trait AuthResult {
@@ -134,10 +182,7 @@ impl FilterResponse {
         }
     }
 
-    pub fn into_bytes(self) -> Cow<'static, [u8]> {
-        match self.message {
-            Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()),
-            Cow::Owned(s) => Cow::Owned(s.into_bytes()),
-        }
+    pub fn is_accepted(&self) -> bool {
+        self.message.starts_with('2')
     }
 }

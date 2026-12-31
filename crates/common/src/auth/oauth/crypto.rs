@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -10,6 +10,7 @@ use aes_gcm_siv::{
 };
 use store::blake3;
 
+#[derive(Clone)]
 pub struct SymmetricEncrypt {
     aes: Aes256GcmSiv,
 }
@@ -20,9 +21,7 @@ impl SymmetricEncrypt {
 
     pub fn new(key: &[u8], context: &str) -> Self {
         SymmetricEncrypt {
-            aes: Aes256GcmSiv::new(Key::<Aes256GcmSiv>::from_slice(&blake3::derive_key(
-                context, key,
-            ))),
+            aes: Aes256GcmSiv::new(&Key::<Aes256GcmSiv>::from(blake3::derive_key(context, key))),
         }
     }
 
@@ -33,7 +32,10 @@ impl SymmetricEncrypt {
         aad: &[u8],
     ) -> Result<Vec<u8>, String> {
         self.aes
-            .encrypt(Nonce::from_slice(nonce), Payload { msg: bytes, aad })
+            .encrypt(
+                <&Nonce>::try_from(nonce).map_err(|e| e.to_string())?,
+                Payload { msg: bytes, aad },
+            )
             .map_err(|e| e.to_string())
     }
 
@@ -44,7 +46,10 @@ impl SymmetricEncrypt {
         aad: &[u8],
     ) -> Result<Vec<u8>, String> {
         self.aes
-            .decrypt(Nonce::from_slice(nonce), Payload { msg: bytes, aad })
+            .decrypt(
+                <&Nonce>::try_from(nonce).map_err(|e| e.to_string())?,
+                Payload { msg: bytes, aad },
+            )
             .map_err(|e| e.to_string())
     }
 }

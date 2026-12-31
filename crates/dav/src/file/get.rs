@@ -1,128 +1,158 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
     DavError, DavMethod,
-    common::{
-        ETag,
-        lock::{LockRequestHandler, ResourceState},
-        uri::DavUriResource,
-    },
-    file::DavFileResource,
+    common::{precondition::ResourceState, representation::Representation},
+    file::{DavFileResource, FileETag},
+    request::DavRequest,
 };
-use common::{Server, auth::AccessToken, sharing::EffectiveAcl};
-use dav_proto::{RequestHeaders, schema::property::Rfc1123DateTime};
-use groupware::{cache::GroupwareCache, file::FileNode};
+use common::storage::{blob::FetchedBlob, dav::FILE_DEFAULT_MEDIA_TYPE};
+use dav_proto::schema::property::Rfc1123DateTime;
+use groupware::file::{ArchivedFileNode, ArchivedFileProperties, FileNode};
 use http_proto::HttpResponse;
 use hyper::StatusCode;
-use store::{
-    ValueKey,
-    write::{AlignedBytes, Archive},
-};
+use std::ops::Range;
+use store::write::now;
 use trc::AddContext;
-use types::{
-    acl::Acl,
-    collection::{Collection, SyncCollection},
-};
+use types::{acl::Acl, blob_hash::BlobHash, collection::SyncCollection};
 
-pub(crate) trait FileGetRequestHandler: Sync + Send {
-    fn handle_file_get_request(
+impl DavRequest<'_> {
+    pub(crate) async fn handle_file_get_request(
         &self,
-        access_token: &AccessToken,
-        headers: &RequestHeaders<'_>,
-        is_head: bool,
-    ) -> impl Future<Output = crate::Result<HttpResponse>> + Send;
-}
-
-impl FileGetRequestHandler for Server {
-    async fn handle_file_get_request(
-        &self,
-        access_token: &AccessToken,
-        headers: &RequestHeaders<'_>,
         is_head: bool,
     ) -> crate::Result<HttpResponse> {
-        // Validate URI
-        let resource_ = self
-            .validate_uri(access_token, headers.uri)
-            .await?
-            .into_owned_uri()?;
+        let resource_ = self.request_uri().await?;
         let account_id = resource_.account_id;
         let files = self
-            .fetch_dav_resources(
-                access_token.account_id(),
-                account_id,
-                SyncCollection::FileNode,
-            )
-            .await
-            .caused_by(trc::location!())?;
+            .groupware_resources(account_id, SyncCollection::FileNode)
+            .await?;
+        let path = resource_
+            .resource
+            .ok_or(DavError::Code(StatusCode::NOT_FOUND))?;
+        if !self.access_token.is_member(account_id) {
+            files.hide_undiscoverable_for(
+                self.access_token,
+                path,
+                StatusCode::NOT_FOUND,
+                StatusCode::NOT_FOUND,
+            )?;
+        }
         let resource = files.map_resource(&resource_)?;
 
-        // Fetch node
-        let node_ = self
-            .store()
-            .get_value::<Archive<AlignedBytes>>(ValueKey::archive(
-                account_id,
-                Collection::FileNode,
-                resource.resource,
-            ))
+        let node_ = FileNode::read(self.server, account_id, resource.resource)
             .await
             .caused_by(trc::location!())?
             .ok_or(DavError::Code(StatusCode::NOT_FOUND))?;
         let node = node_.unarchive::<FileNode>().caused_by(trc::location!())?;
 
-        // Validate ACL
-        if !access_token.is_member(account_id)
-            && !node.acls.effective_acl(access_token).contains(Acl::Read)
+        if !self.access_token.is_member(account_id)
+            && !files
+                .file_acl(self.access_token, resource.resource)
+                .contains(Acl::Read)
         {
             return Err(DavError::Code(StatusCode::FORBIDDEN));
         }
 
-        let (hash, size, content_type) = if let Some(file) = node.file.as_ref() {
-            (
-                file.blob_hash.0.as_ref(),
-                u32::from(file.size) as usize,
-                file.media_type.as_ref().map(|s| s.as_str()),
-            )
-        } else {
-            return Err(DavError::Code(StatusCode::METHOD_NOT_ALLOWED));
-        };
+        let file = node
+            .file()
+            .ok_or(DavError::Code(StatusCode::METHOD_NOT_ALLOWED))?;
+        let size = u32::from(file.size) as usize;
 
-        // Validate headers
-        let etag = node_.etag();
+        let etag = node.file_etag();
         self.validate_headers(
-            access_token,
-            headers,
-            vec![ResourceState {
-                account_id,
-                collection: resource.collection,
-                document_id: resource.resource.into(),
-                etag: etag.clone().into(),
-                path: resource_.resource.unwrap(),
-                ..Default::default()
-            }],
-            Default::default(),
             DavMethod::GET,
+            &mut [ResourceState::existing(
+                account_id,
+                resource.collection,
+                resource.resource,
+                path,
+            )
+            .with_etag(&etag)],
         )
         .await?;
 
-        let response = HttpResponse::new(StatusCode::OK)
-            .with_content_type(content_type.unwrap_or("application/octet-stream"))
-            .with_etag(etag)
-            .with_last_modified(Rfc1123DateTime::new(i64::from(node.modified)).to_string());
-
-        if !is_head {
-            Ok(response.with_binary_body(
-                self.blob_store()
-                    .get_blob(hash, 0..usize::MAX)
-                    .await
-                    .caused_by(trc::location!())?
-                    .ok_or(DavError::Code(StatusCode::NOT_FOUND))?,
-            ))
+        let byte_range = if !is_head && size > 0 {
+            self.headers
+                .range
+                .filter(|_| {
+                    let modified = i64::from(node.modified);
+                    let last_modified = ((modified as u64) < now())
+                        .then(|| Rfc1123DateTime::new(modified).to_string());
+                    self.headers.eval_if_range(&etag, last_modified.as_deref())
+                })
+                .map(|range| range.resolve(size as u64))
         } else {
-            Ok(response.with_content_length(size))
+            None
+        };
+        let byte_range = match byte_range {
+            Some(Some(range)) => Some(range.start as usize..range.end as usize),
+            Some(None) => {
+                return Ok(HttpResponse::new(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .with_accept_ranges()
+                    .with_etag(etag)
+                    .with_content_range(format!("bytes */{size}")));
+            }
+            None => None,
+        };
+
+        let response = node
+            .representation(StatusCode::OK, etag)
+            .with_accept_ranges();
+
+        if is_head {
+            return Ok(response.with_content_length(size));
         }
+
+        let contents = self
+            .file_contents(file, byte_range.clone().unwrap_or(0..usize::MAX))
+            .await?
+            .ok_or(DavError::Code(StatusCode::NOT_FOUND))?;
+
+        Ok(match byte_range {
+            Some(byte_range) if !contents.is_empty() => response
+                .with_status_code(StatusCode::PARTIAL_CONTENT)
+                .with_content_range(format!(
+                    "bytes {}-{}/{}",
+                    byte_range.start,
+                    byte_range.start + contents.len() - 1,
+                    size
+                )),
+            Some(_) => return Err(DavError::Code(StatusCode::NOT_FOUND)),
+            None => response,
+        }
+        .with_binary_body(contents))
+    }
+
+    pub(super) async fn file_contents(
+        &self,
+        file: &ArchivedFileProperties,
+        range: Range<usize>,
+    ) -> trc::Result<Option<FetchedBlob>> {
+        self.server
+            .fetch_blob(
+                &BlobHash::from(&file.blob_hash),
+                range,
+                Some(u64::from(file.size.to_native())),
+            )
+            .await
+            .caused_by(trc::location!())
+    }
+}
+
+impl Representation for ArchivedFileNode {
+    fn representation(&self, status: StatusCode, etag: String) -> HttpResponse {
+        HttpResponse::new(status)
+            .with_content_type(
+                self.file()
+                    .and_then(|file| file.media_type.as_deref())
+                    .unwrap_or(FILE_DEFAULT_MEDIA_TYPE),
+            )
+            .with_etag(etag)
+            .with_last_modified(Rfc1123DateTime::new(i64::from(self.modified)).to_string())
+            .with_sandbox_policy()
     }
 }

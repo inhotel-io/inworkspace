@@ -1,16 +1,23 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
-    object::{AnyId, DeserializeArguments, JmapObject, JmapObjectId, MaybeReference, parse_ref},
-    request::reference::MaybeIdReference,
+    object::{
+        AnyId, JmapObject, JmapObjectId,
+        metadata::{MetadataFilter, MetadataProperty, MetadataRoot},
+        parse_ref,
+        pointer::PointerProperty,
+    },
+    request::{deserialize::DeserializeArguments, reference::MaybeIdReference},
 };
-use jmap_tools::{Element, Key, Property};
+use jmap_tools::{Element, JsonPointer, Key, PointerDepth, Property};
+use serde::{Serialize, Serializer};
 use std::{borrow::Cow, str::FromStr};
-use types::{blob::BlobId, id::Id};
+use types::{blob::BlobId, id::Id, text::Text};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Default)]
 pub struct Sieve;
@@ -21,29 +28,55 @@ pub enum SieveProperty {
     Name,
     BlobId,
     IsActive,
+    Metadata,
+    PrivateMetadata,
+    Pointer(JsonPointer<SieveProperty>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SieveValue {
     Id(Id),
-    BlobId(BlobId),
+    BlobId(Box<BlobId>),
     IdReference(String),
 }
 
+const _: () = assert!(size_of::<SieveValue>() <= 24);
+
+property_names!(SieveProperty {
+    "id" => Id,
+    "name" => Name,
+    "blobId" => BlobId,
+    "isActive" => IsActive,
+    "metadata" => Metadata,
+    "privateMetadata" => PrivateMetadata,
+    dynamic {
+        Pointer(pointer) => Text::Display(pointer),
+    }
+});
+
 impl Property for SieveProperty {
-    fn try_parse(_: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        SieveProperty::parse(value)
+    fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
+        Self::try_parse_nested(key, value, PointerDepth::default())
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            SieveProperty::BlobId => "blobId",
-            SieveProperty::Id => "id",
-            SieveProperty::Name => "name",
-            SieveProperty::IsActive => "isActive",
+    fn try_parse_nested(
+        key: Option<&Key<'_, Self>>,
+        value: &str,
+        depth: PointerDepth,
+    ) -> Option<Self> {
+        match key {
+            Some(_) => SieveProperty::parse_name(value)
+                .filter(|property| property.as_metadata_root().is_none()),
+            None => SieveProperty::parse_name(value)
+                .or_else(|| SieveProperty::parse_pointer(value, depth)),
         }
-        .into()
     }
+
+    fn is_opaque(&self) -> bool {
+        self.metadata_root().is_some()
+    }
+
+    property_text!();
 }
 
 impl Element for SieveValue {
@@ -52,16 +85,12 @@ impl Element for SieveValue {
     fn try_parse<P>(key: &Key<'_, Self::Property>, value: &str) -> Option<Self> {
         if let Key::Property(prop) = key {
             match prop {
-                SieveProperty::Id => match parse_ref(value) {
-                    MaybeReference::Value(v) => Some(SieveValue::Id(v)),
-                    MaybeReference::Reference(v) => Some(SieveValue::IdReference(v)),
-                    MaybeReference::ParseError => None,
-                },
-                SieveProperty::BlobId => match parse_ref(value) {
-                    MaybeReference::Value(v) => Some(SieveValue::BlobId(v)),
-                    MaybeReference::Reference(v) => Some(SieveValue::IdReference(v)),
-                    MaybeReference::ParseError => None,
-                },
+                SieveProperty::Id => parse_ref(value, SieveValue::Id, SieveValue::IdReference),
+                SieveProperty::BlobId => parse_ref(
+                    value,
+                    |id| SieveValue::BlobId(Box::new(id)),
+                    SieveValue::IdReference,
+                ),
                 _ => None,
             }
         } else {
@@ -69,25 +98,20 @@ impl Element for SieveValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
+    value_text!();
+}
+
+impl SieveValue {
+    pub fn text(&self) -> Text<'_> {
         match self {
-            SieveValue::Id(id) => id.to_string().into(),
-            SieveValue::BlobId(blob_id) => blob_id.to_string().into(),
-            SieveValue::IdReference(r) => format!("#{r}").into(),
+            SieveValue::Id(id) => Text::Id(*id),
+            SieveValue::BlobId(blob_id) => Text::Display(blob_id),
+            SieveValue::IdReference(r) => Text::Reference(r),
         }
     }
 }
 
-impl SieveProperty {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"id" => SieveProperty::Id,
-            b"name" => SieveProperty::Name,
-            b"blobId" => SieveProperty::BlobId,
-            b"isActive" => SieveProperty::IsActive,
-        )
-    }
-}
+metadata_property!(SieveProperty);
 
 #[derive(Debug, Clone, Default)]
 pub struct SieveSetArguments {
@@ -120,7 +144,9 @@ impl FromStr for SieveProperty {
     type Err = ();
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        SieveProperty::parse(s).ok_or(())
+        SieveProperty::parse_name(s)
+            .or_else(|| SieveProperty::from_metadata_selector(s))
+            .ok_or(())
     }
 }
 
@@ -146,12 +172,17 @@ impl JmapObject for Sieve {
     type ParseArguments = ();
 
     const ID_PROPERTY: Self::Property = SieveProperty::Id;
+
+    fn success_reference(arguments: &mut SieveSetArguments) -> Option<&mut MaybeIdReference<Id>> {
+        arguments.on_success_activate_script.as_mut()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SieveFilter {
     Name(String),
     IsActive(bool),
+    Metadata(MetadataFilter),
     _T(String),
 }
 
@@ -175,8 +206,13 @@ impl<'de> DeserializeArguments<'de> for SieveFilter {
                 *self = SieveFilter::IsActive(map.next_value()?);
             },
             _ => {
-                *self = SieveFilter::_T(key.to_string());
-                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                *self = match MetadataFilter::try_deserialize(key, map)? {
+                    Some(filter) => SieveFilter::Metadata(filter),
+                    None => {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        SieveFilter::_T(key.to_string())
+                    }
+                };
             }
         );
 
@@ -190,7 +226,7 @@ impl<'de> DeserializeArguments<'de> for SieveComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
             hashify::fnc_map!(value.as_bytes(),
                 b"name" => {
                     *self = SieveComparator::Name;
@@ -199,7 +235,7 @@ impl<'de> DeserializeArguments<'de> for SieveComparator {
                     *self = SieveComparator::IsActive;
                 },
                 _ => {
-                    *self = SieveComparator::_T(key.to_string());
+                    *self = SieveComparator::_T(value.into_owned());
                 }
             );
         } else {
@@ -228,57 +264,6 @@ impl From<Id> for SieveValue {
     }
 }
 
-impl JmapObjectId for SieveValue {
-    fn as_id(&self) -> Option<Id> {
-        match self {
-            SieveValue::Id(id) => Some(*id),
-            _ => None,
-        }
-    }
+jmap_object_ids!(SieveValue { id Id blob BlobId reference IdReference });
 
-    fn as_any_id(&self) -> Option<AnyId> {
-        match self {
-            SieveValue::Id(id) => Some(AnyId::Id(*id)),
-            SieveValue::BlobId(id) => Some(AnyId::BlobId(id.clone())),
-            SieveValue::IdReference(_) => None,
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        if let SieveValue::IdReference(r) = self {
-            Some(r)
-        } else {
-            None
-        }
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        match new_id {
-            AnyId::Id(id) => {
-                *self = SieveValue::Id(id);
-            }
-            AnyId::BlobId(id) => {
-                *self = SieveValue::BlobId(id);
-            }
-        }
-        true
-    }
-}
-
-impl JmapObjectId for SieveProperty {
-    fn as_id(&self) -> Option<Id> {
-        None
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        None
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: AnyId) -> bool {
-        false
-    }
-}
+impl JmapObjectId for SieveProperty {}

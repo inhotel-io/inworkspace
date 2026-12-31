@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -7,77 +7,51 @@
 use crate::{
     DavError, DavMethod,
     common::{
-        ETag,
-        lock::{LockRequestHandler, ResourceState},
-        uri::DavUriResource,
+        ContainerOperation, ETag,
+        precondition::{ResourceState, RootedLocks},
+        quoted_etag,
     },
+    request::DavRequest,
 };
-use common::{Server, auth::AccessToken, sharing::EffectiveAcl};
-use dav_proto::RequestHeaders;
+use common::sharing::EffectiveAcl;
 use groupware::{
-    DestroyArchive,
-    cache::GroupwareCache,
-    contact::{AddressBook, ContactCard},
+    contact::{AddressBook, container::AddressBookContents, writer::CardWriter},
+    removal::ContainerRemoval,
 };
 use http_proto::HttpResponse;
 use hyper::StatusCode;
-use store::write::{BatchBuilder, ValueClass};
 use store::{
     ValueKey,
-    write::{AlignedBytes, Archive},
+    write::{Archive, ArchiveBytes, BatchBuilder},
 };
 use trc::AddContext;
-use types::{
-    acl::Acl,
-    collection::{Collection, SyncCollection},
-    field::PrincipalField,
-};
+use types::collection::{Collection, SyncCollection};
 
-pub(crate) trait CardDeleteRequestHandler: Sync + Send {
-    fn handle_card_delete_request(
+impl<'r> DavRequest<'r> {
+    pub(crate) async fn handle_card_delete_request(
         &self,
-        access_token: &AccessToken,
-        headers: &RequestHeaders<'_>,
-    ) -> impl Future<Output = crate::Result<HttpResponse>> + Send;
-}
-
-impl CardDeleteRequestHandler for Server {
-    async fn handle_card_delete_request(
-        &self,
-        access_token: &AccessToken,
-        headers: &RequestHeaders<'_>,
+        rooted_locks: &mut RootedLocks<'r>,
     ) -> crate::Result<HttpResponse> {
-        // Validate URI
-        let resource = self
-            .validate_uri(access_token, headers.uri)
-            .await?
-            .into_owned_uri()?;
+        let resource = self.request_uri().await?;
         let account_id = resource.account_id;
         let delete_path = resource
             .resource
             .filter(|r| !r.is_empty())
             .ok_or(DavError::Code(StatusCode::FORBIDDEN))?;
         let resources = self
-            .fetch_dav_resources(
-                access_token.account_id(),
-                account_id,
-                SyncCollection::AddressBook,
-            )
-            .await
-            .caused_by(trc::location!())?;
+            .groupware_resources(account_id, SyncCollection::AddressBook)
+            .await?;
 
-        // Check resource type
         let delete_resource = resources
             .by_path(delete_path)
             .ok_or(DavError::Code(StatusCode::NOT_FOUND))?;
         let document_id = delete_resource.document_id();
 
-        // Fetch entry
-        let mut batch = BatchBuilder::new();
         if delete_resource.is_container() {
             let book_ = self
+                .server
                 .store()
-                .get_value::<Archive<AlignedBytes>>(ValueKey::archive(
+                .get_value::<Archive<ArchiveBytes>>(ValueKey::archive(
                     account_id,
                     Collection::AddressBook,
                     document_id,
@@ -90,130 +64,86 @@ impl CardDeleteRequestHandler for Server {
                 .to_unarchived::<AddressBook>()
                 .caused_by(trc::location!())?;
 
-            // Validate ACL
-            if !access_token.is_member(account_id)
+            if !self.access_token.is_member(account_id)
                 && !book
                     .inner
                     .acls
-                    .effective_acl(access_token)
-                    .contains_all([Acl::Delete, Acl::RemoveItems].into_iter())
+                    .effective_acl(self.access_token)
+                    .contains_all(ContainerOperation::Remove.required_acls())
             {
                 return Err(DavError::Code(StatusCode::FORBIDDEN));
             }
 
-            // Validate headers
-            self.validate_headers(
-                access_token,
-                headers,
-                vec![ResourceState {
-                    account_id,
-                    collection: Collection::AddressBook,
-                    document_id: document_id.into(),
-                    etag: book.etag().into(),
-                    path: delete_path,
-                    ..Default::default()
-                }],
-                Default::default(),
-                DavMethod::DELETE,
-            )
-            .await?;
-
-            // Delete addressbook and cards
-            DestroyArchive(book)
-                .delete_with_cards(
-                    self,
-                    access_token.account_tenant_ids(),
-                    account_id,
-                    document_id,
-                    resources
-                        .subtree(delete_path)
-                        .filter(|r| !r.is_container())
-                        .map(|r| r.document_id())
-                        .collect::<Vec<_>>(),
-                    resources.format_resource(delete_resource).into(),
-                    &mut batch,
+            *rooted_locks = self
+                .validate_removal(
+                    DavMethod::DELETE,
+                    &mut [ResourceState::existing(
+                        account_id,
+                        Collection::AddressBook,
+                        document_id,
+                        delete_path,
+                    )
+                    .with_etag(book.etag())],
                 )
-                .await
-                .caused_by(trc::location!())?;
+                .await?;
 
-            // Reset default address book id
-            let default_book_id = self
-                .store()
-                .get_value::<u32>(ValueKey {
-                    account_id,
-                    collection: Collection::Principal.into(),
-                    document_id: 0,
-                    class: ValueClass::Property(PrincipalField::DefaultAddressBookId.into()),
-                })
-                .await
-                .caused_by(trc::location!())?;
-            if default_book_id.is_some_and(|id| id == document_id) {
-                batch
-                    .with_account_id(account_id)
-                    .with_collection(Collection::Principal)
-                    .with_document(0)
-                    .clear(PrincipalField::DefaultAddressBookId);
-            }
-        } else {
-            // Validate ACL
-            let addressbook_id = delete_resource.parent_id().unwrap();
-            if !access_token.is_member(account_id)
-                && !resources.has_access_to_container(
-                    access_token,
-                    addressbook_id,
-                    Acl::RemoveItems,
-                )
-            {
-                return Err(DavError::Code(StatusCode::FORBIDDEN));
-            }
-
-            let card_ = self
-                .store()
-                .get_value::<Archive<AlignedBytes>>(ValueKey::archive(
-                    account_id,
-                    Collection::ContactCard,
-                    document_id,
-                ))
-                .await
-                .caused_by(trc::location!())?
-                .ok_or(DavError::Code(StatusCode::NOT_FOUND))?;
-
-            // Validate headers
-            self.validate_headers(
-                access_token,
-                headers,
-                vec![ResourceState {
-                    account_id,
-                    collection: Collection::ContactCard,
-                    document_id: document_id.into(),
-                    etag: card_.etag().into(),
-                    path: delete_path,
-                    ..Default::default()
-                }],
-                Default::default(),
-                DavMethod::DELETE,
-            )
-            .await?;
-
-            // Delete card
-            DestroyArchive(
-                card_
-                    .to_unarchived::<ContactCard>()
-                    .caused_by(trc::location!())?,
-            )
-            .delete(
-                access_token.account_tenant_ids(),
+            let mut batch = BatchBuilder::new();
+            let changed_by = self.changed_by(account_id).await?;
+            AddressBookContents::new(
+                self.server,
+                changed_by,
                 account_id,
-                document_id,
-                addressbook_id,
-                resources.format_resource(delete_resource).into(),
+                &resources,
+                &[document_id],
+            )
+            .remove_address_books(
+                &ContainerRemoval::new(self.server, changed_by, account_id),
+                std::slice::from_ref(&book_),
                 &mut batch,
             )
+            .await
             .caused_by(trc::location!())?;
-        }
+            self.server
+                .commit_batch(batch)
+                .await
+                .caused_by(trc::location!())?;
+        } else {
+            let writer = CardWriter {
+                server: self.server,
+                access_token: self.access_token,
+                account_id,
+                resources: &resources,
+            };
+            let addressbook_id = delete_resource
+                .parent_id()
+                .ok_or(DavError::Code(StatusCode::NOT_FOUND))?;
+            let deletion = writer.prepare_delete(addressbook_id, document_id).await?;
 
-        self.commit_batch(batch).await.caused_by(trc::location!())?;
-        self.notify_task_queue();
+            *rooted_locks = self
+                .validate_removal(
+                    DavMethod::DELETE,
+                    &mut [ResourceState::existing(
+                        account_id,
+                        Collection::ContactCard,
+                        document_id,
+                        delete_path,
+                    )
+                    .with_etag(quoted_etag(
+                        deletion
+                            .card()
+                            .caused_by(trc::location!())?
+                            .inner
+                            .etag
+                            .to_native()
+                            .into(),
+                    ))],
+                )
+                .await?;
+
+            writer
+                .delete(deletion, resources.format_resource(delete_resource).into())
+                .await?;
+        }
 
         Ok(HttpResponse::new(StatusCode::NO_CONTENT))
     }

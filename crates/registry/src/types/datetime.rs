@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -12,6 +12,7 @@ use crate::{
     types::error::PatchError,
 };
 use std::{fmt::Display, str::FromStr, time::SystemTime};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -235,20 +236,19 @@ impl<'de> serde::Deserialize<'de> for UTCDateTime {
     where
         D: serde::Deserializer<'de>,
     {
-        UTCDateTime::from_str(<&str>::deserialize(deserializer)?)
+        UTCDateTime::from_str(&CowStr::deserialize(deserializer)?.0)
             .map_err(|_| serde::de::Error::custom("invalid DateTime"))
     }
 }
 
 impl Pickle for UTCDateTime {
     fn pickle(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.0.to_be_bytes());
+        out.extend_from_slice(&self.0.to_le_bytes());
     }
 
     fn unpickle(data: &mut PickledStream<'_>) -> Option<Self> {
-        let mut arr = [0u8; 8];
-        arr.copy_from_slice(data.read_bytes(8)?);
-        Some(UTCDateTime(i64::from_be_bytes(arr)))
+        data.read_array::<8>()
+            .map(|bytes| UTCDateTime(i64::from_le_bytes(bytes)))
     }
 }
 
@@ -290,33 +290,7 @@ impl IntoValue for UTCDateTime {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::str::FromStr;
-
-    use crate::types::datetime::UTCDateTime;
-
-    #[test]
-    fn parse_jmap_date() {
-        for (input, _) in [
-            ("1997-11-21T09:55:06-06:00", "1997-11-21T09:55:06-06:00"),
-            ("1997-11-21T09:55:06+00:00", "1997-11-21T09:55:06Z"),
-            ("2021-01-01T09:55:06+02:00", "2021-01-01T09:55:06+02:00"),
-            ("2004-06-28T23:43:45.000Z", "2004-06-28T23:43:45Z"),
-            ("1997-11-21T09:55:06.123+00:00", "1997-11-21T09:55:06Z"),
-            (
-                "2021-01-01T09:55:06.4567+02:00",
-                "2021-01-01T09:55:06+02:00",
-            ),
-        ] {
-            let date = UTCDateTime::from_str(input).unwrap();
-            //assert_eq!(date.to_string(), expected_result);
-
-            let timestamp = date.timestamp();
-            assert_eq!(
-                UTCDateTime::from_timestamp(timestamp).timestamp(),
-                timestamp
-            );
-        }
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/registry/src/types/datetime/tests.rs"]
+mod tests;

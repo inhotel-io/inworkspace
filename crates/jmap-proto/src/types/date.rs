@@ -1,10 +1,15 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use std::{fmt::Display, str::FromStr};
+use mail_parser::DateTime;
+use std::{
+    fmt::{self, Display},
+    str::{FromStr, from_utf8},
+};
+use utils::text::CowStr;
 
 #[derive(
     rkyv::Archive,
@@ -36,90 +41,80 @@ impl FromStr for UTCDate {
     type Err = ();
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // 2004 - 06 - 28 T 23 : 43 : 45 . 000 Z
-        // 1969 - 02 - 13 T 23 : 32 : 00 - 03 : 30
-        //   0     1    2    3    4    5    6    7
-
-        let mut pos = 0;
-        let mut parts = [0u32; 8];
-        let mut parts_sizes = [
-            4u32, // Year (0)
-            2u32, // Month (1)
-            2u32, // Day (2)
-            2u32, // Hour (3)
-            2u32, // Minute (4)
-            2u32, // Second (5)
-            2u32, // TZ Hour (6)
-            2u32, // TZ Minute (7)
-        ];
-        let mut skip_digits = false;
-        let mut is_plus = true;
-
-        for ch in s.as_bytes() {
-            match ch {
-                b'0'..=b'9' => {
-                    if !skip_digits {
-                        if parts_sizes[pos] > 0 {
-                            parts_sizes[pos] -= 1;
-                            parts[pos] += (ch - b'0') as u32 * u32::pow(10, parts_sizes[pos]);
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                b'-' => {
-                    if pos <= 1 {
-                        pos += 1;
-                    } else if pos == 5 {
-                        pos += 1;
-                        is_plus = false;
-                        skip_digits = false;
-                    } else {
-                        break;
-                    }
-                }
-                b'T' if pos == 2 => {
-                    pos += 1;
-                }
-                b':' if [3, 4, 6].contains(&pos) => {
-                    pos += 1;
-                }
-                b'+' if pos == 5 => {
-                    pos += 1;
-                    skip_digits = false;
-                }
-                b'.' if pos == 5 => {
-                    skip_digits = true;
-                }
-                b'Z' | b'z' => (),
-                _ => {
-                    break;
-                }
-            }
+        let bytes = s.as_bytes();
+        let has_offset = matches!(
+            bytes,
+            [.., b'Z' | b'z'] | [.., b'+' | b'-', _, _, b':', _, _]
+        );
+        if !has_offset || bytes.get(DATE_LEN) != Some(&b'T') {
+            return Err(());
         }
+        let DateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            tz_before_gmt,
+            tz_hour,
+            tz_minute,
+        } = DateTime::parse_rfc3339(s).ok_or(())?;
 
-        if pos >= 5 {
-            Ok(UTCDate {
-                year: parts[0] as u16,
-                month: parts[1] as u8,
-                day: parts[2] as u8,
-                hour: parts[3] as u8,
-                minute: parts[4] as u8,
-                second: parts[5] as u8,
-                tz_hour: parts[6] as u8,
-                tz_minute: parts[7] as u8,
-                tz_before_gmt: !is_plus,
-            })
-        } else {
-            Err(())
-        }
+        Ok(UTCDate {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            tz_before_gmt,
+            tz_hour,
+            tz_minute,
+        })
     }
 }
 
 impl UTCDate {
+    fn text(&self) -> DateText {
+        let mut text = DateText {
+            bytes: [0; DATE_TEXT_CAPACITY],
+            len: 0,
+        };
+        text.push_number(self.year, 4);
+        text.push(b'-');
+        text.push_number(self.month.into(), 2);
+        text.push(b'-');
+        text.push_number(self.day.into(), 2);
+        text.push(b'T');
+        text.push_number(self.hour.into(), 2);
+        text.push(b':');
+        text.push_number(self.minute.into(), 2);
+        text.push(b':');
+        text.push_number(self.second.into(), 2);
+        if self.tz_hour != 0 || self.tz_minute != 0 {
+            text.push(
+                if self.tz_before_gmt && (self.tz_hour > 0 || self.tz_minute > 0) {
+                    b'-'
+                } else {
+                    b'+'
+                },
+            );
+            text.push_number(self.tz_hour.into(), 2);
+            text.push(b':');
+            text.push_number(self.tz_minute.into(), 2);
+        } else {
+            text.push(b'Z');
+        }
+        text
+    }
+
     pub fn from_timestamp(timestamp: i64) -> Self {
         // Ported from http://howardhinnant.github.io/date_algorithms.html#civil_from_days
-        let (z, seconds) = ((timestamp / 86400) + 719468, timestamp % 86400);
+        let (z, seconds) = (
+            timestamp.div_euclid(86400) + 719468,
+            timestamp.rem_euclid(86400),
+        );
         let era: i64 = (if z >= 0 { z } else { z - 146096 }) / 146097;
         let doe: u64 = (z - era * 146097) as u64; // [0, 146096]
         let yoe: u64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
@@ -189,33 +184,52 @@ impl From<&ArchivedUTCDate> for UTCDate {
     }
 }
 
-impl Display for UTCDate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.tz_hour != 0 || self.tz_minute != 0 {
-            write!(
-                f,
-                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{}{:02}:{:02}",
-                self.year,
-                self.month,
-                self.day,
-                self.hour,
-                self.minute,
-                self.second,
-                if self.tz_before_gmt && (self.tz_hour > 0 || self.tz_minute > 0) {
-                    "-"
-                } else {
-                    "+"
-                },
-                self.tz_hour,
-                self.tz_minute,
-            )
-        } else {
-            write!(
-                f,
-                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-                self.year, self.month, self.day, self.hour, self.minute, self.second,
-            )
+const DATE_LEN: usize = "2026-12-26".len();
+const DATE_TEXT_CAPACITY: usize = 40;
+const MAX_DIGITS: usize = 5;
+
+struct DateText {
+    bytes: [u8; DATE_TEXT_CAPACITY],
+    len: usize,
+}
+
+impl DateText {
+    fn push(&mut self, byte: u8) {
+        if let Some(slot) = self.bytes.get_mut(self.len) {
+            *slot = byte;
+            self.len += 1;
         }
+    }
+
+    fn push_number(&mut self, value: u16, width: usize) {
+        let mut digits = [0u8; MAX_DIGITS];
+        let mut rest = value;
+        let mut count = 0;
+        for digit in digits.iter_mut().rev() {
+            *digit = b'0' + (rest % 10) as u8;
+            rest /= 10;
+            count += 1;
+            if rest == 0 {
+                break;
+            }
+        }
+        (count..width).for_each(|_| self.push(b'0'));
+        if let Some((_, significant)) = digits.split_at_checked(MAX_DIGITS - count) {
+            significant.iter().for_each(|&digit| self.push(digit));
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        self.bytes
+            .get(..self.len)
+            .and_then(|bytes| from_utf8(bytes).ok())
+            .unwrap_or_default()
+    }
+}
+
+impl Display for UTCDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text().as_str())
     }
 }
 
@@ -224,7 +238,7 @@ impl serde::Serialize for UTCDate {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_str(self.to_string().as_str())
+        serializer.serialize_str(self.text().as_str())
     }
 }
 
@@ -233,7 +247,7 @@ impl<'de> serde::Deserialize<'de> for UTCDate {
     where
         D: serde::Deserializer<'de>,
     {
-        UTCDate::from_str(<&str>::deserialize(deserializer)?)
+        UTCDate::from_str(&CowStr::deserialize(deserializer)?.0)
             .map_err(|_| serde::de::Error::custom("invalid JMAP UTCDate"))
     }
 }
@@ -250,29 +264,7 @@ impl From<u64> for UTCDate {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::types::date::UTCDate;
-    use std::str::FromStr;
-
-    #[test]
-    fn parse_jmap_date() {
-        for (input, expected_result) in [
-            ("1997-11-21T09:55:06-06:00", "1997-11-21T09:55:06-06:00"),
-            ("1997-11-21T09:55:06+00:00", "1997-11-21T09:55:06Z"),
-            ("2021-01-01T09:55:06+02:00", "2021-01-01T09:55:06+02:00"),
-            ("2004-06-28T23:43:45.000Z", "2004-06-28T23:43:45Z"),
-            ("1997-11-21T09:55:06.123+00:00", "1997-11-21T09:55:06Z"),
-            (
-                "2021-01-01T09:55:06.4567+02:00",
-                "2021-01-01T09:55:06+02:00",
-            ),
-        ] {
-            let date = UTCDate::from_str(input).unwrap();
-            assert_eq!(date.to_string(), expected_result);
-
-            let timestamp = date.timestamp();
-            assert_eq!(UTCDate::from_timestamp(timestamp).timestamp(), timestamp);
-        }
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/jmap-proto/src/types/date/tests.rs"]
+mod tests;

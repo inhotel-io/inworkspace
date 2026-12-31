@@ -1,10 +1,18 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use common::config::smtp::resolver::{Mode, MxPattern, Policy};
+use utils::DomainPart;
+
+fn to_a_label(domain: &str) -> String {
+    domain
+        .to_ascii_domain()
+        .map(|domain| domain.to_lowercase())
+        .unwrap_or_else(|| domain.to_lowercase())
+}
 
 pub trait ParsePolicy {
     fn parse(data: &str, id: String) -> Result<Self, String>
@@ -31,10 +39,10 @@ impl ParsePolicy for Policy {
                     b"mx" => {
                         if let Some(suffix) = value.strip_prefix("*.") {
                             if !suffix.is_empty() {
-                                mx.push(MxPattern::StartsWith(suffix.to_lowercase()));
+                                mx.push(MxPattern::StartsWith(to_a_label(suffix)));
                             }
                         } else if !value.is_empty() {
-                            mx.push(MxPattern::Equals(value.to_lowercase()));
+                            mx.push(MxPattern::Equals(to_a_label(value)));
                         }
                     },
                     b"max_age" => {
@@ -74,3 +82,8 @@ impl ParsePolicy for Policy {
         }
     }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../../stalwart-tests/unit/smtp/src/outbound/mta_sts/parse/test.rs"]
+mod test;

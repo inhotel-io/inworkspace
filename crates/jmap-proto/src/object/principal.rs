@@ -1,17 +1,22 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
-
-use jmap_tools::{Element, Key, Property};
-use std::{borrow::Cow, fmt::Display, str::FromStr};
-use types::id::Id;
 
 use crate::{
     object::{AnyId, JmapObject, JmapObjectId},
     request::{capability::Capability, deserialize::DeserializeArguments},
 };
+use jmap_tools::{Element, Key, Property};
+use serde::{Serialize, Serializer};
+use std::{
+    borrow::Cow,
+    fmt::{self, Display},
+    str::FromStr,
+};
+use types::{id::Id, text::Text};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Default)]
 pub struct Principal;
@@ -45,26 +50,27 @@ pub enum PrincipalType {
     Other,
 }
 
+property_names!(PrincipalProperty {
+    "id" => Id,
+    "type" => Type,
+    "name" => Name,
+    "description" => Description,
+    "email" => Email,
+    "timeZone" => Timezone,
+    "capabilities" => Capabilities,
+    "accounts" => Accounts,
+    dynamic {
+        IdValue(id) => Text::Id(*id),
+        Capability(capability) => Text::Static(capability.as_str()),
+    }
+});
+
 impl Property for PrincipalProperty {
     fn try_parse(_: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        PrincipalProperty::parse(value)
+        PrincipalProperty::parse_name(value)
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            PrincipalProperty::Capabilities => "capabilities",
-            PrincipalProperty::Description => "description",
-            PrincipalProperty::Email => "email",
-            PrincipalProperty::Id => "id",
-            PrincipalProperty::Name => "name",
-            PrincipalProperty::Timezone => "timezone",
-            PrincipalProperty::Type => "type",
-            PrincipalProperty::Accounts => "accounts",
-            PrincipalProperty::Capability(cap) => cap.as_str(),
-            PrincipalProperty::IdValue(id) => return id.to_string().into(),
-        }
-        .into()
-    }
+    property_text!();
 }
 
 impl Element for PrincipalValue {
@@ -82,71 +88,41 @@ impl Element for PrincipalValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
+    value_text!();
+}
+
+impl PrincipalValue {
+    pub fn text(&self) -> Text<'_> {
         match self {
-            PrincipalValue::Id(id) => id.to_string().into(),
-            PrincipalValue::Type(t) => t.as_str().into(),
+            PrincipalValue::Id(id) => Text::Id(*id),
+            PrincipalValue::Type(t) => Text::Static(t.as_str()),
         }
     }
 }
 
 impl PrincipalProperty {
-    pub fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"id" => PrincipalProperty::Id,
-            b"type" => PrincipalProperty::Type,
-            b"name" => PrincipalProperty::Name,
-            b"description" => PrincipalProperty::Description,
-            b"email" => PrincipalProperty::Email,
-            b"timeZone" => PrincipalProperty::Timezone,
-            b"capabilities" => PrincipalProperty::Capabilities,
-            b"accounts" => PrincipalProperty::Accounts,
-        )
-    }
-
     pub fn as_str(&self) -> &'static str {
-        match self {
-            PrincipalProperty::Id => "id",
-            PrincipalProperty::Type => "type",
-            PrincipalProperty::Name => "name",
-            PrincipalProperty::Description => "description",
-            PrincipalProperty::Email => "email",
-            PrincipalProperty::Timezone => "timeZone",
-            PrincipalProperty::Capabilities => "capabilities",
-            PrincipalProperty::Accounts => "accounts",
-            PrincipalProperty::Capability(cap) => cap.as_str(),
-            PrincipalProperty::IdValue(_) => "",
+        if let Text::Static(text) = self.text() {
+            text
+        } else {
+            ""
         }
     }
 }
 
-impl PrincipalType {
-    pub fn parse(s: &str) -> Option<Self> {
-        hashify::tiny_map!(s.as_bytes(),
-            b"individual" => PrincipalType::Individual,
-            b"group" => PrincipalType::Group,
-            b"resource" => PrincipalType::Resource,
-            b"location" => PrincipalType::Location,
-            b"other" => PrincipalType::Other,
-        )
-    }
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            PrincipalType::Individual => "individual",
-            PrincipalType::Group => "group",
-            PrincipalType::Resource => "resource",
-            PrincipalType::Location => "location",
-            PrincipalType::Other => "other",
-        }
-    }
-}
+static_names!(PrincipalType {
+    "individual" => Individual,
+    "group" => Group,
+    "resource" => Resource,
+    "location" => Location,
+    "other" => Other,
+});
 
 impl FromStr for PrincipalProperty {
     type Err = ();
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        PrincipalProperty::parse(s).ok_or(())
+        PrincipalProperty::parse_name(s).ok_or(())
     }
 }
 
@@ -182,6 +158,7 @@ pub enum PrincipalFilter {
     Text(String),
     Type(PrincipalType),
     Timezone(String),
+    CalendarAddress(String),
     _T(String),
 }
 
@@ -217,6 +194,9 @@ impl<'de> DeserializeArguments<'de> for PrincipalFilter {
             b"timeZone" => {
                 *self = PrincipalFilter::Timezone(map.next_value()?);
             },
+            b"calendarAddress" => {
+                *self = PrincipalFilter::CalendarAddress(map.next_value()?);
+            },
             _ => {
                 *self = PrincipalFilter::_T(key.to_string());
                 let _ = map.next_value::<serde::de::IgnoredAny>()?;
@@ -233,7 +213,7 @@ impl<'de> DeserializeArguments<'de> for PrincipalComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
             hashify::fnc_map!(value.as_bytes(),
                 b"name" => {
                     *self = PrincipalComparator::Name;
@@ -245,7 +225,7 @@ impl<'de> DeserializeArguments<'de> for PrincipalComparator {
                     *self = PrincipalComparator::Type;
                 },
                 _ => {
-                    *self = PrincipalComparator::_T(key.to_string());
+                    *self = PrincipalComparator::_T(value.into_owned());
                 }
             );
         } else {
@@ -273,7 +253,7 @@ impl<'de> serde::Deserialize<'de> for PrincipalType {
     where
         D: serde::Deserializer<'de>,
     {
-        PrincipalType::parse(<&str>::deserialize(deserializer)?)
+        PrincipalType::parse(&CowStr::deserialize(deserializer)?.0)
             .ok_or_else(|| serde::de::Error::custom("invalid JMAP PrincipalType"))
     }
 }
@@ -284,71 +264,27 @@ impl From<Id> for PrincipalValue {
     }
 }
 
-impl JmapObjectId for PrincipalValue {
-    fn as_id(&self) -> Option<Id> {
-        if let PrincipalValue::Id(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        if let PrincipalValue::Id(id) = self {
-            Some(AnyId::Id(*id))
-        } else {
-            None
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(id) = new_id {
-            *self = PrincipalValue::Id(id);
-            true
-        } else {
-            false
-        }
-    }
-}
+jmap_object_ids!(PrincipalValue { id Id });
 
 impl Display for PrincipalFilter {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             PrincipalFilter::AccountIds(_) => "accountIds",
             PrincipalFilter::Email(_) => "email",
             PrincipalFilter::Name(_) => "name",
             PrincipalFilter::Text(_) => "text",
             PrincipalFilter::Type(_) => "type",
-            PrincipalFilter::Timezone(_) => "timezone",
+            PrincipalFilter::Timezone(_) => "timeZone",
+            PrincipalFilter::CalendarAddress(_) => "calendarAddress",
             PrincipalFilter::_T(other) => other,
         })
     }
 }
 
-impl JmapObjectId for PrincipalProperty {
-    fn as_id(&self) -> Option<Id> {
-        None
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        None
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: AnyId) -> bool {
-        false
-    }
-}
+impl JmapObjectId for PrincipalProperty {}
 
 impl Display for PrincipalProperty {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
 }

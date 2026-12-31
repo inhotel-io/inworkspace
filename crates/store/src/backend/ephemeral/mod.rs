@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -9,6 +9,7 @@ pub mod main;
 pub mod read;
 pub mod write;
 
+use crate::Subspace;
 use ahash::AHashMap;
 use parking_lot::RwLock;
 use std::collections::BTreeMap;
@@ -18,5 +19,5 @@ pub struct EphemeralStore {
 }
 
 pub(crate) struct EphemeralState {
-    pub(crate) subspaces: AHashMap<u8, BTreeMap<Vec<u8>, Vec<u8>>>,
+    pub(crate) subspaces: AHashMap<Subspace, BTreeMap<Vec<u8>, Vec<u8>>>,
 }

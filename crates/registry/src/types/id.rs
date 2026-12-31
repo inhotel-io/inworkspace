@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -85,12 +85,8 @@ impl Pickle for BlobId {
     }
 
     fn unpickle(stream: &mut PickledStream<'_>) -> Option<Self> {
-        stream.read_bytes(BLOB_HASH_LEN).map(|bytes| {
-            BlobId::new(
-                BlobHash::try_from_hash_slice(bytes).unwrap(),
-                BlobClass::default(),
-            )
-        })
+        let hash = BlobHash::try_from_hash_slice(stream.read_bytes(BLOB_HASH_LEN)?).ok()?;
+        Some(BlobId::new(hash, BlobClass::default()))
     }
 }
 

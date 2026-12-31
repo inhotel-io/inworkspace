@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -11,9 +11,14 @@ use crate::{
 };
 use calcard::jscalendar::JSCalendar;
 use jmap_tools::{Element, Key, Property};
-use serde::Serialize;
-use std::{borrow::Cow, fmt::Display, str::FromStr};
-use types::{blob::BlobId, id::Id};
+use serde::{Serialize, Serializer};
+use std::{
+    borrow::Cow,
+    fmt::{self, Display},
+    str::FromStr,
+};
+use types::{blob::BlobId, id::Id, text::Text};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Default)]
 pub struct CalendarEventNotification;
@@ -23,41 +28,73 @@ pub struct CalendarEventNotification;
 pub struct CalendarEventNotificationObject {
     pub id: Id,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub created: Option<UTCDate>,
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
+    pub created: ResponseProperty<UTCDate>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub changed_by: Option<PersonObject>,
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
+    pub changed_by: ResponseProperty<PersonObject>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub comment: Option<String>,
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
+    pub comment: ResponseProperty<String>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
     #[serde(rename = "type")]
-    pub notification_type: Option<CalendarEventNotificationType>,
+    pub notification_type: ResponseProperty<CalendarEventNotificationType>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub calendar_event_id: Option<Id>,
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
+    pub calendar_event_id: ResponseProperty<Id>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub is_draft: Option<bool>,
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
+    pub is_draft: ResponseProperty<bool>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub event: Option<JSCalendar<'static, Id, BlobId>>,
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
+    pub event: ResponseProperty<JSCalendar<'static, Id, BlobId>>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub event_patch: Option<JSCalendar<'static, Id, BlobId>>,
+    #[serde(skip_serializing_if = "ResponseProperty::is_not_requested")]
+    pub event_patch: ResponseProperty<JSCalendar<'static, Id, BlobId>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ResponseProperty<T> {
+    #[default]
+    NotRequested,
+    Requested(Option<T>),
+}
+
+impl<T> ResponseProperty<T> {
+    pub fn is_not_requested(&self) -> bool {
+        matches!(self, ResponseProperty::NotRequested)
+    }
+
+    pub fn value(&self) -> Option<&T> {
+        match self {
+            ResponseProperty::Requested(Some(value)) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+impl<T> From<Option<T>> for ResponseProperty<T> {
+    fn from(value: Option<T>) -> Self {
+        ResponseProperty::Requested(value)
+    }
+}
+
+impl<T: Serialize> Serialize for ResponseProperty<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.value() {
+            Some(value) => value.serialize(serializer),
+            None => serializer.serialize_none(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonObject {
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub principal_id: Option<Id>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar_address: Option<String>,
 }
 
@@ -109,26 +146,17 @@ pub enum CalendarEventNotificationType {
     Destroyed,
 }
 
-impl Property for CalendarEventNotificationProperty {
-    fn try_parse(_: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        CalendarEventNotificationProperty::parse(value)
-    }
-
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            CalendarEventNotificationProperty::Id => "id",
-            CalendarEventNotificationProperty::Created => "created",
-            CalendarEventNotificationProperty::ChangedBy => "changedBy",
-            CalendarEventNotificationProperty::Comment => "comment",
-            CalendarEventNotificationProperty::Type => "type",
-            CalendarEventNotificationProperty::CalendarEventId => "calendarEventId",
-            CalendarEventNotificationProperty::IsDraft => "isDraft",
-            CalendarEventNotificationProperty::Event => "event",
-            CalendarEventNotificationProperty::EventPatch => "eventPatch",
-        }
-        .into()
-    }
-}
+static_property!(CalendarEventNotificationProperty {
+    "id" => Id,
+    "created" => Created,
+    "changedBy" => ChangedBy,
+    "comment" => Comment,
+    "type" => Type,
+    "calendarEventId" => CalendarEventId,
+    "isDraft" => IsDraft,
+    "event" => Event,
+    "eventPatch" => EventPatch,
+});
 
 impl Element for CalendarEventNotificationValue {
     type Property = CalendarEventNotificationProperty;
@@ -154,56 +182,24 @@ impl Element for CalendarEventNotificationValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
+    value_text!(Date);
+}
+
+impl CalendarEventNotificationValue {
+    pub fn text(&self) -> Text<'_> {
         match self {
-            CalendarEventNotificationValue::Id(id) => id.to_string().into(),
-            CalendarEventNotificationValue::Date(date) => date.to_string().into(),
-            CalendarEventNotificationValue::Type(t) => t.as_str().into(),
+            CalendarEventNotificationValue::Id(id) => Text::Id(*id),
+            CalendarEventNotificationValue::Date(date) => Text::Display(date),
+            CalendarEventNotificationValue::Type(t) => Text::Static(t.as_str()),
         }
     }
 }
 
-impl CalendarEventNotificationType {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"created" => CalendarEventNotificationType::Created,
-            b"updated" => CalendarEventNotificationType::Updated,
-            b"destroyed" => CalendarEventNotificationType::Destroyed,
-        )
-    }
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            CalendarEventNotificationType::Created => "created",
-            CalendarEventNotificationType::Updated => "updated",
-            CalendarEventNotificationType::Destroyed => "destroyed",
-        }
-    }
-}
-
-impl CalendarEventNotificationProperty {
-    fn parse(value: &str) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"id" => CalendarEventNotificationProperty::Id,
-            b"created" => CalendarEventNotificationProperty::Created,
-            b"changedBy" => CalendarEventNotificationProperty::ChangedBy,
-            b"comment" => CalendarEventNotificationProperty::Comment,
-            b"type" => CalendarEventNotificationProperty::Type,
-            b"calendarEventId" => CalendarEventNotificationProperty::CalendarEventId,
-            b"isDraft" => CalendarEventNotificationProperty::IsDraft,
-            b"event" => CalendarEventNotificationProperty::Event,
-            b"eventPatch" => CalendarEventNotificationProperty::EventPatch
-        )
-    }
-}
-
-impl FromStr for CalendarEventNotificationProperty {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        CalendarEventNotificationProperty::parse(s).ok_or(())
-    }
-}
+static_names!(CalendarEventNotificationType {
+    "created" => Created,
+    "updated" => Updated,
+    "destroyed" => Destroyed,
+});
 
 impl JmapObject for CalendarEventNotification {
     type Property = CalendarEventNotificationProperty;
@@ -277,13 +273,13 @@ impl<'de> DeserializeArguments<'de> for CalendarEventNotificationComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
             hashify::fnc_map!(value.as_bytes(),
                 b"created" => {
                     *self = CalendarEventNotificationComparator::Created;
                 },
                 _ => {
-                    *self = CalendarEventNotificationComparator::_T(value.to_string());
+                    *self = CalendarEventNotificationComparator::_T(value.into_owned());
                 }
             );
         } else {
@@ -298,7 +294,7 @@ impl<'de> serde::Deserialize<'de> for CalendarEventNotificationType {
     where
         D: serde::Deserializer<'de>,
     {
-        CalendarEventNotificationType::parse(<&str>::deserialize(deserializer)?)
+        CalendarEventNotificationType::parse(&CowStr::deserialize(deserializer)?.0)
             .ok_or_else(|| serde::de::Error::custom("invalid CalendarEventNotificationType"))
     }
 }
@@ -311,16 +307,6 @@ impl CalendarEventNotificationFilter {
             CalendarEventNotificationFilter::Type(_) => "type",
             CalendarEventNotificationFilter::CalendarEventIds(_) => "calendarEventIds",
             CalendarEventNotificationFilter::_T(s) => return Cow::Owned(s),
-        }
-        .into()
-    }
-}
-
-impl CalendarEventNotificationComparator {
-    pub fn into_string(self) -> Cow<'static, str> {
-        match self {
-            CalendarEventNotificationComparator::Created => "created",
-            CalendarEventNotificationComparator::_T(s) => return Cow::Owned(s),
         }
         .into()
     }
@@ -352,49 +338,9 @@ impl From<Id> for CalendarEventNotificationValue {
     }
 }
 
-impl JmapObjectId for CalendarEventNotificationValue {
-    fn as_id(&self) -> Option<Id> {
-        if let CalendarEventNotificationValue::Id(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
+jmap_object_ids!(CalendarEventNotificationValue { id Id });
 
-    fn as_any_id(&self) -> Option<AnyId> {
-        if let CalendarEventNotificationValue::Id(id) = self {
-            Some(AnyId::Id(*id))
-        } else {
-            None
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: AnyId) -> bool {
-        false
-    }
-}
-
-impl JmapObjectId for CalendarEventNotificationProperty {
-    fn as_id(&self) -> Option<Id> {
-        None
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        None
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, _: AnyId) -> bool {
-        false
-    }
-}
+impl JmapObjectId for CalendarEventNotificationProperty {}
 
 impl serde::Serialize for CalendarEventNotificationType {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -406,7 +352,7 @@ impl serde::Serialize for CalendarEventNotificationType {
 }
 
 impl Display for CalendarEventNotificationProperty {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.to_cow())
     }
 }

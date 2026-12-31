@@ -1,11 +1,15 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use super::{UploadResponse, download::BlobDownload};
-use common::{Server, auth::AccessToken};
+use super::{
+    UploadResponse,
+    download::{BlobAccess, BlobDownload},
+    embedded::EmbeddedBlobs,
+};
+use common::{Server, auth::AccessToken, config::mailstore::jmap::BLOB_MAX_DATA_SOURCES};
 use jmap_proto::{
     error::set::SetError,
     method::upload::{
@@ -14,11 +18,11 @@ use jmap_proto::{
     request::reference::MaybeIdReference,
 };
 use registry::schema::enums::Permission;
-use std::future::Future;
+use std::{cmp, future::Future};
 use trc::AddContext;
-use types::id::Id;
+use types::{blob::BlobClass, id::Id};
 
-#[cfg(feature = "test_mode")]
+#[cfg(stalwart_tests)]
 pub static DISABLE_UPLOAD_QUOTA: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
 
@@ -56,7 +60,17 @@ impl BlobUpload for Server {
         }
 
         'outer: for (create_id, upload_object) in request.create {
+            if upload_object.data.len() > BLOB_MAX_DATA_SOURCES {
+                response.not_created.append(
+                    create_id,
+                    SetError::too_large().with_description(format!(
+                        "Too many data sources, maximum is {BLOB_MAX_DATA_SOURCES}."
+                    )),
+                );
+                continue;
+            }
             let mut data = Vec::new();
+            let mut data_memory = Vec::new();
 
             for data_source in upload_object.data {
                 let bytes = match data_source {
@@ -86,7 +100,9 @@ impl BlobUpload for Server {
                             }
                         };
 
-                        if !self.has_access_blob(&id, access_token).await? {
+                        let BlobAccess::Allowed { size } =
+                            self.has_access_blob(&id, access_token).await?
+                        else {
                             response.not_created.append(
                                 create_id,
                                 SetError::forbidden().with_description(format!(
@@ -94,29 +110,43 @@ impl BlobUpload for Server {
                                 )),
                             );
                             continue 'outer;
-                        }
+                        };
 
                         let offset = offset.unwrap_or(0);
                         let length = length
                             .map(|length| length.saturating_add(offset))
                             .unwrap_or(usize::MAX);
-                        let bytes = if let Some(section) = &id.section {
-                            self.get_blob_section(&id.hash, section)
+                        let window = |bytes: Vec<u8>| {
+                            if offset == 0 && length == usize::MAX {
+                                bytes
+                            } else {
+                                bytes
+                                    .get(offset..cmp::min(length, bytes.len()))
+                                    .unwrap_or_default()
+                                    .to_vec()
+                            }
+                        };
+                        let bytes = if matches!(id.class, BlobClass::Embedded { .. }) {
+                            self.embedded_blob(&id)
+                                .await
+                                .caused_by(trc::location!())?
+                                .map(window)
+                        } else if let Some(section) = &id.section {
+                            self.fetch_blob_section(&id.hash, section, size)
                                 .await?
-                                .map(|bytes| {
-                                    if offset == 0 && length == usize::MAX {
-                                        bytes
-                                    } else {
-                                        bytes
-                                            .get(offset..std::cmp::min(length, bytes.len()))
-                                            .unwrap_or_default()
-                                            .to_vec()
-                                    }
+                                .map(|blob| {
+                                    let (bytes, memory) = blob.into_parts();
+                                    data_memory.push(memory);
+                                    window(bytes)
                                 })
                         } else {
-                            self.blob_store()
-                                .get_blob(id.hash.as_slice(), offset..length)
+                            self.fetch_blob(&id.hash, offset..length, size)
                                 .await?
+                                .map(|blob| {
+                                    let (bytes, memory) = blob.into_parts();
+                                    data_memory.push(memory);
+                                    bytes
+                                })
                         };
                         if let Some(bytes) = bytes {
                             bytes
@@ -140,7 +170,7 @@ impl BlobUpload for Server {
                     }
                 };
 
-                if bytes.len() + data.len() < self.core.jmap.upload_max_size {
+                if bytes.len() + data.len() <= self.core.jmap.upload_max_size {
                     data.extend(bytes);
                 } else {
                     response.not_created.append(
@@ -208,7 +238,7 @@ impl BlobUpload for Server {
             .is_upload_allowed(access_token)
             .caused_by(trc::location!())?;
 
-        #[cfg(feature = "test_mode")]
+        #[cfg(stalwart_tests)]
         {
             // Used for concurrent upload tests
             if data == b"sleep" {
@@ -229,12 +259,12 @@ impl BlobUpload for Server {
                     .ctx(trc::Key::Total, self.core.jmap.upload_tmp_quota_amount)
                     .ctx(trc::Key::Expires, status.expires_in));
 
-                #[cfg(feature = "test_mode")]
+                #[cfg(stalwart_tests)]
                 if !DISABLE_UPLOAD_QUOTA.load(std::sync::atomic::Ordering::Relaxed) {
                     return err;
                 }
 
-                #[cfg(not(feature = "test_mode"))]
+                #[cfg(not(stalwart_tests))]
                 return err;
             }
         }

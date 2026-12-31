@@ -1,6 +1,6 @@
 [package]
 name = "groupware"
-version = "0.16.16"
+version = "1.4.0"
 edition = "2024"
 
 [dependencies]
@@ -10,22 +10,31 @@ common = { path =  "../common" }
 types = { path = "../types" }
 trc = { path = "../trc" }
 nlp = { path = "../nlp" }
-directory = { path =  "../directory" }
 registry = { path = "../registry" }
-calcard = { version = "0.3", features = ["rkyv"] }
-hashify = "0.2"
-tokio = { version = "1.53", features = ["net", "macros"] }
-rkyv = { version = "0.8.17", features = ["little_endian"] }
+calcard = { path = "../calcard", features = ["rkyv"] }
+jmap-tools = { path = "../jmap-tools" }
+hashify = "0.3"
+text-extract = { path = "../text-extract" }
+tokio = { version = "1.55", features = ["net", "macros", "rt", "sync", "time"] }
+rkyv.workspace = true
 percent-encoding = "2.3.2"
 compact_str = "0.10.0"
 ahash = { version = "0.8" }
-chrono = "0.4.45"
+indexmap = "2.15.0"
+jiff = "1.1.1"
+icu_locale_core = "2"
+icu_provider = { version = "2", features = ["sync"] }
+icu_plurals = "2"
 serde = { version = "1.0", features = ["derive"]}
 serde_json = "1.0"
+icu_datetime = "~2.4"
+icu_calendar = "~2.4"
+unicode-normalization = "0.1.26"
 
 [features]
-test_mode = []
-enterprise = []
+enterprise = ["utils/enterprise", "store/enterprise", "common/enterprise", "trc/enterprise", "registry/enterprise"]
 
 [dev-dependencies]
-tokio = { version = "1.53", features = ["full"] }
+
+[lints]
+workspace = true

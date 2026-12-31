@@ -1,39 +1,44 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use super::{
-    AnyKey, BlobOp, InMemoryClass, QueueClass, TaskQueueClass, TelemetryClass, ValueClass,
+    AnyKey, IndexPropertyClass, QueueClass, RegistryClass, SearchIndexClass, TaskQueueClass,
+    TelemetryClass, ValueClass, metadata::MetadataClass,
 };
 use crate::{
-    IndexKey, IndexKeyPrefix, Key, LogKey, SUBSPACE_ACL, SUBSPACE_BLOB_LINK, SUBSPACE_COUNTER,
-    SUBSPACE_DELETED_ITEMS, SUBSPACE_DIRECTORY, SUBSPACE_IN_MEMORY_COUNTER,
-    SUBSPACE_IN_MEMORY_VALUE, SUBSPACE_INDEXES, SUBSPACE_LOGS, SUBSPACE_PROPERTY,
-    SUBSPACE_QUEUE_EVENT, SUBSPACE_QUEUE_MESSAGE, SUBSPACE_QUOTA, SUBSPACE_REGISTRY,
-    SUBSPACE_REGISTRY_IDX, SUBSPACE_REGISTRY_PK, SUBSPACE_REPORT_IN, SUBSPACE_REPORT_OUT,
-    SUBSPACE_SEARCH_INDEX, SUBSPACE_SPAM_SAMPLES, SUBSPACE_TASK_QUEUE, SUBSPACE_TELEMETRY_METRIC,
-    SUBSPACE_TELEMETRY_SPAN, U16_LEN, U32_LEN, U64_LEN, ValueKey, WITH_SUBSPACE,
-    write::{
-        BlobLink, IndexPropertyClass, RegistryClass, SearchIndex, SearchIndexId, SearchIndexType,
+    ChangeLogKey, IndexKey, IndexKeyPrefix, Key, LogKey, PrivateLogKey, Subspace, U16_LEN, U32_LEN,
+    U64_LEN, ValueKey, WITH_SUBSPACE, write::PRIVATE_LOG,
+};
+use std::{borrow::BorrowMut, convert::TryInto, mem};
+use types::{
+    collection::{Collection, SyncCollection},
+    field::{
+        CalendarEventField, CalendarNotificationField, ContactField, EmailField, Field,
+        MailboxField,
     },
 };
-use registry::schema::prelude::ObjectType;
-use std::convert::TryInto;
-use types::{
-    blob_hash::BLOB_HASH_LEN,
-    collection::{Collection, SyncCollection},
-    field::{Field, MailboxField},
+use utils::{
+    codec::leb128::{Leb128, Leb128Writer},
+    hash128::Hash128,
 };
-use utils::codec::leb128::Leb128_;
 
-pub struct KeySerializer {
-    pub buf: Vec<u8>,
+mod blob;
+mod index_property;
+mod metadata;
+mod queue;
+mod registry;
+mod search;
+mod task;
+
+pub struct KeySerializer<B = Vec<u8>> {
+    buf: B,
 }
 
 pub trait KeySerialize {
-    fn serialize(&self, buf: &mut Vec<u8>);
+    fn to_key_bytes(&self) -> impl AsRef<[u8]>;
 }
 
 pub trait DeserializeBigEndian {
@@ -42,69 +47,90 @@ pub trait DeserializeBigEndian {
     fn deserialize_be_u64(&self, index: usize) -> trc::Result<u64>;
 }
 
-impl KeySerializer {
+impl KeySerializer<Vec<u8>> {
+    #[inline(always)]
     pub fn new(capacity: usize) -> Self {
         Self {
             buf: Vec::with_capacity(capacity),
         }
     }
 
-    pub fn write<T: KeySerialize>(mut self, value: T) -> Self {
-        value.serialize(&mut self.buf);
-        self
+    #[inline(always)]
+    pub fn finalize(&mut self) -> Vec<u8> {
+        mem::take(&mut self.buf)
     }
+}
 
-    pub fn write_leb128<T: Leb128_>(mut self, value: T) -> Self {
-        T::to_leb128_bytes(value, &mut self.buf);
-        self
+impl<'x> KeySerializer<&'x mut Vec<u8>> {
+    #[inline(always)]
+    pub fn borrowed(buf: &'x mut Vec<u8>) -> Self {
+        Self { buf }
     }
+}
 
-    pub fn finalize(self) -> Vec<u8> {
+impl<B: BorrowMut<Vec<u8>>> KeySerializer<B> {
+    #[inline(always)]
+    pub fn write<T: KeySerialize>(&mut self, value: T) -> &mut Self {
         self.buf
+            .borrow_mut()
+            .extend_from_slice(value.to_key_bytes().as_ref());
+        self
+    }
+
+    #[inline(always)]
+    pub fn write_leb128<T: Leb128>(&mut self, value: T) -> &mut Self {
+        self.buf.borrow_mut().push_leb128(value);
+        self
     }
 }
 
 impl KeySerialize for u8 {
-    fn serialize(&self, buf: &mut Vec<u8>) {
-        buf.push(*self);
-    }
-}
-
-impl KeySerialize for &str {
-    fn serialize(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(self.as_bytes());
-    }
-}
-
-impl KeySerialize for &String {
-    fn serialize(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(self.as_bytes());
+    #[inline(always)]
+    fn to_key_bytes(&self) -> impl AsRef<[u8]> {
+        [*self]
     }
 }
 
 impl KeySerialize for &[u8] {
-    fn serialize(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(self);
+    #[inline(always)]
+    fn to_key_bytes(&self) -> impl AsRef<[u8]> {
+        *self
     }
 }
 
-impl KeySerialize for u32 {
-    fn serialize(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.to_be_bytes());
+impl KeySerialize for &str {
+    #[inline(always)]
+    fn to_key_bytes(&self) -> impl AsRef<[u8]> {
+        self.as_bytes()
     }
 }
 
-impl KeySerialize for u16 {
-    fn serialize(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.to_be_bytes());
+impl KeySerialize for &String {
+    #[inline(always)]
+    fn to_key_bytes(&self) -> impl AsRef<[u8]> {
+        self.as_bytes()
     }
 }
 
-impl KeySerialize for u64 {
-    fn serialize(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.to_be_bytes());
+impl KeySerialize for Hash128 {
+    #[inline(always)]
+    fn to_key_bytes(&self) -> impl AsRef<[u8]> {
+        self.as_be_bytes()
     }
 }
+
+macro_rules! impl_key_serialize_be {
+    ($($ty:ty),+) => {$(
+        impl KeySerialize for $ty {
+            #[inline(always)]
+            fn to_key_bytes(&self) -> impl AsRef<[u8]> {
+                self.to_be_bytes()
+            }
+        }
+    )+};
+}
+
+impl_key_serialize_be!(u16, u32, u64);
 
 impl DeserializeBigEndian for &[u8] {
     fn deserialize_be_u16(&self, index: usize) -> trc::Result<u16> {
@@ -177,26 +203,41 @@ impl ValueKey<ValueClass> {
             class: ValueClass::Property(Field::ARCHIVE.into()),
         }
     }
+
+    pub fn immutable(
+        account_id: u32,
+        collection: impl Into<u8>,
+        document_id: u32,
+        field: impl Into<u8>,
+    ) -> ValueKey<ValueClass> {
+        ValueKey {
+            account_id,
+            collection: collection.into(),
+            document_id,
+            class: ValueClass::Immutable(field.into()),
+        }
+    }
 }
 
 impl Key for IndexKeyPrefix {
-    fn serialize(&self, flags: u32) -> Vec<u8> {
-        {
-            if (flags & WITH_SUBSPACE) != 0 {
-                KeySerializer::new(std::mem::size_of::<IndexKeyPrefix>() + 1)
-                    .write(crate::SUBSPACE_INDEXES)
-            } else {
-                KeySerializer::new(std::mem::size_of::<IndexKeyPrefix>())
-            }
-        }
-        .write(self.account_id)
-        .write(self.collection)
-        .write(self.field)
-        .finalize()
+    fn key_len_hint(&self) -> usize {
+        IndexKeyPrefix::len()
     }
 
-    fn subspace(&self) -> u8 {
-        SUBSPACE_INDEXES
+    fn serialize_into(&self, buf: &mut Vec<u8>, flags: u32) {
+        let mut serializer = KeySerializer::borrowed(buf);
+        if (flags & WITH_SUBSPACE) != 0 {
+            serializer.write(Subspace::Indexes.byte());
+        }
+
+        serializer
+            .write(self.account_id)
+            .write(self.collection)
+            .write(self.field);
+    }
+
+    fn subspace(&self) -> Subspace {
+        Subspace::Indexes
     }
 }
 
@@ -207,34 +248,87 @@ impl IndexKeyPrefix {
 }
 
 impl Key for LogKey {
-    fn subspace(&self) -> u8 {
-        SUBSPACE_LOGS
+    fn subspace(&self) -> Subspace {
+        Subspace::Logs
     }
 
-    fn serialize(&self, flags: u32) -> Vec<u8> {
-        {
-            if (flags & WITH_SUBSPACE) != 0 {
-                KeySerializer::new(std::mem::size_of::<LogKey>() + 1).write(crate::SUBSPACE_LOGS)
-            } else {
-                KeySerializer::new(std::mem::size_of::<LogKey>())
-            }
+    fn key_len_hint(&self) -> usize {
+        U32_LEN + 1 + U64_LEN
+    }
+
+    fn serialize_into(&self, buf: &mut Vec<u8>, flags: u32) {
+        let mut serializer = KeySerializer::borrowed(buf);
+        if (flags & WITH_SUBSPACE) != 0 {
+            serializer.write(Subspace::Logs.byte());
         }
-        .write(self.account_id)
-        .write(self.collection)
-        .write(self.change_id)
-        .finalize()
+
+        serializer
+            .write(self.account_id)
+            .write(self.collection)
+            .write(self.change_id);
+    }
+}
+
+impl Key for PrivateLogKey {
+    fn subspace(&self) -> Subspace {
+        Subspace::Logs
+    }
+
+    fn key_len_hint(&self) -> usize {
+        U32_LEN + 1 + U32_LEN + U64_LEN
+    }
+
+    fn serialize_into(&self, buf: &mut Vec<u8>, flags: u32) {
+        let mut serializer = KeySerializer::borrowed(buf);
+        if (flags & WITH_SUBSPACE) != 0 {
+            serializer.write(Subspace::Logs.byte());
+        }
+
+        serializer
+            .write(self.account_id)
+            .write(PRIVATE_LOG | u8::from(self.collection))
+            .write(self.viewer)
+            .write(self.change_id);
+    }
+}
+
+impl Key for ChangeLogKey {
+    fn subspace(&self) -> Subspace {
+        Subspace::Logs
+    }
+
+    fn key_len_hint(&self) -> usize {
+        match self {
+            ChangeLogKey::Shared(key) => key.key_len_hint(),
+            ChangeLogKey::Private(key) => key.key_len_hint(),
+        }
+    }
+
+    fn serialize_into(&self, buf: &mut Vec<u8>, flags: u32) {
+        match self {
+            ChangeLogKey::Shared(key) => key.serialize_into(buf, flags),
+            ChangeLogKey::Private(key) => key.serialize_into(buf, flags),
+        }
     }
 }
 
 impl<T: AsRef<ValueClass> + Sync + Send + Clone> Key for ValueKey<T> {
-    fn subspace(&self) -> u8 {
+    fn subspace(&self) -> Subspace {
         self.class.as_ref().subspace(self.collection)
     }
 
-    fn serialize(&self, flags: u32) -> Vec<u8> {
-        self.class
-            .as_ref()
-            .serialize(self.account_id, self.collection, self.document_id, flags)
+    fn key_len_hint(&self) -> usize {
+        self.class.as_ref().key_len_hint()
+    }
+
+    fn serialize_into(&self, buf: &mut Vec<u8>, flags: u32) {
+        self.class.as_ref().serialize_into(
+            buf,
+            self.account_id,
+            self.collection,
+            self.document_id,
+            flags,
+        )
     }
 }
 
@@ -246,358 +340,284 @@ impl ValueClass {
         document_id: u32,
         flags: u32,
     ) -> Vec<u8> {
-        let serializer = if (flags & WITH_SUBSPACE) != 0 {
-            KeySerializer::new(self.serialized_size() + 2).write(self.subspace(collection))
-        } else {
-            KeySerializer::new(self.serialized_size() + 1)
-        };
+        let mut buf = Vec::with_capacity(self.key_len_hint() + 1);
+        self.serialize_into(&mut buf, account_id, collection, document_id, flags);
+        buf
+    }
+
+    pub fn serialize_into(
+        &self,
+        buf: &mut Vec<u8>,
+        account_id: u32,
+        collection: u8,
+        document_id: u32,
+        flags: u32,
+    ) {
+        let start = buf.len();
+        let with_subspace = (flags & WITH_SUBSPACE) != 0;
+        let mut serializer = KeySerializer::borrowed(buf);
+        if with_subspace {
+            serializer.write(self.subspace(collection).byte());
+        }
 
         match self {
-            ValueClass::Property(property) => serializer
-                .write(account_id)
-                .write(collection)
-                .write(*property)
-                .write(document_id),
-            ValueClass::IndexProperty(property) => match property {
-                IndexPropertyClass::Hash { property, hash } => serializer
+            ValueClass::Property(property) | ValueClass::Immutable(property) => {
+                serializer
                     .write(account_id)
                     .write(collection)
                     .write(*property)
-                    .write(hash.as_bytes())
-                    .write(document_id),
-                IndexPropertyClass::Integer { property, value } => serializer
+                    .write(document_id);
+            }
+            ValueClass::MailboxUid => {
+                serializer
+                    .write(CounterKind::MailboxUid.byte())
+                    .write(account_id)
+                    .write(document_id);
+            }
+            ValueClass::IndexProperty(property) => {
+                property.write_key(&mut serializer, account_id, collection, document_id)
+            }
+            ValueClass::Acl(grant_account_id) => {
+                serializer
+                    .write(*grant_account_id)
                     .write(account_id)
                     .write(collection)
-                    .write(*property)
-                    .write(*value)
-                    .write(document_id),
-            },
-            ValueClass::Acl(grant_account_id) => serializer
-                .write(*grant_account_id)
-                .write(account_id)
-                .write(collection)
-                .write(document_id),
-            ValueClass::TaskQueue(task) => match task {
-                TaskQueueClass::Task { id } => serializer.write(0u64).write(*id),
-                TaskQueueClass::Due { id, due } => serializer.write(*due).write(*id),
-            },
-            ValueClass::Blob(op) => match op {
-                BlobOp::Commit { hash } => serializer.write::<&[u8]>(hash.as_ref()),
-                BlobOp::Link { hash, to } => match to {
-                    BlobLink::Id { id } => serializer.write::<&[u8]>(hash.as_ref()).write(*id),
-                    BlobLink::Document => serializer
-                        .write::<&[u8]>(hash.as_ref())
-                        .write(account_id)
-                        .write(collection)
-                        .write(document_id),
-                    BlobLink::Temporary { until } => serializer
-                        .write::<&[u8]>(hash.as_ref())
-                        .write(account_id)
-                        .write(*until),
-                },
-            },
-            ValueClass::InMemory(lookup) => match lookup {
-                InMemoryClass::Key(key) => serializer.write(key.as_slice()),
-                InMemoryClass::Counter(key) => serializer.write(key.as_slice()),
-            },
-            ValueClass::Registry(registry) => match registry {
-                RegistryClass::Item { object_id, item_id } => {
-                    serializer.write(*object_id).write(*item_id)
-                }
-                RegistryClass::IndexId { object_id, item_id } => {
-                    serializer.write(u16::MAX).write(*object_id).write(*item_id)
-                }
-                RegistryClass::Index {
-                    index_id,
-                    object_id,
-                    item_id,
-                    key,
-                } => serializer
-                    .write(*object_id)
-                    .write(*index_id)
-                    .write(key.as_slice())
-                    .write(*item_id),
-                RegistryClass::Reference {
-                    to_object_id,
-                    to_item_id,
-                    from_object_id,
-                    from_item_id,
-                } => serializer
-                    .write(*to_object_id)
-                    .write(*to_item_id)
-                    .write(*from_object_id)
-                    .write(*from_item_id),
-                RegistryClass::PrimaryKey {
-                    object_id,
-                    index_id,
-                    key,
-                } => serializer
-                    .write((*object_id).unwrap_or(u16::MAX))
-                    .write(*index_id)
-                    .write(key.as_slice()),
-                RegistryClass::IdCounter { object_id } => serializer.write(*object_id),
-            },
-            ValueClass::Queue(queue) => match queue {
-                QueueClass::Message(queue_id) => serializer.write(*queue_id),
-                QueueClass::MessageEvent(event) => serializer
-                    .write(event.due)
-                    .write(event.queue_id)
-                    .write(event.queue_name.as_slice()),
-                QueueClass::QuotaCount(key) => serializer.write(0u8).write(key.as_slice()),
-                QueueClass::QuotaSize(key) => serializer.write(1u8).write(key.as_slice()),
-            },
-            ValueClass::Telemetry(telemetry) => match telemetry {
-                TelemetryClass::Span(span_id) => serializer.write(*span_id),
-                TelemetryClass::Metric(metric_id) => serializer.write(*metric_id),
-            },
-            ValueClass::DocumentId => serializer.write(account_id).write(collection),
-            ValueClass::ChangeId => serializer.write(account_id),
-            ValueClass::Quota => serializer.write(account_id).write(u8::MAX),
-            ValueClass::TenantQuota(tenant_id) => serializer.write(*tenant_id).write(u8::MAX - 1),
-            ValueClass::NodeId(node_id) => serializer.write(u32::MAX).write(*node_id),
+                    .write(document_id);
+            }
+            ValueClass::TaskQueue(task) => task.write_key(&mut serializer, account_id, document_id),
+            ValueClass::Blob(op) => {
+                op.write_key(&mut serializer, account_id, collection, document_id)
+            }
+            ValueClass::Registry(registry) => registry.write_key(&mut serializer),
+            ValueClass::Queue(queue) => queue.write_key(&mut serializer),
+            ValueClass::Telemetry(TelemetryClass::Span(id) | TelemetryClass::Metric(id)) => {
+                serializer.write(*id);
+            }
+            ValueClass::DocumentId => {
+                serializer
+                    .write(CounterKind::DocumentId.byte())
+                    .write(account_id)
+                    .write(collection);
+            }
+            ValueClass::ChangeId(group) => {
+                serializer
+                    .write(CounterKind::ChangeId.byte())
+                    .write(account_id)
+                    .write(group.to_u8());
+            }
+            ValueClass::Quota => {
+                serializer
+                    .write(CounterKind::Quota.byte())
+                    .write(account_id);
+            }
+            ValueClass::ObjectCount(object) => {
+                serializer
+                    .write(CounterKind::ObjectCount.byte())
+                    .write(account_id)
+                    .write(*object as u8);
+            }
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            ValueClass::TenantQuota(tenant_id) => {
+                serializer
+                    .write(CounterKind::TenantQuota.byte())
+                    .write(*tenant_id);
+            }
+            // SPDX-SnippetEnd
+            ValueClass::NodeId(node_id) => {
+                serializer.write(SystemKind::NodeId as u8).write(*node_id);
+            }
             ValueClass::ShareNotification {
                 notification_id,
                 notify_account_id,
-            } => serializer
-                .write(*notify_account_id)
-                .write(u8::from(SyncCollection::ShareNotification))
-                .write(*notification_id),
-            ValueClass::SearchIndex(index) => match &index.typ {
-                SearchIndexType::Term { field, hash } => {
-                    let class = index.index.as_u8();
-                    match &index.id {
-                        SearchIndexId::Account {
-                            account_id,
-                            document_id,
-                        } => serializer
-                            .write(class)
-                            .write(*account_id)
-                            .write(hash.payload())
-                            .write(hash.payload_len())
-                            .write(*field)
-                            .write(*document_id),
-                        SearchIndexId::Global { id } => serializer
-                            .write(class)
-                            .write(hash.payload())
-                            .write(hash.payload_len())
-                            .write(*field)
-                            .write(*id),
-                    }
-                }
-                SearchIndexType::Index { field } => {
-                    let class = index.index.as_u8() | 1 << 6;
-                    match &index.id {
-                        SearchIndexId::Account {
-                            account_id,
-                            document_id,
-                        } => serializer
-                            .write(class)
-                            .write(*account_id)
-                            .write(field.field_id)
-                            .write(field.data.as_slice())
-                            .write(*document_id),
-                        SearchIndexId::Global { id } => serializer
-                            .write(class)
-                            .write(field.field_id)
-                            .write(field.data.as_slice())
-                            .write(*id),
-                    }
-                }
-                SearchIndexType::Document => {
-                    let class = index.index.as_u8() | 2 << 6;
-                    match &index.id {
-                        SearchIndexId::Account {
-                            account_id,
-                            document_id,
-                        } => serializer
-                            .write(class)
-                            .write(*account_id)
-                            .write(*document_id),
-                        SearchIndexId::Global { id } => serializer.write(class).write(*id),
-                    }
-                }
-            },
-            ValueClass::Any(any) => serializer.write(any.key.as_slice()),
+            } => {
+                serializer
+                    .write(*notify_account_id)
+                    .write(u8::from(SyncCollection::ShareNotification))
+                    .write(*notification_id);
+            }
+            ValueClass::SearchIndex(search) => search.write_key(&mut serializer, document_id),
+            ValueClass::Any(any) => {
+                serializer.write(any.key.as_slice());
+            }
+            ValueClass::Metadata(class) => {
+                class.write_key(&mut serializer, account_id, collection, document_id)
+            }
         }
-        .finalize()
+
+        debug_assert_eq!(
+            serializer.buf.len() - start,
+            self.key_len_hint() + usize::from(with_subspace),
+            "key length hint disagrees with the serialized key for {self:?}"
+        );
     }
 }
 
 impl<T: AsRef<[u8]> + Sync + Send + Clone> Key for IndexKey<T> {
-    fn subspace(&self) -> u8 {
-        SUBSPACE_INDEXES
+    fn subspace(&self) -> Subspace {
+        Subspace::Indexes
     }
 
-    fn serialize(&self, flags: u32) -> Vec<u8> {
-        let key = self.key.as_ref();
-        {
-            if (flags & WITH_SUBSPACE) != 0 {
-                KeySerializer::new(std::mem::size_of::<IndexKey<T>>() + key.len() + 1)
-                    .write(crate::SUBSPACE_INDEXES)
-            } else {
-                KeySerializer::new(std::mem::size_of::<IndexKey<T>>() + key.len())
-            }
+    fn key_len_hint(&self) -> usize {
+        IndexKeyPrefix::len() + self.key.as_ref().len() + U32_LEN
+    }
+
+    fn serialize_into(&self, buf: &mut Vec<u8>, flags: u32) {
+        let mut serializer = KeySerializer::borrowed(buf);
+        if (flags & WITH_SUBSPACE) != 0 {
+            serializer.write(Subspace::Indexes.byte());
         }
-        .write(self.account_id)
-        .write(self.collection)
-        .write(self.field)
-        .write(key)
-        .write(self.document_id)
-        .finalize()
+
+        serializer
+            .write(self.account_id)
+            .write(self.collection)
+            .write(self.field)
+            .write(self.key.as_ref())
+            .write(self.document_id);
     }
 }
 
 impl<T: AsRef<[u8]> + Sync + Send + Clone> Key for AnyKey<T> {
-    fn serialize(&self, flags: u32) -> Vec<u8> {
-        let key = self.key.as_ref();
-        if (flags & WITH_SUBSPACE) != 0 {
-            KeySerializer::new(key.len() + 1).write(self.subspace)
-        } else {
-            KeySerializer::new(key.len())
-        }
-        .write(key)
-        .finalize()
+    fn key_len_hint(&self) -> usize {
+        self.key.as_ref().len()
     }
 
-    fn subspace(&self) -> u8 {
+    fn serialize_into(&self, buf: &mut Vec<u8>, flags: u32) {
+        let mut serializer = KeySerializer::borrowed(buf);
+        if (flags & WITH_SUBSPACE) != 0 {
+            serializer.write(self.subspace.byte());
+        }
+
+        serializer.write(self.key.as_ref());
+    }
+
+    fn subspace(&self) -> Subspace {
         self.subspace
     }
 }
 
 const MAILBOX_COLLECTION: u8 = Collection::Mailbox as u8;
-const MAILBOX_COUNTER_FIELD: u8 = MailboxField::UidCounter as u8;
-const REG_ARCHIVED_ITEM: u16 = ObjectType::ArchivedItem as u16;
-const REG_SPAM_SAMPLE: u16 = ObjectType::SpamTrainingSample as u16;
-const REG_ACCOUNT: u16 = ObjectType::Account as u16;
-const REG_DOMAIN: u16 = ObjectType::Domain as u16;
-const REG_TENANT: u16 = ObjectType::Tenant as u16;
-const REG_ROLE: u16 = ObjectType::Role as u16;
-const REG_OAUTH_CLIENT: u16 = ObjectType::OAuthClient as u16;
-const REG_MAILING_LIST: u16 = ObjectType::MailingList as u16;
-const REG_MASKED_EMAIL: u16 = ObjectType::MaskedEmail as u16;
-const REG_PUBLIC_KEY: u16 = ObjectType::PublicKey as u16;
-const REG_TRACE: u16 = ObjectType::Trace as u16;
-const REG_METRIC: u16 = ObjectType::Metric as u16;
-const REPORT_EXTERNAL_ARF: u16 = ObjectType::ArfExternalReport as u16;
-const REPORT_EXTERNAL_DMARC: u16 = ObjectType::DmarcExternalReport as u16;
-const REPORT_EXTERNAL_TLS: u16 = ObjectType::TlsExternalReport as u16;
-const REPORT_INTERNAL_DMARC: u16 = ObjectType::DmarcInternalReport as u16;
-const REPORT_INTERNAL_TLS: u16 = ObjectType::TlsInternalReport as u16;
+const EMAIL_COLLECTION: u8 = Collection::Email as u8;
 
 impl ValueClass {
-    pub fn serialized_size(&self) -> usize {
+    pub fn key_len_hint(&self) -> usize {
         match self {
-            ValueClass::Property(_) => U32_LEN * 2 + 3,
-            ValueClass::IndexProperty(p) => match p {
-                IndexPropertyClass::Hash { hash, .. } => U32_LEN * 2 + 3 + hash.len(),
-                IndexPropertyClass::Integer { .. } => U32_LEN * 2 + 3 + U64_LEN,
-            },
-            ValueClass::Acl(_) => U32_LEN * 3 + 2,
-            ValueClass::InMemory(InMemoryClass::Counter(v) | InMemoryClass::Key(v)) => v.len(),
-            ValueClass::Registry(registry) => match registry {
-                RegistryClass::Item { .. } => U16_LEN + U64_LEN + 1,
-                RegistryClass::Reference { .. } => ((U16_LEN + U64_LEN) * 2) + 1,
-                RegistryClass::Index { key, .. } => (U16_LEN * 2) + U64_LEN + key.len() + 1,
-                RegistryClass::PrimaryKey { key, .. } => (U16_LEN * 2) + key.len() + 1,
-                RegistryClass::IndexId { .. } => U16_LEN + U64_LEN + 1,
-                RegistryClass::IdCounter { .. } => U16_LEN + 1,
-            },
-            ValueClass::Blob(op) => match op {
-                BlobOp::Commit { .. } => BLOB_HASH_LEN,
-                BlobOp::Link { to, .. } => {
-                    BLOB_HASH_LEN
-                        + match to {
-                            BlobLink::Id { .. } => U64_LEN,
-                            BlobLink::Document => U32_LEN * 2 + 1,
-                            BlobLink::Temporary { .. } => U32_LEN + U64_LEN,
-                        }
-                }
-            },
-            ValueClass::TaskQueue(_) => (U64_LEN * 2) + 1,
-            ValueClass::Queue(q) => match q {
-                QueueClass::Message(_) => U64_LEN,
-                QueueClass::MessageEvent(_) => U64_LEN * 3,
-                QueueClass::QuotaCount(v) | QueueClass::QuotaSize(v) => v.len(),
-            },
-            ValueClass::Telemetry(telemetry) => match telemetry {
-                TelemetryClass::Span(_) | TelemetryClass::Metric(_) => U64_LEN + 1,
-            },
-            ValueClass::DocumentId | ValueClass::Quota | ValueClass::TenantQuota(_) => U32_LEN + 1,
-            ValueClass::ChangeId => U32_LEN,
+            ValueClass::Property(_) | ValueClass::Immutable(_) => (U32_LEN * 2) + 2,
+            ValueClass::MailboxUid => (U32_LEN * 2) + 1,
+            ValueClass::IndexProperty(property) => property.key_len(),
+            ValueClass::Acl(_) => (U32_LEN * 3) + 1,
+            ValueClass::Registry(registry) => registry.key_len(),
+            ValueClass::Blob(op) => op.key_len(),
+            ValueClass::TaskQueue(task) => task.key_len(),
+            ValueClass::Queue(q) => q.key_len(),
+            ValueClass::Telemetry(_) => U64_LEN,
+            ValueClass::DocumentId | ValueClass::ChangeId(_) | ValueClass::ObjectCount(_) => {
+                U32_LEN + 2
+            }
+            ValueClass::Quota => U32_LEN + 1,
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            ValueClass::TenantQuota(_) => U32_LEN + 1,
+            // SPDX-SnippetEnd
             ValueClass::ShareNotification { .. } => U32_LEN + U64_LEN + 1,
-            ValueClass::NodeId(_) => (U16_LEN * 3) + 1,
-            ValueClass::SearchIndex(v) => match &v.typ {
-                SearchIndexType::Term { hash, .. } => U64_LEN + hash.len() + 2,
-                SearchIndexType::Index { field, .. } => 1 + field.data.len() + U64_LEN,
-                SearchIndexType::Document => match &v.id {
-                    SearchIndexId::Account { .. } => 1 + U32_LEN * 2,
-                    SearchIndexId::Global { .. } => 1 + U64_LEN,
-                },
-            },
+            ValueClass::NodeId(_) => U16_LEN + 1,
+            ValueClass::SearchIndex(v) => v.key_len(),
             ValueClass::Any(v) => v.key.len(),
+            ValueClass::Metadata(class) => class.key_len(),
         }
     }
 
-    pub fn subspace(&self, collection: u8) -> u8 {
+    pub fn subspace(&self, collection: u8) -> Subspace {
         match self {
             ValueClass::Property(field) => {
-                if collection == MAILBOX_COLLECTION && *field == MAILBOX_COUNTER_FIELD {
-                    SUBSPACE_COUNTER
-                } else {
-                    SUBSPACE_PROPERTY
-                }
+                debug_assert!(
+                    !(collection == MAILBOX_COLLECTION
+                        && *field == u8::from(MailboxField::UidCounter)),
+                    "the mailbox UID counter must be written as ValueClass::MailboxUid"
+                );
+                debug_assert!(
+                    !(collection == EMAIL_COLLECTION
+                        && (*field == u8::from(EmailField::Metadata)
+                            || *field == u8::from(EmailField::SortKeys))),
+                    "email field {field} must be written as ValueClass::Immutable"
+                );
+                Subspace::Property
             }
-            ValueClass::IndexProperty { .. } => SUBSPACE_PROPERTY,
-            ValueClass::Acl(_) => SUBSPACE_ACL,
-            ValueClass::TaskQueue { .. } => SUBSPACE_TASK_QUEUE,
-            ValueClass::Blob(op) => match op {
-                BlobOp::Commit { .. } | BlobOp::Link { .. } => SUBSPACE_BLOB_LINK,
-            },
-            ValueClass::Registry(registry) => match registry {
-                RegistryClass::Item { object_id, .. } => match *object_id {
-                    REG_ACCOUNT | REG_DOMAIN | REG_TENANT | REG_ROLE | REG_OAUTH_CLIENT
-                    | REG_MAILING_LIST | REG_MASKED_EMAIL | REG_PUBLIC_KEY => SUBSPACE_DIRECTORY,
-                    REG_ARCHIVED_ITEM => SUBSPACE_DELETED_ITEMS,
-                    REG_SPAM_SAMPLE => SUBSPACE_SPAM_SAMPLES,
-                    REG_TRACE => SUBSPACE_TELEMETRY_SPAN,
-                    REG_METRIC => SUBSPACE_TELEMETRY_METRIC,
-                    REPORT_EXTERNAL_ARF | REPORT_EXTERNAL_DMARC | REPORT_EXTERNAL_TLS => {
-                        SUBSPACE_REPORT_IN
-                    }
-                    REPORT_INTERNAL_DMARC | REPORT_INTERNAL_TLS => SUBSPACE_REPORT_OUT,
-                    _ => SUBSPACE_REGISTRY,
-                },
-                RegistryClass::IndexId { .. } | RegistryClass::Index { .. } => {
-                    SUBSPACE_REGISTRY_IDX
-                }
-                RegistryClass::Reference { .. } | RegistryClass::PrimaryKey { .. } => {
-                    SUBSPACE_REGISTRY_PK
-                }
-                RegistryClass::IdCounter { .. } => SUBSPACE_COUNTER,
-            },
-            ValueClass::NodeId(_) => SUBSPACE_REGISTRY_PK,
-            ValueClass::InMemory(lookup) => match lookup {
-                InMemoryClass::Key(_) => SUBSPACE_IN_MEMORY_VALUE,
-                InMemoryClass::Counter(_) => SUBSPACE_IN_MEMORY_COUNTER,
-            },
-            ValueClass::Queue(queue) => match queue {
-                QueueClass::Message(_) => SUBSPACE_QUEUE_MESSAGE,
-                QueueClass::MessageEvent(_) => SUBSPACE_QUEUE_EVENT,
-                QueueClass::QuotaCount(_) | QueueClass::QuotaSize(_) => SUBSPACE_QUOTA,
-            },
+            ValueClass::Immutable(_) => Subspace::Immutable,
+            ValueClass::IndexProperty { .. } => Subspace::IndexProperty,
+            ValueClass::MailboxUid => Subspace::Counter,
+            ValueClass::Acl(_) => Subspace::Acl,
+            ValueClass::TaskQueue { .. } => Subspace::TaskQueue,
+            ValueClass::Blob(op) => op.subspace(),
+            ValueClass::Registry(registry) => registry.subspace(),
+            ValueClass::NodeId(_) => Subspace::System,
+            ValueClass::Queue(queue) => queue.subspace(),
             ValueClass::Telemetry(telemetry) => match telemetry {
-                TelemetryClass::Span { .. } => SUBSPACE_TELEMETRY_SPAN,
-                TelemetryClass::Metric { .. } => SUBSPACE_TELEMETRY_METRIC,
+                TelemetryClass::Span { .. } => Subspace::TelemetrySpan,
+                TelemetryClass::Metric { .. } => Subspace::TelemetryMetric,
             },
             ValueClass::DocumentId
-            | ValueClass::ChangeId
+            | ValueClass::ChangeId(_)
             | ValueClass::Quota
-            | ValueClass::TenantQuota(_) => SUBSPACE_COUNTER,
-            ValueClass::ShareNotification { .. } => SUBSPACE_LOGS,
-            ValueClass::SearchIndex(_) => SUBSPACE_SEARCH_INDEX,
+            | ValueClass::ObjectCount(_) => Subspace::Counter,
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            ValueClass::TenantQuota(_) => Subspace::Counter,
+            // SPDX-SnippetEnd
+            ValueClass::ShareNotification { .. } => Subspace::Logs,
+            ValueClass::SearchIndex(search) => search.subspace(),
             ValueClass::Any(any) => any.subspace,
+            ValueClass::Metadata(_) => Subspace::Property,
         }
     }
+
+    pub fn may_be_chunked(&self) -> bool {
+        match self {
+            ValueClass::Property(field) => {
+                *field == u8::from(Field::ARCHIVE)
+                    || *field == ContactField::Content.as_u8()
+                    || *field == CalendarEventField::Content.as_u8()
+                    || *field == CalendarNotificationField::Content.as_u8()
+            }
+            ValueClass::Immutable(field) => *field == u8::from(EmailField::Metadata),
+            ValueClass::IndexProperty(IndexPropertyClass::Hash { .. })
+            | ValueClass::Registry(RegistryClass::Item { .. })
+            | ValueClass::Queue(QueueClass::Message(_))
+            | ValueClass::TaskQueue(TaskQueueClass::Task { .. })
+            | ValueClass::Telemetry(TelemetryClass::Span(_))
+            | ValueClass::Metadata(MetadataClass::Shared | MetadataClass::Private { .. }) => true,
+            ValueClass::Any(any) => any.subspace == Subspace::Logs,
+            #[cfg(feature = "exchange")]
+            ValueClass::Metadata(MetadataClass::Exchange(class)) => class.may_be_chunked(),
+            ValueClass::SearchIndex(search) => matches!(
+                search,
+                SearchIndexClass::Document { .. }
+                    | SearchIndexClass::GlobalTerm { .. }
+                    | SearchIndexClass::GlobalDocument { .. }
+                    | SearchIndexClass::GlobalDocumentId { .. }
+            ),
+            _ => false,
+        }
+    }
+}
+
+pub fn node_id_from_key(key: &[u8]) -> Option<u16> {
+    match key {
+        [kind, node_id @ ..] if *kind == SystemKind::NodeId as u8 && node_id.len() == U16_LEN => {
+            node_id.try_into().ok().map(u16::from_be_bytes)
+        }
+        _ => None,
+    }
+}
+
+pub fn is_node_id_key(key: &[u8]) -> bool {
+    node_id_from_key(key).is_some()
 }
 
 impl From<ValueClass> for ValueKey<ValueClass> {
@@ -611,71 +631,55 @@ impl From<ValueClass> for ValueKey<ValueClass> {
     }
 }
 
-impl From<RegistryClass> for ValueKey<ValueClass> {
-    fn from(value: RegistryClass) -> Self {
-        ValueKey {
-            account_id: 0,
-            collection: 0,
-            document_id: 0,
-            class: ValueClass::Registry(value),
-        }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CounterKind {
+    DocumentId = 0x00,
+    ChangeId = 0x01,
+    ObjectCount = 0x02,
+    Quota = 0x03,
+    MailboxUid = 0x04,
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
+    TenantQuota = 0x05,
+    // SPDX-SnippetEnd
+    RegistryId = 0x06,
+    ReportRow = 0x07,
+    QueueQuotaCount = 0x08,
+    QueueQuotaSize = 0x09,
+}
+
+impl CounterKind {
+    pub const ACCOUNT_KINDS: [CounterKind; 5] = [
+        CounterKind::DocumentId,
+        CounterKind::ChangeId,
+        CounterKind::ObjectCount,
+        CounterKind::Quota,
+        CounterKind::MailboxUid,
+    ];
+
+    #[inline(always)]
+    pub const fn byte(self) -> u8 {
+        self as u8
     }
 }
 
-impl From<RegistryClass> for ValueClass {
-    fn from(value: RegistryClass) -> Self {
-        ValueClass::Registry(value)
-    }
+#[repr(u8)]
+pub enum SystemKind {
+    SchemaVersion = 0x00,
+    NodeId = 0x01,
+    // SPDX-SnippetBegin
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+    // SPDX-License-Identifier: LicenseRef-SEL
+    #[cfg(feature = "enterprise")]
+    BlobMirrorRepair = 0x02,
+    // SPDX-SnippetEnd
+    ConfigVersion = 0x03,
 }
 
-impl From<BlobOp> for ValueClass {
-    fn from(value: BlobOp) -> Self {
-        ValueClass::Blob(value)
-    }
-}
-
-impl SearchIndex {
-    pub fn to_u8(&self) -> u8 {
-        match self {
-            SearchIndex::Email => 0,
-            SearchIndex::Calendar => 1,
-            SearchIndex::Contacts => 2,
-            SearchIndex::File => 3,
-            SearchIndex::Tracing => 4,
-            SearchIndex::InMemory => unreachable!(),
-        }
-    }
-
-    pub fn try_from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(SearchIndex::Email),
-            1 => Some(SearchIndex::Calendar),
-            2 => Some(SearchIndex::Contacts),
-            3 => Some(SearchIndex::File),
-            4 => Some(SearchIndex::Tracing),
-            _ => None,
-        }
-    }
-
-    pub fn name(&self) -> &'static str {
-        match self {
-            SearchIndex::Email => "email",
-            SearchIndex::Calendar => "calendar",
-            SearchIndex::Contacts => "contacts",
-            SearchIndex::File => "file",
-            SearchIndex::Tracing => "tracing",
-            SearchIndex::InMemory => "in_memory",
-        }
-    }
-
-    pub fn try_from_str(value: &str) -> Option<Self> {
-        match value {
-            "email" => Some(SearchIndex::Email),
-            "calendar" => Some(SearchIndex::Calendar),
-            "contacts" => Some(SearchIndex::Contacts),
-            "file" => Some(SearchIndex::File),
-            "tracing" => Some(SearchIndex::Tracing),
-            _ => None,
-        }
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/store/src/write/key/tests.rs"]
+mod tests;

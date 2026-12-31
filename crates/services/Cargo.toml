@@ -1,45 +1,50 @@
 [package]
 name = "services"
-version = "0.16.16"
+version = "1.4.0"
 edition = "2024"
 
 [dependencies]
 store = { path = "../store" }
 common = { path =  "../common" }
+coordinator = { path =  "../coordinator" }
 utils = { path =  "../utils" }
 trc = { path = "../trc" }
+crypto = { path = "../crypto" }
 email = { path = "../email" }
+exchange = { path = "../exchange", optional = true }
 smtp = { path = "../smtp" }
 groupware = { path = "../groupware" }
+scheduling = { path = "../scheduling" }
+nlp = { path = "../nlp" }
+text-extract = { path = "../text-extract" }
 spam-filter = { path = "../spam-filter" }
 types = { path = "../types" }
 jmap_proto = { path = "../jmap-proto" }
-jmap-tools = { version = "0.1" }
-directory = { path =  "../directory" }
+jmap-tools = { path = "../jmap-tools" }
 registry = { path =  "../registry" }
-smtp-proto = { version = "0.2", features = ["rkyv", "serde"] }
-tokio = { version = "1.53", features = ["rt"] }
-mail-parser = { version = "0.11", features = ["full_encoding", "rkyv"] }
-mail-builder = { version = "0.4" }
+smtp-proto = { path = "../smtp-proto", features = ["rkyv", "serde"] }
+tokio = { version = "1.55", features = ["rt"] }
+mail-parser = { version = "1.1.2", features = ["full_encoding"] }
+mail-builder = { version = "2.1" }
 aho-corasick = { version = "1.1" }
-calcard = { version = "0.3", features = ["rkyv"] }
-chrono = { version = "0.4", features = ["unstable-locales"] }
-serde = { version = "1.0", features = ["derive"]}
+memchr = "2.8.4"
+calcard = { path = "../calcard", features = ["rkyv"] }
 serde_json = "1.0"
 memory-stats = "1.2.0"
-aes-gcm = "0.11.0"
-aes-gcm-siv = "0.11.1"
-rsa = "0.9.10"
-p256 = { version = "0.13", features = ["ecdh"] }
+aes-gcm = "0.11.1"
+p256 = { version = "0.14", features = ["ecdh"] }
 hkdf = "0.13"
 sha2 = "0.11"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"]}
-base64 = "0.23"
+dns-update = { version = "0.6.6" }
+psl = "2"
 compact_str = "0.10.0"
-dns-update = { version = "0.5" }
 
 [dev-dependencies]
 
 [features]
-test_mode = []
-enterprise = []
+exchange = ["dep:exchange", "common/exchange"]
+enterprise = ["scheduling/enterprise", "store/enterprise", "common/enterprise", "coordinator/enterprise", "utils/enterprise", "trc/enterprise", "email/enterprise", "exchange?/enterprise", "smtp/enterprise", "groupware/enterprise", "spam-filter/enterprise", "jmap_proto/enterprise", "registry/enterprise"]
+
+[lints]
+workspace = true

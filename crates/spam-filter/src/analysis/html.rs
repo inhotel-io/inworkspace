@@ -1,17 +1,23 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use std::future::Future;
-
+use crate::{
+    Hostname, SpamFilterContext, TextPart,
+    analysis::{
+        contains_ignore_ascii_case, is_url_rewriter, starts_with_ignore_ascii_case,
+        to_lowercase_cow,
+    },
+    modules::html::*,
+};
 use common::Server;
+use encodify::hex;
 use hyper::Uri;
-use mail_parser::MimeHeaders;
 use nlp::tokenizers::types::{TokenType, TypesTokenizer};
-
-use crate::{Hostname, SpamFilterContext, TextPart, modules::html::*};
+use std::{borrow::Cow, cell::OnceCell, future::Future};
+use store::ahash::AHashSet;
 
 pub trait SpamFilterAnalyzeHtml: Sync + Send {
     fn spam_filter_analyze_html(
@@ -20,14 +26,84 @@ pub trait SpamFilterAnalyzeHtml: Sync + Send {
     ) -> impl Future<Output = ()> + Send;
 }
 
+const LARGE_IMAGE_DIMENSIONS: u64 = 400;
+const IMAGE_ONLY_MAX_TEXT: usize = 50;
+
 #[derive(Debug)]
-struct Href {
-    url_parsed: Option<Uri>,
-    host: Option<Hostname>,
+struct Href<'x> {
+    original: &'x str,
+    url_parsed: Option<Cow<'x, Uri>>,
+    host: Option<Cow<'x, Hostname>>,
+    rewritten: OnceCell<Option<RewrittenUrl>>,
+}
+
+#[derive(Debug)]
+struct RewrittenUrl {
+    rewriter: String,
+    target: Hostname,
+}
+
+impl Href<'_> {
+    fn rewriter_to(&self, host: &Hostname) -> Option<&str> {
+        self.rewritten
+            .get_or_init(|| RewrittenUrl::parse(self.original, self.url_parsed.as_deref()?))
+            .as_ref()
+            .filter(|rewritten| rewritten.target.sld_or_default() == host.sld_or_default())
+            .map(|rewritten| rewritten.rewriter.as_str())
+    }
+}
+
+impl RewrittenUrl {
+    fn parse(original: &str, url: &Uri) -> Option<Self> {
+        let host = url.authority()?.as_str();
+        if !original.is_ascii()
+            || !host
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'.' | b'-'))
+            || url.path().contains('&')
+        {
+            return None;
+        }
+
+        let mut params = url.query()?.split('&');
+        let (name, value) = params.next()?.split_once('=')?;
+        let is_unambiguous = is_ascii_alphanumeric(name)
+            && params.all(|param| {
+                param
+                    .strip_prefix("amp;")
+                    .unwrap_or(param)
+                    .split_once('=')
+                    .is_some_and(|(other, _)| is_ascii_alphanumeric(other) && other != name)
+            });
+        if !is_unambiguous {
+            return None;
+        }
+
+        let target = hex::PERCENT.decode(value).ok()?;
+        let target = Uri::try_from(target.as_ref()).ok()?;
+
+        Some(RewrittenUrl {
+            rewriter: [host, "?", name].concat(),
+            target: Hostname::new(target.host()?),
+        })
+    }
 }
 
 impl SpamFilterAnalyzeHtml for Server {
     async fn spam_filter_analyze_html(&self, ctx: &mut SpamFilterContext<'_>) {
+        for rewriter in SpamFilterContext::analyze_html(ctx) {
+            if !is_url_rewriter(self, &rewriter, ctx.input.span_id).await {
+                ctx.result.add_tag("PHISHING");
+                break;
+            }
+        }
+    }
+}
+
+impl SpamFilterContext<'_> {
+    pub fn analyze_html(ctx: &mut Self) -> AHashSet<String> {
+        let mut rewriters = AHashSet::new();
+
         // Message only has text/html MIME parts
         if ctx.input.message.content_type().is_some_and(|ct| {
             ct.ctype().eq_ignore_ascii_case("text")
@@ -40,9 +116,7 @@ impl SpamFilterAnalyzeHtml for Server {
         }
 
         for (part_id, part) in ctx.output.text_parts.iter().enumerate() {
-            let part_id = part_id as u32;
-            let is_body_part = ctx.input.message.text_body.contains(&part_id)
-                || ctx.input.message.html_body.contains(&part_id);
+            let is_body_part = ctx.input.is_body(part_id as u32);
 
             let (html_tokens, tokens) = if let TextPart::Html {
                 html_tokens,
@@ -56,8 +130,9 @@ impl SpamFilterAnalyzeHtml for Server {
             };
 
             let mut has_link_to_img = false;
+            let mut has_large_img = false;
             let mut last_href: Option<Href> = None;
-            let mut html_img_words = 0;
+            let mut html_img_words = 0u64;
             let mut in_head: i32 = 0;
             let mut in_body: i32 = 0;
 
@@ -76,13 +151,29 @@ impl SpamFilterAnalyzeHtml for Server {
                                     None
                                 }
                             }) {
-                                let url = attr.trim().to_lowercase();
-                                let url_parsed = url.parse::<Uri>().ok();
-                                let href = Href {
-                                    host: url_parsed
-                                        .as_ref()
-                                        .and_then(|uri| uri.host().map(Hostname::new)),
-                                    url_parsed,
+                                let url = to_lowercase_cow(attr.trim());
+                                let href = if let Some(parsed) = ctx
+                                    .output
+                                    .urls
+                                    .get(url.as_ref())
+                                    .and_then(|url| url.element.url_parsed.as_ref())
+                                {
+                                    Href {
+                                        original: attr,
+                                        url_parsed: Some(Cow::Borrowed(&parsed.parts)),
+                                        host: Some(Cow::Borrowed(&parsed.host)),
+                                        rewritten: OnceCell::new(),
+                                    }
+                                } else {
+                                    let url_parsed = url.parse::<Uri>().ok();
+                                    Href {
+                                        original: attr,
+                                        host: url_parsed.as_ref().and_then(|uri| {
+                                            uri.host().map(|host| Cow::Owned(Hostname::new(host)))
+                                        }),
+                                        url_parsed: url_parsed.map(Cow::Owned),
+                                        rewritten: OnceCell::new(),
+                                    }
                                 };
 
                                 if is_body_part
@@ -106,8 +197,9 @@ impl SpamFilterAnalyzeHtml for Server {
                             }
                         }
                         IMG if is_body_part => {
-                            let mut img_width = 800;
-                            let mut img_height = 600;
+                            let mut img_width = 800u64;
+                            let mut img_height = 600u64;
+                            let mut has_dimension = false;
 
                             for (attr, value) in attributes {
                                 if let Some(value) =
@@ -117,14 +209,16 @@ impl SpamFilterAnalyzeHtml for Server {
                                         WIDTH => &mut img_width,
                                         HEIGHT => &mut img_height,
                                         SRC => {
-                                            let src = value.to_ascii_lowercase();
-                                            if src.starts_with("data:") && src.contains(";base64,")
+                                            if starts_with_ignore_ascii_case(value, "data:")
+                                                && contains_ignore_ascii_case(value, ";base64,")
                                             {
                                                 // Has Data URI encoding
                                                 ctx.result.add_tag("HAS_DATA_URI");
-                                            } else if src.starts_with("https://")
-                                                || src.starts_with("http://")
-                                            {
+                                            } else if starts_with_ignore_ascii_case(
+                                                value, "https://",
+                                            ) || starts_with_ignore_ascii_case(
+                                                value, "http://",
+                                            ) {
                                                 // Has external image
                                                 ctx.result.add_tag("HAS_EXTERNAL_IMG");
                                             }
@@ -136,14 +230,15 @@ impl SpamFilterAnalyzeHtml for Server {
                                     };
                                     if let Some(pct) = value.strip_suffix('%') {
                                         if let Ok(pct) = pct.trim().parse::<u64>() {
-                                            *dimension = (*dimension * pct) / 100;
+                                            *dimension = dimension.saturating_mul(pct) / 100;
                                         }
                                     } else if let Ok(value) = value.parse::<u64>() {
                                         *dimension = value;
+                                        has_dimension = true;
                                     }
                                 }
                             }
-                            let dimensions = img_width + img_height;
+                            let dimensions = img_width.saturating_add(img_height);
 
                             if last_href.is_some() {
                                 if dimensions >= 210 {
@@ -154,9 +249,16 @@ impl SpamFilterAnalyzeHtml for Server {
                                 }
                             }
 
+                            if has_dimension
+                                && last_href.is_none()
+                                && dimensions >= LARGE_IMAGE_DIMENSIONS
+                            {
+                                has_large_img = true;
+                            }
+
                             if dimensions > 100 {
                                 // We assume that a single picture 100x200 contains approx 3 words of text
-                                html_img_words += dimensions / 100;
+                                html_img_words = html_img_words.saturating_add(dimensions / 100);
                             }
                         }
                         META => {
@@ -172,7 +274,7 @@ impl SpamFilterAnalyzeHtml for Server {
                                             has_equiv_refresh = true;
                                         }
                                     } else if *attr == CONTENT
-                                        && value.to_ascii_lowercase().contains("url=")
+                                        && contains_ignore_ascii_case(value, "url=")
                                     {
                                         has_content_url = true;
                                     }
@@ -193,11 +295,11 @@ impl SpamFilterAnalyzeHtml for Server {
                                     value.as_deref().map(|v| v.trim()).filter(|v| !v.is_empty())
                                 {
                                     if *attr == REL {
-                                        if value.to_ascii_lowercase().contains("stylesheet") {
+                                        if contains_ignore_ascii_case(value, "stylesheet") {
                                             has_rel_style = true;
                                         }
                                     } else if *attr == HREF
-                                        && value.to_ascii_lowercase().contains(".css")
+                                        && contains_ignore_ascii_case(value, ".css")
                                     {
                                         has_href_css = true;
                                     }
@@ -230,9 +332,12 @@ impl SpamFilterAnalyzeHtml for Server {
                         _ => (),
                     },
                     HtmlToken::Text { text } if in_head == 0 => {
-                        if let Some((href_url, href_host)) = last_href
+                        if let Some((href, href_url, href_host)) = last_href
                             .as_ref()
-                            .and_then(|href| Some((href.url_parsed.as_ref()?, href.host.as_ref()?)))
+                            .and_then(|href| {
+                                Some((href, href.url_parsed.as_deref()?, href.host.as_deref()?))
+                            })
+                            .filter(|_| can_contain_url(text))
                         {
                             for token in TypesTokenizer::new(text.as_ref())
                                 .tokenize_numbers(false)
@@ -241,9 +346,13 @@ impl SpamFilterAnalyzeHtml for Server {
                                 .tokenize_emails(true)
                             {
                                 let text_url = match token.word {
-                                    TokenType::Url(url) => url.to_lowercase(),
+                                    TokenType::Url(url) => to_lowercase_cow(url),
                                     TokenType::UrlNoScheme(url) => {
-                                        format!("http://{}", url.to_lowercase())
+                                        let url = to_lowercase_cow(url);
+                                        let mut with_scheme = String::with_capacity(url.len() + 7);
+                                        with_scheme.push_str("http://");
+                                        with_scheme.push_str(url.as_ref());
+                                        Cow::Owned(with_scheme)
                                     }
                                     _ => continue,
                                 };
@@ -271,8 +380,14 @@ impl SpamFilterAnalyzeHtml for Server {
 
                                     if text_url_host.sld_or_default() != href_host.sld_or_default()
                                     {
-                                        // The anchor text contains a different domain than the target URL
-                                        ctx.result.add_tag("PHISHING");
+                                        if let Some(rewriter) = href.rewriter_to(&text_url_host) {
+                                            if !rewriters.contains(rewriter) {
+                                                rewriters.insert(rewriter.to_string());
+                                            }
+                                        } else {
+                                            // The anchor text contains a different domain than the target URL
+                                            ctx.result.add_tag("PHISHING");
+                                        }
                                     }
                                 }
                             }
@@ -283,7 +398,8 @@ impl SpamFilterAnalyzeHtml for Server {
             }
 
             if is_body_part {
-                if in_head != 0 || in_body != 0 {
+                let is_whole = !ctx.input.texts.is_cut(part_id as u32);
+                if is_whole && (in_head != 0 || in_body != 0) {
                     // HTML tags are not properly closed
                     ctx.result.add_tag("HTML_UNBALANCED_TAG");
                 }
@@ -310,6 +426,7 @@ impl SpamFilterAnalyzeHtml for Server {
                 }
 
                 match html_text_chars {
+                    _ if !is_whole => (),
                     0..1024 => {
                         ctx.result.add_tag("HTML_SHORT_1");
                     }
@@ -329,11 +446,32 @@ impl SpamFilterAnalyzeHtml for Server {
                     ctx.result.add_tag("HTML_TEXT_IMG_RATIO");
                 }
 
-                if html_uris > 0 && html_words == 0 {
+                if is_whole && has_large_img && html_text_chars < IMAGE_ONLY_MAX_TEXT {
+                    ctx.result.add_tag("HTML_IMAGE_ONLY");
+                }
+
+                if is_whole && html_uris > 0 && html_words == 0 {
                     // Message only contains URIs in HTML
                     ctx.result.add_tag("BODY_URI_ONLY");
                 }
             }
         }
+
+        rewriters
     }
 }
+
+fn is_ascii_alphanumeric(text: &str) -> bool {
+    text.bytes().all(|ch| ch.is_ascii_alphanumeric())
+}
+
+fn can_contain_url(text: &str) -> bool {
+    text.as_bytes()
+        .iter()
+        .any(|byte| matches!(byte, b'.' | b'['))
+}
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/spam-filter/src/analysis/html/tests.rs"]
+mod tests;

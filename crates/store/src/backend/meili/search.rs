@@ -1,18 +1,22 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use ahash::AHashSet;
-use serde_json::{Map, Value, json};
-
 use crate::{
-    backend::meili::{MeiliSearchResponse, MeiliSearchStore, main::assert_success},
+    backend::meili::{
+        MeiliDocumentsResponse, MeiliSearchResponse, MeiliSearchStore,
+        main::{MAX_TOTAL_HITS, assert_success},
+    },
     search::*,
     write::SearchIndex,
 };
-use std::fmt::{Display, Write};
+use ahash::AHashSet;
+use serde_json::{Map, Value, json};
+use std::{cmp::Ordering, fmt::Write};
+
+const MAX_SEARCH_RESULTS: usize = 10_000;
 
 impl MeiliSearchStore {
     pub async fn index(&self, documents: Vec<IndexDocument>) -> trc::Result<()> {
@@ -51,7 +55,7 @@ impl MeiliSearchStore {
 
             let response = assert_success(
                 self.client
-                    .put(format!(
+                    .post(format!(
                         "{}/indexes/{}/documents",
                         self.url,
                         index.index_name()
@@ -67,17 +71,19 @@ impl MeiliSearchStore {
         Ok(())
     }
 
-    pub async fn query<R: SearchDocumentId>(
+    pub async fn query<R: SearchResults>(
         &self,
         index: SearchIndex,
         filters: &[SearchFilter],
-        sort: &[SearchComparator],
-    ) -> trc::Result<Vec<R>> {
+    ) -> trc::Result<R> {
         let filter_group = build_query(filters);
 
+        if filter_group.q.is_empty() {
+            return self.fetch_documents(index, &filter_group.filter).await;
+        }
+
         let mut body = Map::new();
-        body.insert("limit".to_string(), Value::from(10_000));
-        body.insert("offset".to_string(), Value::from(0));
+        body.insert("limit".to_string(), Value::from(MAX_SEARCH_RESULTS));
         body.insert(
             "attributesToRetrieve".to_string(),
             Value::Array(vec![Value::String("id".to_string())]),
@@ -89,6 +95,10 @@ impl MeiliSearchStore {
 
         if !filter_group.q.is_empty() {
             body.insert("q".to_string(), Value::String(filter_group.q));
+            body.insert(
+                "matchingStrategy".to_string(),
+                Value::String("all".to_string()),
+            );
 
             if !filter_group.search_on.is_empty() {
                 body.insert(
@@ -104,50 +114,121 @@ impl MeiliSearchStore {
             }
         }
 
-        if !sort.is_empty() {
-            let sort_arr: Vec<Value> = sort
-                .iter()
-                .filter_map(|comp| match comp {
-                    SearchComparator::Field { field, ascending } => Some(Value::String(format!(
-                        "{}:{}",
-                        field.field_name(),
-                        if *ascending { "asc" } else { "desc" }
-                    ))),
-                    _ => None,
-                })
-                .collect();
-            if !sort_arr.is_empty() {
-                body.insert("sort".to_string(), Value::Array(sort_arr));
+        let url = format!("{}/indexes/{}/search", self.url, index.index_name());
+        let mut results = R::default();
+        let mut offset = 0;
+
+        loop {
+            body.insert("offset".to_string(), Value::from(offset));
+
+            let resp = assert_success(
+                self.client
+                    .post(&url)
+                    .body(Value::Object(body.clone()).to_string())
+                    .send()
+                    .await,
+            )
+            .await?;
+
+            let text = resp
+                .text()
+                .await
+                .map_err(|err| trc::StoreEvent::MeilisearchError.reason(err))?;
+
+            let hits = serde_json::from_str::<MeiliSearchResponse>(&text)
+                .map_err(|err| {
+                    trc::StoreEvent::MeilisearchError
+                        .reason(err)
+                        .details(text.clone())
+                })?
+                .hits;
+
+            let total = hits.len();
+            for hit in hits {
+                results.insert(hit.id);
+            }
+
+            if total < MAX_SEARCH_RESULTS {
+                break;
+            }
+
+            offset += total;
+
+            if offset >= MAX_TOTAL_HITS as usize {
+                trc::event!(
+                    Store(trc::StoreEvent::MeilisearchError),
+                    Reason = "Search results were truncated",
+                    Index = index.index_name(),
+                    Total = offset,
+                );
+                break;
             }
         }
 
-        let resp = assert_success(
-            self.client
-                .post(format!(
-                    "{}/indexes/{}/search",
-                    self.url,
-                    index.index_name()
-                ))
-                .body(Value::Object(body).to_string())
-                .send()
-                .await,
-        )
-        .await?;
+        Ok(results)
+    }
 
-        let text = resp
-            .text()
-            .await
-            .map_err(|err| trc::StoreEvent::MeilisearchError.reason(err))?;
+    async fn fetch_documents<R: SearchResults>(
+        &self,
+        index: SearchIndex,
+        filter: &str,
+    ) -> trc::Result<R> {
+        let url = format!(
+            "{}/indexes/{}/documents/fetch",
+            self.url,
+            index.index_name()
+        );
+        let mut results = R::default();
+        let mut offset = 0;
 
-        serde_json::from_str::<MeiliSearchResponse>(&text)
-            .map(|results| {
-                results
-                    .hits
-                    .into_iter()
-                    .map(|hit| R::from_u64(hit.id))
-                    .collect()
-            })
-            .map_err(|err| trc::StoreEvent::MeilisearchError.reason(err).details(text))
+        loop {
+            let mut body = Map::new();
+            body.insert("limit".to_string(), Value::from(MAX_SEARCH_RESULTS));
+            body.insert("offset".to_string(), Value::from(offset));
+            body.insert(
+                "fields".to_string(),
+                Value::Array(vec![Value::String("id".to_string())]),
+            );
+
+            if !filter.is_empty() {
+                body.insert("filter".to_string(), Value::String(filter.to_string()));
+            }
+
+            let resp = assert_success(
+                self.client
+                    .post(&url)
+                    .body(Value::Object(body).to_string())
+                    .send()
+                    .await,
+            )
+            .await?;
+
+            let text = resp
+                .text()
+                .await
+                .map_err(|err| trc::StoreEvent::MeilisearchError.reason(err))?;
+
+            let documents = serde_json::from_str::<MeiliDocumentsResponse>(&text)
+                .map_err(|err| {
+                    trc::StoreEvent::MeilisearchError
+                        .reason(err)
+                        .details(text.clone())
+                })?
+                .results;
+
+            let total = documents.len();
+            for document in documents {
+                results.insert(document.id);
+            }
+
+            if total < MAX_SEARCH_RESULTS {
+                break;
+            }
+
+            offset += total;
+        }
+
+        Ok(results)
     }
 
     pub async fn unindex(&self, filter: SearchQuery) -> trc::Result<u64> {
@@ -200,23 +281,13 @@ fn build_query(filters: &[SearchFilter]) -> FilterGroup {
 
     for f in filters {
         match f {
-            SearchFilter::Operator { field, op, value } => {
-                if field.is_text() && matches!(op, SearchOperator::Equal | SearchOperator::Contains)
-                {
-                    let value = match value {
-                        SearchValue::Text { value, .. } => value,
-                        _ => {
-                            debug_assert!(
-                                false,
-                                "Text field search with non-text value is not supported"
-                            );
-                            ""
-                        }
-                    };
-
+            SearchFilter::Text {
+                field, op, value, ..
+            } => {
+                if field.is_text() {
                     search_on.insert(field.field_name());
 
-                    if matches!(op, SearchOperator::Equal) {
+                    if op == &TextMatch::Exact {
                         queries.insert(format!("{value:?}"));
                     } else {
                         for token in value.split_whitespace() {
@@ -232,37 +303,50 @@ fn build_query(filters: &[SearchFilter]) -> FilterGroup {
                         }
                     }
 
-                    match value {
-                        SearchValue::Text { value, .. } => {
-                            filter.push_str(field.field_name());
-                            filter.push(' ');
-                            op.write_meli_op(&mut filter, format!("{value:?}"));
-                        }
-                        SearchValue::KeyValues(kv) => {
-                            let (key, value) = kv.iter().next().unwrap();
-                            filter.push_str(field.field_name());
-                            filter.push('.');
-                            filter.push_str(key);
-                            filter.push(' ');
-                            op.write_meli_op(&mut filter, format!("{value:?}"));
-                        }
-                        SearchValue::Int(v) => {
-                            filter.push_str(field.field_name());
-                            filter.push(' ');
-                            op.write_meli_op(&mut filter, v);
-                        }
-                        SearchValue::Uint(v) => {
-                            filter.push_str(field.field_name());
-                            filter.push(' ');
-                            op.write_meli_op(&mut filter, v);
-                        }
-                        SearchValue::Boolean(v) => {
-                            filter.push_str(field.field_name());
-                            filter.push(' ');
-                            op.write_meli_op(&mut filter, v);
-                        }
+                    filter.push_str(field.field_name());
+                    let _ = write!(filter, " = {value:?}");
+                }
+            }
+            SearchFilter::KeyValue { field, key, op } => {
+                if !filter.is_empty() && !filter.ends_with('(') {
+                    match operator {
+                        SearchFilter::And => filter.push_str(" AND "),
+                        SearchFilter::Or => filter.push_str(" OR "),
+                        _ => (),
                     }
                 }
+
+                filter.push_str(field.field_name());
+                filter.push('.');
+                filter.push_str(key);
+                match op {
+                    KeyValueMatch::Equals(value) => {
+                        let _ = write!(filter, " = {value:?}");
+                    }
+                    KeyValueMatch::Contains(value) => {
+                        let _ = write!(filter, " CONTAINS {value:?}");
+                    }
+                    KeyValueMatch::Exists => {
+                        filter.push_str(" EXISTS");
+                    }
+                }
+            }
+            SearchFilter::Integer { field, op, value } => {
+                if !filter.is_empty() && !filter.ends_with('(') {
+                    match operator {
+                        SearchFilter::And => filter.push_str(" AND "),
+                        SearchFilter::Or => filter.push_str(" OR "),
+                        _ => (),
+                    }
+                }
+
+                filter.push_str(field.field_name());
+                let cmp = match op {
+                    Ordering::Less => "<",
+                    Ordering::Equal => "=",
+                    Ordering::Greater => ">",
+                };
+                let _ = write!(filter, " {cmp} {value}");
             }
             SearchFilter::And | SearchFilter::Or => {
                 if !filter.is_empty() && !filter.ends_with('(') {
@@ -336,28 +420,6 @@ fn build_query(filters: &[SearchFilter]) -> FilterGroup {
         q,
         filter,
         search_on,
-    }
-}
-
-impl SearchOperator {
-    fn write_meli_op(&self, query: &mut String, value: impl Display) {
-        match self {
-            SearchOperator::LowerThan => {
-                let _ = write!(query, "< {value}");
-            }
-            SearchOperator::LowerEqualThan => {
-                let _ = write!(query, "<= {value}");
-            }
-            SearchOperator::GreaterThan => {
-                let _ = write!(query, "> {value}");
-            }
-            SearchOperator::GreaterEqualThan => {
-                let _ = write!(query, ">= {value}");
-            }
-            SearchOperator::Equal | SearchOperator::Contains => {
-                let _ = write!(query, "= {value}");
-            }
-        }
     }
 }
 

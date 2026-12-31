@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -10,57 +10,230 @@ use super::{
 };
 use crate::request::{
     CopyRequestMethod, GetRequestMethod, ParseRequestMethod, QueryChangesRequestMethod,
-    QueryRequestMethod, SetRequestMethod, deserialize::DeserializeArguments,
+    QueryRequestMethod, SetRequestMethod, capability::RequestedCapabilities,
+    deserialize::DeserializeArguments,
 };
+use compact_str::{CompactString, ToCompactString};
+use registry::schema::prelude::ObjectType;
 use serde::{
     Deserialize, Deserializer,
-    de::{self, SeqAccess, Visitor},
+    de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
-use std::fmt::{self, Display};
+use serde_json::value::RawValue;
+use simdutf8::basic::from_utf8;
+use std::{
+    borrow::Cow,
+    fmt::{self, Display, Write},
+    marker::PhantomData,
+};
+use utils::text::{CowStr, utf8_lossy};
+
+const MAX_ERROR_EXCERPT: usize = 1024;
+
+#[derive(Default)]
+pub(crate) struct ErrorText(CompactString);
+
+impl ErrorText {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn capped(err: impl Display) -> CompactString {
+        let mut text = ErrorText::default();
+        let _ = write!(text, "{err}");
+        text.0.shrink_to_fit();
+        text.0
+    }
+}
+
+impl fmt::Write for ErrorText {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let room = MAX_ERROR_EXCERPT.saturating_sub(self.0.len());
+        let excerpt = text
+            .get(..text.floor_char_boundary(room))
+            .unwrap_or_default();
+        self.0.push_str(excerpt);
+        if excerpt.len() == text.len() {
+            Ok(())
+        } else {
+            Err(fmt::Error)
+        }
+    }
+}
+
+pub(crate) fn json_error_event(text: &str) -> trc::JmapEvent {
+    if serde_json::from_str::<IgnoredAny>(text).is_ok() {
+        trc::JmapEvent::NotRequest
+    } else {
+        trc::JmapEvent::NotJson
+    }
+}
 
 impl<'x> Request<'x> {
     pub fn parse(json: &'x [u8], max_calls: usize, max_size: usize) -> trc::Result<Self> {
         if json.len() <= max_size {
-            match serde_json::from_slice::<Request>(json) {
-                Ok(request) => {
-                    if request.method_calls.len() <= max_calls {
+            let request = match from_utf8(json) {
+                Ok(text) => serde_json::from_str::<Request>(text)
+                    .or_else(|err| Self::parse_lenient(text, err)),
+                Err(err) => Err((trc::JmapEvent::NotJson, err.to_compact_string())),
+            };
+            match request {
+                Ok(mut request) => {
+                    if let Some(capability) = request.unknown_capability.take() {
+                        Err(trc::JmapEvent::UnknownCapability
+                            .into_err()
+                            .details(capability))
+                    } else if request.method_calls.len() <= max_calls {
                         Ok(request)
                     } else {
                         Err(trc::LimitEvent::CallsIn.into_err())
                     }
                 }
-                Err(err) => Err(trc::JmapEvent::NotRequest
-                    .into_err()
-                    .reason(err.to_string())
-                    .details(String::from_utf8_lossy(json).into_owned())),
+                Err((event, err)) => {
+                    Err(event
+                        .into_err()
+                        .reason(err)
+                        .details(CompactString::from(utf8_lossy(
+                            json.get(..MAX_ERROR_EXCERPT).unwrap_or(json),
+                        ))))
+                }
             }
         } else {
             Err(trc::LimitEvent::SizeRequest.into_err())
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn parse_lenient(
+        text: &'x str,
+        err: serde_json::Error,
+    ) -> Result<Self, (trc::JmapEvent, CompactString)> {
+        let reason = ErrorText::capped(err);
+        serde_json::from_str::<LenientRequest>(text)
+            .map(|request| request.0)
+            .map_err(|_| (json_error_event(text), reason))
+    }
+
+    pub(crate) fn deserialize_field<A, C>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error>
+    where
+        A: MapAccess<'x>,
+        C: CallList<'x>,
+    {
+        hashify::fnc_map!(key.as_bytes(),
+            b"using" => {
+                let requested = map.next_value::<RequestedCapabilities>()?;
+                self.using = requested.ids;
+                self.unknown_capability = requested.unknown;
+            },
+            b"methodCalls" => {
+                self.method_calls = map.next_value::<C>()?.into_calls();
+            },
+            b"createdIds" => {
+                self.created_ids = map.next_value()?;
+            },
+            _ => {
+                let _ = map.next_value::<IgnoredAny>()?;
+            }
+        );
+
+        Ok(())
+    }
+}
+
+pub(crate) trait CallList<'de>: Deserialize<'de> {
+    fn into_calls(self) -> Vec<Call<RequestMethod<'de>>>;
+}
+
+impl<'de> CallList<'de> for Vec<Call<RequestMethod<'de>>> {
+    fn into_calls(self) -> Vec<Call<RequestMethod<'de>>> {
+        self
+    }
+}
+
+impl<'de> CallList<'de> for Vec<LenientCall<'de>> {
+    fn into_calls(self) -> Vec<Call<RequestMethod<'de>>> {
+        self.into_iter().map(|call| call.0).collect()
     }
 }
 
 impl<'de> DeserializeArguments<'de> for Request<'de> {
     fn deserialize_argument<A>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error>
     where
-        A: serde::de::MapAccess<'de>,
+        A: MapAccess<'de>,
     {
-        hashify::fnc_map!(key.as_bytes(),
-            b"using" => {
-                self.using = map.next_value()?;
-            },
-            b"methodCalls" => {
-                self.method_calls = map.next_value()?;
-            },
-            b"createdIds" => {
-                self.created_ids = map.next_value()?;
-            },
-            _ => {
-                let _ = map.next_value::<serde::de::IgnoredAny>()?;
-            }
-        );
+        self.deserialize_field::<A, Vec<Call<RequestMethod<'de>>>>(key, map)
+    }
+}
 
-        Ok(())
+pub(crate) struct LenientRequest<'x>(pub Request<'x>);
+
+#[repr(transparent)]
+pub(crate) struct LenientCall<'x>(Call<RequestMethod<'x>>);
+
+struct MethodArguments(MethodName);
+
+impl<'de> DeserializeSeed<'de> for MethodArguments {
+    type Value = RequestMethod<'de>;
+
+    #[inline(always)]
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let name = self.0;
+        Ok(match (name.fnc, name.obj) {
+            (MethodFunction::Get, MethodObject::SearchSnippet) => {
+                RequestMethod::SearchSnippet(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::GetAvailability, MethodObject::Principal) => RequestMethod::Get(
+                GetRequestMethod::PrincipalAvailability(Deserialize::deserialize(deserializer)?),
+            ),
+            (MethodFunction::Get, _) => {
+                GetRequestMethod::deserialize_arguments(name, deserializer)?
+            }
+            (MethodFunction::Set, _) => {
+                SetRequestMethod::deserialize_arguments(name, deserializer)?
+            }
+            (MethodFunction::Changes, _) => {
+                RequestMethod::Changes(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::Query, _) => {
+                QueryRequestMethod::deserialize_arguments(name, deserializer)?
+            }
+            (MethodFunction::QueryChanges, _) => {
+                QueryChangesRequestMethod::deserialize_arguments(name, deserializer)?
+            }
+            (MethodFunction::Copy, _) => {
+                CopyRequestMethod::deserialize_arguments(name, deserializer)?
+            }
+            (MethodFunction::Parse, MethodObject::Mdn) => {
+                RequestMethod::MdnParse(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::Parse, _) => {
+                ParseRequestMethod::deserialize_arguments(name, deserializer)?
+            }
+            (MethodFunction::Send, MethodObject::Mdn) => {
+                RequestMethod::MdnSend(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::Import, MethodObject::Email) => {
+                RequestMethod::ImportEmail(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::Lookup, MethodObject::Blob) => {
+                RequestMethod::LookupBlob(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::Upload, MethodObject::Blob) => {
+                RequestMethod::UploadBlob(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::Validate, MethodObject::SieveScript) => {
+                RequestMethod::ValidateScript(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::RegistrationOptions, MethodObject::Registry(ObjectType::Passkey)) => {
+                RequestMethod::PasskeyRegistrationOptions(Deserialize::deserialize(deserializer)?)
+            }
+            (MethodFunction::Echo, MethodObject::Core) => {
+                RequestMethod::Echo(Deserialize::deserialize(deserializer)?)
+            }
+            _ => RequestMethod::not_offered(name, deserializer)?,
+        })
     }
 }
 
@@ -78,614 +251,21 @@ impl<'de> Visitor<'de> for CallVisitor {
         V: SeqAccess<'de>,
     {
         let method_name = seq
-            .next_element::<std::borrow::Cow<str>>()?
+            .next_element::<CowStr>()?
+            .map(|name| name.0)
             .ok_or_else(|| de::Error::invalid_length(0, &self))?;
-        let name = match MethodName::parse(method_name.as_ref()) {
-            Some(name) => name,
+        let (name, method) = match MethodName::parse(method_name.as_ref()) {
+            Some(name) => match seq.next_element_seed(MethodArguments(name)) {
+                Ok(Some(method)) => (name, method),
+                Err(err) => (name, RequestMethod::invalid(err)),
+                Ok(None) => {
+                    return Err(de::Error::invalid_length(1, &self));
+                }
+            },
             None => {
-                // Ignore the rest of the call
-                let _ = seq
-                    .next_element::<serde::de::IgnoredAny>()?
+                seq.next_element::<IgnoredAny>()?
                     .ok_or_else(|| de::Error::invalid_length(1, &self))?;
-                let id = seq
-                    .next_element::<String>()?
-                    .ok_or_else(|| de::Error::invalid_length(2, &self))?;
-
-                return Ok(Call {
-                    id,
-                    method: RequestMethod::Error(
-                        trc::JmapEvent::UnknownMethod
-                            .into_err()
-                            .details(method_name.to_string()),
-                    ),
-                    name: MethodName::error(),
-                });
-            }
-        };
-
-        let method = match (&name.fnc, &name.obj) {
-            (MethodFunction::Get, MethodObject::Email) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Email(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Mailbox) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Mailbox(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Thread) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Thread(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Identity) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Identity(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::EmailSubmission) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::EmailSubmission(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::PushSubscription) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::PushSubscription(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::VacationResponse) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::VacationResponse(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::SieveScript) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Sieve(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Principal) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Principal(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Quota) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Quota(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Blob) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Blob(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Calendar) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Calendar(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::CalendarEvent) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::CalendarEvent(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::CalendarEventNotification) => {
-                match seq.next_element() {
-                    Ok(Some(value)) => {
-                        RequestMethod::Get(GetRequestMethod::CalendarEventNotification(value))
-                    }
-                    Err(err) => RequestMethod::invalid(err),
-                    Ok(None) => {
-                        return Err(de::Error::invalid_length(1, &self));
-                    }
-                }
-            }
-            (MethodFunction::Get, MethodObject::ParticipantIdentity) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::ParticipantIdentity(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::AddressBook) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::AddressBook(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::ContactCard) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::ContactCard(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::FileNode) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::FileNode(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::ShareNotification) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::ShareNotification(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::SearchSnippet) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::SearchSnippet(value),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Get, MethodObject::Registry(_)) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Get(GetRequestMethod::Registry(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::Email) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::Email(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::Mailbox) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::Mailbox(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::Identity) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::Identity(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::EmailSubmission) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::EmailSubmission(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::PushSubscription) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::PushSubscription(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::VacationResponse) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::VacationResponse(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::SieveScript) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::Sieve(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::Calendar) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::Calendar(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::CalendarEvent) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::CalendarEvent(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::CalendarEventNotification) => {
-                match seq.next_element() {
-                    Ok(Some(value)) => {
-                        RequestMethod::Set(SetRequestMethod::CalendarEventNotification(value))
-                    }
-                    Err(err) => RequestMethod::invalid(err),
-                    Ok(None) => {
-                        return Err(de::Error::invalid_length(1, &self));
-                    }
-                }
-            }
-            (MethodFunction::Set, MethodObject::ParticipantIdentity) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::ParticipantIdentity(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::AddressBook) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::AddressBook(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::ContactCard) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::ContactCard(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::FileNode) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::FileNode(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::ShareNotification) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::ShareNotification(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Set, MethodObject::Registry(_)) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Set(SetRequestMethod::Registry(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::Email) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::Email(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::Mailbox) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::Mailbox(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::EmailSubmission) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::EmailSubmission(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::SieveScript) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::Sieve(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::Principal) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::Principal(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::Quota) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::Quota(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::Calendar) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::Calendar(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::CalendarEvent) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::CalendarEvent(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::CalendarEventNotification) => {
-                match seq.next_element() {
-                    Ok(Some(value)) => {
-                        RequestMethod::Query(QueryRequestMethod::CalendarEventNotification(value))
-                    }
-                    Err(err) => RequestMethod::invalid(err),
-                    Ok(None) => {
-                        return Err(de::Error::invalid_length(1, &self));
-                    }
-                }
-            }
-            (MethodFunction::Query, MethodObject::AddressBook) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::AddressBook(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::ContactCard) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::ContactCard(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::FileNode) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::FileNode(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::ShareNotification) => match seq.next_element() {
-                Ok(Some(value)) => {
-                    RequestMethod::Query(QueryRequestMethod::ShareNotification(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Query, MethodObject::Registry(_)) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Query(QueryRequestMethod::Registry(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::Email) => match seq.next_element() {
-                Ok(Some(value)) => {
-                    RequestMethod::QueryChanges(QueryChangesRequestMethod::Email(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::Mailbox) => match seq.next_element() {
-                Ok(Some(value)) => {
-                    RequestMethod::QueryChanges(QueryChangesRequestMethod::Mailbox(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::EmailSubmission) => {
-                match seq.next_element() {
-                    Ok(Some(value)) => RequestMethod::QueryChanges(
-                        QueryChangesRequestMethod::EmailSubmission(value),
-                    ),
-                    Err(err) => RequestMethod::invalid(err),
-                    Ok(None) => {
-                        return Err(de::Error::invalid_length(1, &self));
-                    }
-                }
-            }
-            (MethodFunction::QueryChanges, MethodObject::Principal) => match seq.next_element() {
-                Ok(Some(value)) => {
-                    RequestMethod::QueryChanges(QueryChangesRequestMethod::Principal(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::Quota) => match seq.next_element() {
-                Ok(Some(value)) => {
-                    RequestMethod::QueryChanges(QueryChangesRequestMethod::Quota(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::CalendarEvent) => match seq.next_element()
-            {
-                Ok(Some(value)) => {
-                    RequestMethod::QueryChanges(QueryChangesRequestMethod::CalendarEvent(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::CalendarEventNotification) => {
-                match seq.next_element() {
-                    Ok(Some(value)) => RequestMethod::QueryChanges(
-                        QueryChangesRequestMethod::CalendarEventNotification(value),
-                    ),
-                    Err(err) => RequestMethod::invalid(err),
-                    Ok(None) => {
-                        return Err(de::Error::invalid_length(1, &self));
-                    }
-                }
-            }
-            (MethodFunction::QueryChanges, MethodObject::ContactCard) => match seq.next_element() {
-                Ok(Some(value)) => {
-                    RequestMethod::QueryChanges(QueryChangesRequestMethod::ContactCard(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::FileNode) => match seq.next_element() {
-                Ok(Some(value)) => {
-                    RequestMethod::QueryChanges(QueryChangesRequestMethod::FileNode(value))
-                }
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::QueryChanges, MethodObject::ShareNotification) => {
-                match seq.next_element() {
-                    Ok(Some(value)) => RequestMethod::QueryChanges(
-                        QueryChangesRequestMethod::ShareNotification(value),
-                    ),
-                    Err(err) => RequestMethod::invalid(err),
-                    Ok(None) => {
-                        return Err(de::Error::invalid_length(1, &self));
-                    }
-                }
-            }
-            (MethodFunction::Changes, _) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Changes(value),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Copy, MethodObject::Email) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Copy(CopyRequestMethod::Email(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Copy, MethodObject::Blob) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Copy(CopyRequestMethod::Blob(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Copy, MethodObject::CalendarEvent) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Copy(CopyRequestMethod::CalendarEvent(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Copy, MethodObject::ContactCard) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Copy(CopyRequestMethod::ContactCard(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Copy, MethodObject::FileNode) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Copy(CopyRequestMethod::FileNode(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Lookup, MethodObject::Blob) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::LookupBlob(value),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Upload, MethodObject::Blob) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::UploadBlob(value),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Import, MethodObject::Email) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::ImportEmail(value),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Parse, MethodObject::Email) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Parse(ParseRequestMethod::Email(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Parse, MethodObject::CalendarEvent) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Parse(ParseRequestMethod::CalendarEvent(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Parse, MethodObject::ContactCard) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Parse(ParseRequestMethod::ContactCard(value)),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::GetAvailability, MethodObject::Principal) => {
-                match seq.next_element() {
-                    Ok(Some(value)) => {
-                        RequestMethod::Get(GetRequestMethod::PrincipalAvailability(value))
-                    }
-                    Err(err) => RequestMethod::invalid(err),
-                    Ok(None) => {
-                        return Err(de::Error::invalid_length(1, &self));
-                    }
-                }
-            }
-            (MethodFunction::Validate, MethodObject::SieveScript) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::ValidateScript(value),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            (MethodFunction::Echo, MethodObject::Core) => match seq.next_element() {
-                Ok(Some(value)) => RequestMethod::Echo(value),
-                Err(err) => RequestMethod::invalid(err),
-                Ok(None) => {
-                    return Err(de::Error::invalid_length(1, &self));
-                }
-            },
-            _ => {
-                return Err(de::Error::custom(format!(
-                    "Invalid method function/object combination: {}",
-                    method_name
-                )));
+                (MethodName::error(), RequestMethod::unknown(method_name))
             }
         };
 
@@ -697,13 +277,114 @@ impl<'de> Visitor<'de> for CallVisitor {
     }
 }
 
+struct LenientCallVisitor;
+
+impl<'de> Visitor<'de> for LenientCallVisitor {
+    type Value = LenientCall<'de>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("an array with 3 elements")
+    }
+
+    fn visit_seq<V>(self, mut seq: V) -> Result<LenientCall<'de>, V::Error>
+    where
+        V: SeqAccess<'de>,
+    {
+        let method_name = seq
+            .next_element::<CowStr>()?
+            .map(|name| name.0)
+            .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+        let arguments = seq
+            .next_element::<&'de RawValue>()?
+            .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+        let id = seq
+            .next_element::<String>()?
+            .ok_or_else(|| de::Error::invalid_length(2, &self))?;
+        let (name, method) = match MethodName::parse(method_name.as_ref()) {
+            Some(name) => {
+                let mut deserializer = serde_json::Deserializer::from_str(arguments.get());
+                match MethodArguments(name).deserialize(&mut deserializer) {
+                    Ok(method) => (name, method),
+                    Err(err) => (name, RequestMethod::invalid(err)),
+                }
+            }
+            None => (MethodName::error(), RequestMethod::unknown(method_name)),
+        };
+
+        Ok(LenientCall(Call { id, method, name }))
+    }
+}
+
+impl<'de> Deserialize<'de> for LenientCall<'de> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(LenientCallVisitor)
+    }
+}
+
 impl RequestMethod<'_> {
     fn invalid(err: impl Display) -> Self {
         RequestMethod::Error(
             trc::JmapEvent::InvalidArguments
                 .into_err()
-                .details(err.to_string()),
+                .details(ErrorText::capped(err)),
         )
+    }
+
+    pub(super) fn not_offered<'de, D>(name: MethodName, deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        IgnoredAny::deserialize(deserializer)?;
+        Ok(RequestMethod::unknown(name.as_str()))
+    }
+
+    fn unknown(method_name: Cow<'_, str>) -> Self {
+        RequestMethod::Error(
+            trc::JmapEvent::UnknownMethod
+                .into_err()
+                .details(method_name.into_owned()),
+        )
+    }
+}
+
+struct RequestVisitor<C> {
+    _calls: PhantomData<C>,
+}
+
+impl<'de, C: CallList<'de>> Visitor<'de> for RequestVisitor<C> {
+    type Value = Request<'de>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a JMAP request object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut target = Request::default();
+        let mut has_using = false;
+        let mut has_method_calls = false;
+
+        while let Some(CowStr(key)) = map.next_key()? {
+            match key.as_ref() {
+                "using" => has_using = true,
+                "methodCalls" => has_method_calls = true,
+                _ => {}
+            }
+            target.deserialize_field::<A, C>(&key, &mut map)?;
+        }
+
+        if !has_using || !has_method_calls {
+            return Err(de::Error::custom(
+                "Request is missing the \"using\" or \"methodCalls\" property.",
+            ));
+        }
+
+        Ok(target)
     }
 }
 
@@ -712,45 +393,22 @@ impl<'de> Deserialize<'de> for Request<'de> {
     where
         D: Deserializer<'de>,
     {
-        struct RequestVisitor;
+        deserializer.deserialize_map(RequestVisitor::<Vec<Call<RequestMethod<'de>>>> {
+            _calls: PhantomData,
+        })
+    }
+}
 
-        impl<'de> Visitor<'de> for RequestVisitor {
-            type Value = Request<'de>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a JMAP request object")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-            where
-                A: de::MapAccess<'de>,
-            {
-                let mut target = Request::default();
-                let mut has_using = false;
-                let mut has_method_calls = false;
-
-                while let Some(key) = map.next_key::<&str>()? {
-                    match key {
-                        "using" => has_using = true,
-                        "methodCalls" => has_method_calls = true,
-                        _ => {}
-                    }
-                    target
-                        .deserialize_argument(key, &mut map)
-                        .map_err(de::Error::custom)?;
-                }
-
-                if !has_using || !has_method_calls {
-                    return Err(de::Error::custom(
-                        "Request is missing the \"using\" or \"methodCalls\" property.",
-                    ));
-                }
-
-                Ok(target)
-            }
-        }
-
-        deserializer.deserialize_map(RequestVisitor)
+impl<'de> Deserialize<'de> for LenientRequest<'de> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer
+            .deserialize_map(RequestVisitor::<Vec<LenientCall<'de>>> {
+                _calls: PhantomData,
+            })
+            .map(LenientRequest)
     }
 }
 
@@ -763,186 +421,7 @@ impl<'de> Deserialize<'de> for Call<RequestMethod<'de>> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::request::Request;
-
-    const TEST: &str = r#"
-    {
-        "using": [ "urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail" ],
-        "methodCalls": [
-          [ "method1", {
-            "arg1": "arg1data",
-            "arg2": "arg2data"
-          }, "c1" ],
-          [ "Core/echo", {
-            "hello": true,
-            "high": 5
-          }, "c2" ],
-          [ "method3", {"hello": [{"a": {"b": true}}]}, "c3" ]
-        ],
-        "createdIds": {
-            "c1": "m1",
-            "c2": "m2"
-        }
-      }
-    "#;
-
-    const TEST1: &str = r#"
-    {
-    "using": [
-        "urn:ietf:params:jmap:core",
-        "urn:ietf:params:jmap:mail"
-    ],
-    "methodCalls": [
-        [
-        "Email/query",
-        {
-            "accountId": "0",
-            "filter": { "conditions": [ { "hasKeyword": "music", "maxSize": 455 }, { "hasKeyword": "video" }, { "operator": "AND", "conditions": [ { "subject": "test" }, { "minSize": 100 } ] } ], "operator": "OR" },
-            "sort": [
-            {
-                "property": "subject",
-                "isAscending": true
-            },
-            {
-                "property": "allInThreadHaveKeyword",
-                "isAscending": false,
-                "keyword": "$seen"
-            },
-            {
-                "keyword": "$junk",
-                "property": "someInThreadHaveKeyword",
-                "collation": "i;octet",
-                "isAscending": false
-            }
-            ],
-            "position": 0,
-            "limit": 10
-        },
-        "c1"
-        ]
-    ],
-    "createdIds": {}
-    }
-    "#;
-
-    const TEST2: &str = r##"
-    {
-        "using": [
-          "urn:ietf:params:jmap:submission",
-          "urn:ietf:params:jmap:mail",
-          "urn:ietf:params:jmap:core"
-        ],
-        "methodCalls": [
-          [
-            "Email/set",
-            {
-              "accountId": "c",
-              "create": {
-                "c37ee58b-e224-4799-88e6-1d7484e3b782": {
-                  "mailboxIds": {
-                    "9": true
-                  },
-                  "subject": "test",
-                  "from": [
-                    {
-                      "name": "Foo",
-                      "email": "foo@bar.com"
-                    }
-                  ],
-                  "to": [
-                    {
-                      "name": null,
-                      "email": "bar@foo.com"
-                    }
-                  ],
-                  "cc": [],
-                  "bcc": [],
-                  "replyTo": [
-                    {
-                      "name": null,
-                      "email": "foo@bar.com"
-                    }
-                  ],
-                  "htmlBody": [
-                    {
-                      "partId": "c37ee58b-e224-4799-88e6-1d7484e3b782",
-                      "type": "text/html"
-                    }
-                  ],
-                  "bodyValues": {
-                    "c37ee58b-e224-4799-88e6-1d7484e3b782": {
-                      "value": "<p>test email<br></p>",
-                      "isEncodingProblem": false,
-                      "isTruncated": false
-                    }
-                  },
-                  "header:User-Agent:asText": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/113.0"
-                }
-              }
-            },
-            "c0"
-          ],
-          [
-            "EmailSubmission/set",
-            {
-              "accountId": "c",
-              "create": {
-                "c37ee58b-e224-4799-88e6-1d7484e3b782": {
-                  "identityId": "a",
-                  "emailId": "#c37ee58b-e224-4799-88e6-1d7484e3b782",
-                  "envelope": {
-                    "mailFrom": {
-                      "email": "foo@bar.com"
-                    },
-                    "rcptTo": [
-                      {
-                        "email": "bar@foo.com"
-                      }
-                    ]
-                  }
-                }
-              },
-              "onSuccessUpdateEmail": {
-                "#c37ee58b-e224-4799-88e6-1d7484e3b782": {
-                  "mailboxIds/d": true,
-                  "mailboxIds/9": null,
-                  "keywords/$seen": true,
-                  "keywords/$draft": null
-                }
-              }
-            },
-            "c1"
-          ]
-        ]
-      }
-    "##;
-
-    const TEST_ESCAPED_SOLIDUS: &str = r#"
-    {
-        "using": [ "urn:ietf:params:jmap:core" ],
-        "methodCalls": [
-          [ "Core\/echo", { "hello": true }, "c1" ]
-        ]
-      }
-    "#;
-
-    #[test]
-    fn parse_request() {
-        println!("{:#?}", Request::parse(TEST.as_bytes(), 10, 10240));
-        println!("{:#?}", Request::parse(TEST1.as_bytes(), 10, 10240));
-        println!("{:#?}", Request::parse(TEST2.as_bytes(), 10, 10240));
-    }
-
-    #[test]
-    fn parse_method_name_with_escaped_solidus() {
-        let request = Request::parse(TEST_ESCAPED_SOLIDUS.as_bytes(), 10, 10240)
-            .expect("escaped solidus in method name must parse");
-        assert_eq!(request.method_calls.len(), 1);
-        assert!(matches!(
-            request.method_calls[0].method,
-            super::RequestMethod::Echo(_)
-        ));
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/jmap-proto/src/request/parser/tests.rs"]
+mod tests;

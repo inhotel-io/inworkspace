@@ -1,18 +1,23 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
     object::{
-        AnyId, JmapObject, JmapObjectId, JmapRight, JmapSharedObject, MaybeReference, parse_ref,
+        AnyId, JmapObject, JmapObjectId, JmapRight, JmapSharedObject,
+        metadata::{MetadataFilter, MetadataProperty, MetadataRoot},
+        parse_ref,
+        pointer::PointerProperty,
     },
     request::{deserialize::DeserializeArguments, reference::MaybeIdReference},
 };
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Property};
+use jmap_tools::{Element, JsonPointer, Key, PointerDepth, Property};
+use serde::{Serialize, Serializer};
 use std::{borrow::Cow, str::FromStr};
-use types::{acl::Acl, id::Id, special_use::SpecialUse};
+use types::{acl::Acl, id::Id, special_use::SpecialUse, text::Text};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, Default)]
 pub struct Mailbox;
@@ -31,6 +36,8 @@ pub enum MailboxProperty {
     ShareWith,
     MyRights,
     IsSubscribed,
+    Metadata,
+    PrivateMetadata,
 
     // Other
     IdValue(Id),
@@ -50,6 +57,7 @@ pub enum MailboxRight {
     MaySubmit,
     MayDelete,
     MayShare,
+    MaySetMetadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -59,59 +67,41 @@ pub enum MailboxValue {
     Role(SpecialUse),
 }
 
-impl Property for MailboxProperty {
-    fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        let allow_patch = key.is_none();
-        if let Some(Key::Property(key)) = key {
-            match key.patch_or_prop() {
-                MailboxProperty::ShareWith => {
-                    Id::from_str(value).ok().map(MailboxProperty::IdValue)
-                }
-                _ => MailboxProperty::parse(value, allow_patch),
-            }
-        } else {
-            MailboxProperty::parse(value, allow_patch)
-        }
+property_names!(MailboxProperty {
+    "id" => Id,
+    "name" => Name,
+    "parentId" => ParentId,
+    "role" => Role,
+    "sortOrder" => SortOrder,
+    "totalEmails" => TotalEmails,
+    "unreadEmails" => UnreadEmails,
+    "totalThreads" => TotalThreads,
+    "unreadThreads" => UnreadThreads,
+    "shareWith" => ShareWith,
+    "myRights" => MyRights,
+    "isSubscribed" => IsSubscribed,
+    "metadata" => Metadata,
+    "privateMetadata" => PrivateMetadata,
+    rights MailboxRight {
+        "mayReadItems" => MayReadItems,
+        "mayAddItems" => MayAddItems,
+        "mayRemoveItems" => MayRemoveItems,
+        "maySetSeen" => MaySetSeen,
+        "maySetKeywords" => MaySetKeywords,
+        "mayCreateChild" => MayCreateChild,
+        "mayRename" => MayRename,
+        "maySubmit" => MaySubmit,
+        "mayDelete" => MayDelete,
+        "mayShare" => MayShare,
+        "maySetMetadata" => MaySetMetadata,
     }
+    dynamic {
+        IdValue(id) => Text::Id(*id),
+        Pointer(pointer) => Text::Display(pointer),
+    }
+});
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            MailboxProperty::Id => "id",
-            MailboxProperty::IsSubscribed => "isSubscribed",
-            MailboxProperty::MyRights => "myRights",
-            MailboxProperty::Name => "name",
-            MailboxProperty::ParentId => "parentId",
-            MailboxProperty::Role => "role",
-            MailboxProperty::SortOrder => "sortOrder",
-            MailboxProperty::TotalEmails => "totalEmails",
-            MailboxProperty::TotalThreads => "totalThreads",
-            MailboxProperty::UnreadEmails => "unreadEmails",
-            MailboxProperty::UnreadThreads => "unreadThreads",
-            MailboxProperty::ShareWith => "shareWith",
-            MailboxProperty::Rights(mailbox_right) => mailbox_right.as_str(),
-            MailboxProperty::Pointer(json_pointer) => return json_pointer.to_string().into(),
-            MailboxProperty::IdValue(id) => return id.to_string().into(),
-        }
-        .into()
-    }
-}
-
-impl MailboxRight {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            MailboxRight::MayReadItems => "mayReadItems",
-            MailboxRight::MayAddItems => "mayAddItems",
-            MailboxRight::MayRemoveItems => "mayRemoveItems",
-            MailboxRight::MaySetSeen => "maySetSeen",
-            MailboxRight::MaySetKeywords => "maySetKeywords",
-            MailboxRight::MayCreateChild => "mayCreateChild",
-            MailboxRight::MayRename => "mayRename",
-            MailboxRight::MaySubmit => "maySubmit",
-            MailboxRight::MayDelete => "mayDelete",
-            MailboxRight::MayShare => "mayShare",
-        }
-    }
-}
+shared_property!(MailboxProperty, MailboxRight);
 
 impl Element for MailboxValue {
     type Property = MailboxProperty;
@@ -119,11 +109,9 @@ impl Element for MailboxValue {
     fn try_parse<P>(key: &Key<'_, Self::Property>, value: &str) -> Option<Self> {
         if let Key::Property(prop) = key {
             match prop.patch_or_prop() {
-                MailboxProperty::Id | MailboxProperty::ParentId => match parse_ref(value) {
-                    MaybeReference::Value(v) => Some(MailboxValue::Id(v)),
-                    MaybeReference::Reference(v) => Some(MailboxValue::IdReference(v)),
-                    MaybeReference::ParseError => None,
-                },
+                MailboxProperty::Id | MailboxProperty::ParentId => {
+                    parse_ref(value, MailboxValue::Id, MailboxValue::IdReference)
+                }
                 MailboxProperty::Role => SpecialUse::parse(value).map(MailboxValue::Role),
                 _ => None,
             }
@@ -132,57 +120,17 @@ impl Element for MailboxValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            MailboxValue::Id(id) => id.to_string().into(),
-            MailboxValue::IdReference(r) => format!("#{r}").into(),
-            MailboxValue::Role(special_use) => special_use.as_str().unwrap_or_default().into(),
-        }
-    }
+    value_text!();
 }
 
-impl MailboxProperty {
-    fn parse(value: &str, allow_patch: bool) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"id" => MailboxProperty::Id,
-            b"name" => MailboxProperty::Name,
-            b"parentId" => MailboxProperty::ParentId,
-            b"role" => MailboxProperty::Role,
-            b"sortOrder" => MailboxProperty::SortOrder,
-            b"totalEmails" => MailboxProperty::TotalEmails,
-            b"unreadEmails" => MailboxProperty::UnreadEmails,
-            b"totalThreads" => MailboxProperty::TotalThreads,
-            b"unreadThreads" => MailboxProperty::UnreadThreads,
-            b"shareWith" => MailboxProperty::ShareWith,
-            b"myRights" => MailboxProperty::MyRights,
-            b"mayReadItems" => MailboxProperty::Rights(MailboxRight::MayReadItems),
-            b"mayAddItems" => MailboxProperty::Rights(MailboxRight::MayAddItems),
-            b"mayRemoveItems" => MailboxProperty::Rights(MailboxRight::MayRemoveItems),
-            b"maySetSeen" => MailboxProperty::Rights(MailboxRight::MaySetSeen),
-            b"maySetKeywords" => MailboxProperty::Rights(MailboxRight::MaySetKeywords),
-            b"mayCreateChild" => MailboxProperty::Rights(MailboxRight::MayCreateChild),
-            b"mayRename" => MailboxProperty::Rights(MailboxRight::MayRename),
-            b"maySubmit" => MailboxProperty::Rights(MailboxRight::MaySubmit),
-            b"mayDelete" => MailboxProperty::Rights(MailboxRight::MayDelete),
-            b"mayShare" => MailboxProperty::Rights(MailboxRight::MayShare),
-            b"isSubscribed" => MailboxProperty::IsSubscribed,
-        )
-        .or_else(|| {
-            if allow_patch && value.contains('/') {
-                MailboxProperty::Pointer(JsonPointer::parse(value)).into()
-            } else {
-                None
+impl MailboxValue {
+    pub fn text(&self) -> Text<'_> {
+        match self {
+            MailboxValue::Id(id) => Text::Id(*id),
+            MailboxValue::IdReference(r) => Text::Reference(r),
+            MailboxValue::Role(special_use) => {
+                Text::Static(special_use.as_str().unwrap_or_default())
             }
-        })
-    }
-
-    fn patch_or_prop(&self) -> &MailboxProperty {
-        if let MailboxProperty::Pointer(ptr) = self
-            && let Some(JsonPointerItem::Key(Key::Property(prop))) = ptr.last()
-        {
-            prop
-        } else {
-            self
         }
     }
 }
@@ -234,14 +182,6 @@ impl<'de> DeserializeArguments<'de> for MailboxQueryArguments {
     }
 }
 
-impl FromStr for MailboxProperty {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        MailboxProperty::parse(s, false).ok_or(())
-    }
-}
-
 impl JmapObject for Mailbox {
     type Property = MailboxProperty;
 
@@ -264,42 +204,13 @@ impl JmapObject for Mailbox {
     type ParseArguments = ();
 
     const ID_PROPERTY: Self::Property = MailboxProperty::Id;
+    const HAS_PARENT: bool = true;
 }
 
 impl JmapSharedObject for Mailbox {
     type Right = MailboxRight;
 
     const SHARE_WITH_PROPERTY: Self::Property = MailboxProperty::ShareWith;
-}
-
-impl From<Id> for MailboxProperty {
-    fn from(id: Id) -> Self {
-        MailboxProperty::IdValue(id)
-    }
-}
-
-impl TryFrom<MailboxProperty> for Id {
-    type Error = ();
-
-    fn try_from(value: MailboxProperty) -> Result<Self, Self::Error> {
-        if let MailboxProperty::IdValue(id) = value {
-            Ok(id)
-        } else {
-            Err(())
-        }
-    }
-}
-
-impl TryFrom<MailboxProperty> for MailboxRight {
-    type Error = ();
-
-    fn try_from(value: MailboxProperty) -> Result<Self, Self::Error> {
-        if let MailboxProperty::Rights(right) = value {
-            Ok(right)
-        } else {
-            Err(())
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,6 +220,7 @@ pub enum MailboxFilter {
     Role(Option<SpecialUse>),
     HasAnyRole(bool),
     IsSubscribed(bool),
+    Metadata(MetadataFilter),
     _T(String),
 }
 
@@ -342,8 +254,13 @@ impl<'de> DeserializeArguments<'de> for MailboxFilter {
                 *self = MailboxFilter::IsSubscribed(map.next_value()?);
             },
             _ => {
-                *self = MailboxFilter::_T(key.to_string());
-                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                *self = match MetadataFilter::try_deserialize(key, map)? {
+                    Some(filter) => MailboxFilter::Metadata(filter),
+                    None => {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        MailboxFilter::_T(key.to_string())
+                    }
+                };
             }
         );
 
@@ -357,7 +274,7 @@ impl<'de> DeserializeArguments<'de> for MailboxComparator {
         A: serde::de::MapAccess<'de>,
     {
         if key == "property" {
-            let value = map.next_value::<Cow<str>>()?;
+            let value = map.next_value::<CowStr>()?.0;
             hashify::fnc_map!(value.as_bytes(),
                 b"sortOrder" => {
                     *self = MailboxComparator::SortOrder;
@@ -369,7 +286,7 @@ impl<'de> DeserializeArguments<'de> for MailboxComparator {
                     *self = MailboxComparator::ParentId;
                 },
                 _ => {
-                    *self = MailboxComparator::_T(key.to_string());
+                    *self = MailboxComparator::_T(value.into_owned());
                 }
             );
         } else {
@@ -399,7 +316,7 @@ impl<'de> serde::Deserialize<'de> for RoleWrapper {
     where
         D: serde::Deserializer<'de>,
     {
-        SpecialUse::parse(<&str>::deserialize(deserializer)?)
+        SpecialUse::parse(&CowStr::deserialize(deserializer)?.0)
             .map(RoleWrapper)
             .ok_or_else(|| serde::de::Error::custom("invalid JMAP role"))
     }
@@ -411,40 +328,7 @@ impl From<Id> for MailboxValue {
     }
 }
 
-impl JmapObjectId for MailboxValue {
-    fn as_id(&self) -> Option<Id> {
-        if let MailboxValue::Id(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        if let MailboxValue::Id(id) = self {
-            Some(AnyId::Id(*id))
-        } else {
-            None
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        if let MailboxValue::IdReference(r) = self {
-            Some(r)
-        } else {
-            None
-        }
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(id) = new_id {
-            *self = MailboxValue::Id(id);
-            true
-        } else {
-            false
-        }
-    }
-}
+jmap_object_ids!(MailboxValue { id Id reference IdReference });
 
 impl JmapRight for MailboxRight {
     fn to_acl(&self) -> &'static [Acl] {
@@ -459,58 +343,11 @@ impl JmapRight for MailboxRight {
             MailboxRight::MaySubmit => &[Acl::Submit],
             MailboxRight::MayDelete => &[Acl::Delete],
             MailboxRight::MayShare => &[Acl::Share],
+            MailboxRight::MaySetMetadata => &[Acl::ModifyMetadata],
         }
     }
 
     fn all_rights() -> &'static [Self] {
-        &[
-            MailboxRight::MayReadItems,
-            MailboxRight::MayAddItems,
-            MailboxRight::MayRemoveItems,
-            MailboxRight::MaySetSeen,
-            MailboxRight::MaySetKeywords,
-            MailboxRight::MayCreateChild,
-            MailboxRight::MayRename,
-            MailboxRight::MaySubmit,
-            MailboxRight::MayDelete,
-            MailboxRight::MayShare,
-        ]
-    }
-}
-
-impl From<MailboxRight> for MailboxProperty {
-    fn from(right: MailboxRight) -> Self {
-        MailboxProperty::Rights(right)
-    }
-}
-
-impl JmapObjectId for MailboxProperty {
-    fn as_id(&self) -> Option<Id> {
-        if let MailboxProperty::IdValue(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        if let MailboxProperty::IdValue(id) = self {
-            Some(AnyId::Id(*id))
-        } else {
-            None
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(id) = new_id {
-            *self = MailboxProperty::IdValue(id);
-            true
-        } else {
-            false
-        }
+        Self::ALL
     }
 }

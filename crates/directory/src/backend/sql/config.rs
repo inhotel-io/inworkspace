@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -32,7 +32,13 @@ impl SqlDirectory {
                 if data_store.is_sql() {
                     data_store.clone()
                 } else {
-                    return Err("The configured data store is not compatible with the SQL directory backend.".to_string());
+                    return Err(concat!(
+                        "This directory is set to store accounts in the main data store, ",
+                        "but the configured data store is not an SQL database. ",
+                        "Either select an SQL data store or configure a separate SQL ",
+                        "database for this directory."
+                    )
+                    .to_string());
                 }
             }
             _ => {

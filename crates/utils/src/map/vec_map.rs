@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -290,6 +290,25 @@ impl<K: Archive + Eq + PartialEq, V: Archive> ArchivedVecMap<K, V> {
         ),
     > {
         self.inner.iter().map(|kv| (&kv.key, &kv.value))
+    }
+
+    #[inline(always)]
+    pub fn values(&self) -> impl Iterator<Item = &<V as rkyv::Archive>::Archived> {
+        self.inner.iter().map(|kv| &kv.value)
+    }
+
+    #[inline(always)]
+    pub fn get<Q: ?Sized>(&self, key: &Q) -> Option<&<V as rkyv::Archive>::Archived>
+    where
+        <K as rkyv::Archive>::Archived: PartialEq<Q>,
+    {
+        self.inner.iter().find_map(|kv| {
+            if kv.key == *key {
+                Some(&kv.value)
+            } else {
+                None
+            }
+        })
     }
 }
 

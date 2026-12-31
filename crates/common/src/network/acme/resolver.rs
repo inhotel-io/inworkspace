@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -8,9 +8,10 @@ use crate::{
     KV_ACME, Server,
     network::acme::{SerializedCert, StaticResolver, directory::ACME_TLS_ALPN_NAME},
 };
+use compact_str::{CompactString, ToCompactString};
 use rustls::{
-    ServerConfig,
-    crypto::aws_lc_rs::sign::any_ecdsa_type,
+    Error, ServerConfig,
+    crypto::aws_lc_rs::{default_provider, sign::any_ecdsa_type},
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
 };
@@ -18,7 +19,7 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::sync::Arc;
 use store::{
     dispatch::lookup::KeyValue,
-    write::{AlignedBytes, Archive},
+    write::{Archive, ArchiveBytes},
 };
 use trc::AcmeEvent;
 
@@ -26,7 +27,7 @@ impl Server {
     pub(crate) async fn build_acme_certificate(&self, domain: &str) -> Option<Arc<CertifiedKey>> {
         match self
             .in_memory_store()
-            .key_get::<Archive<AlignedBytes>>(KeyValue::<()>::build_key(KV_ACME, domain))
+            .key_get::<Archive<ArchiveBytes>>(KeyValue::<()>::build_key(KV_ACME, domain))
             .await
         {
             Ok(Some(cert_)) => match cert_.unarchive::<SerializedCert>() {
@@ -41,8 +42,8 @@ impl Server {
                         Err(err) => {
                             trc::event!(
                                 Acme(AcmeEvent::Error),
-                                Domain = domain.to_string(),
-                                Reason = err.to_string(),
+                                Domain = CompactString::from(domain),
+                                Reason = err.to_compact_string(),
                                 Details = "Failed to parse private key"
                             );
                             None
@@ -53,7 +54,7 @@ impl Server {
                 Err(err) => {
                     trc::event!(
                         Acme(AcmeEvent::Error),
-                        Domain = domain.to_string(),
+                        Domain = CompactString::from(domain),
                         CausedBy = err,
                         Details = "Failed to unarchive certificate"
                     );
@@ -63,13 +64,16 @@ impl Server {
             Err(err) => {
                 trc::event!(
                     Acme(AcmeEvent::Error),
-                    Domain = domain.to_string(),
+                    Domain = CompactString::from(domain),
                     CausedBy = err
                 );
                 None
             }
             Ok(None) => {
-                trc::event!(Acme(AcmeEvent::TokenNotFound), Domain = domain.to_string());
+                trc::event!(
+                    Acme(AcmeEvent::TokenNotFound),
+                    Domain = CompactString::from(domain)
+                );
                 None
             }
         }
@@ -92,12 +96,15 @@ impl ResolvesServerCert for StaticResolver {
     }
 }
 
-pub(crate) fn build_acme_static_resolver(key: Option<Arc<CertifiedKey>>) -> Arc<ServerConfig> {
-    let mut challenge = ServerConfig::builder()
+pub(crate) fn build_acme_static_resolver(
+    key: Option<Arc<CertifiedKey>>,
+) -> Result<Arc<ServerConfig>, Error> {
+    let mut challenge = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(StaticResolver { key }));
     challenge.alpn_protocols.push(ACME_TLS_ALPN_NAME.to_vec());
-    Arc::new(challenge)
+    Ok(Arc::new(challenge))
 }
 
 pub trait IsTlsAlpnChallenge {

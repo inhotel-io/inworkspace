@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -9,45 +9,69 @@
 #![warn(clippy::cast_possible_wrap)]
 #![warn(clippy::cast_sign_loss)]
 
+#[cfg(target_os = "linux")]
+use common::manager::systemd::ServiceState;
 use common::{BuildServer, config::server::ServerProtocol, manager::boot::BootManager};
 use http::HttpSessionManager;
 use imap::core::ImapSessionManager;
 use managesieve::core::ManageSieveSessionManager;
 use pop3::Pop3SessionManager;
 use services::{StartServices, broadcast::subscriber::spawn_broadcast_subscriber};
-use smtp::{StartQueueManager, core::SmtpSessionManager};
-use std::time::Duration;
+use smtp::{StartQueueManager, core::SmtpSessionManager, drain_queue_manager};
+use std::{process::ExitCode, time::Duration};
 use trc::Collector;
-use utils::wait_for_shutdown;
+use utils::{
+    runtime::{exit, run_server},
+    signal::{ReloadSignal, ShutdownSignals},
+};
 
+#[cfg(all(
+    target_arch = "x86_64",
+    target_feature = "sse4.2",
+    any(target_os = "linux", target_os = "freebsd")
+))]
+mod cpu;
+mod reload;
 #[cfg(feature = "dev_mode")]
 pub mod test_data;
 
 #[cfg(not(any(target_env = "msvc", target_os = "freebsd")))]
-use jemallocator::Jemalloc;
+use tikv_jemallocator::Jemalloc;
 
 #[cfg(not(any(target_env = "msvc", target_os = "freebsd")))]
 #[global_allocator]
 static GLOBAL: Jemalloc = Jemalloc;
 
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
+fn main() -> std::io::Result<ExitCode> {
+    run_server(async_main())
+}
+
+async fn async_main() -> ExitCode {
+    let mut reload_signal = ReloadSignal::new();
+
     // Install AWS-LC-RS as the default Rustls crypto provider
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("failed to install aws-lc-rs as the default rustls crypto provider");
 
-    // Load config and apply macros
-    let mut init = Box::pin(BootManager::init()).await;
+    // Build the shared outbound TLS configurations
+    utils::http::init_shared_tls_configs();
 
-    // Migrate database
-    if let Err(err) = migration::try_migrate(&init.inner.build_server()).await {
+    // Prepare the archive compression dictionaries
+    store::write::compress::init();
+
+    // Load config and apply macros
+    let mut init = BootManager::init().await;
+
+    // Verify database schema version
+    if let Err(err) = init.inner.build_server().verify_schema_version().await {
+        eprintln!("{err}");
         trc::event!(
             Server(trc::ServerEvent::StartupError),
-            Details = "Failed to migrate database, aborting startup.",
+            Details = "Unsupported database schema version, aborting startup.",
             Reason = err,
         );
-        return Ok(());
+        return ExitCode::FAILURE;
     }
 
     // Init services
@@ -55,11 +79,12 @@ async fn main() -> std::io::Result<()> {
     init.start_queue_manager();
 
     // Log configuration errors
+    init.bootstrap.log_notices();
     init.bootstrap.log_errors();
     init.bootstrap.log_warnings();
 
     // SPDX-SnippetBegin
-    // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
     // SPDX-License-Identifier: LicenseRef-SEL
     // Log licensing information
     #[cfg(feature = "enterprise")]
@@ -70,6 +95,7 @@ async fn main() -> std::io::Result<()> {
     if std::env::var("INSERT_TEST_DATA").is_ok() {
         let server = init.inner.build_server();
         test_data::insert_test_data(&server).await;
+        #[cfg(feature = "enterprise")]
         server.insert_test_metrics().await;
     }
 
@@ -110,19 +136,40 @@ async fn main() -> std::io::Result<()> {
     });
 
     // Start broadcast subscriber
+    let inner = init.inner.clone();
     spawn_broadcast_subscriber(init.inner, shutdown_rx);
 
-    // Wait for shutdown signal
-    wait_for_shutdown().await;
+    let mut shutdown_signals = ShutdownSignals::new();
 
-    // Shutdown collector
-    Collector::shutdown();
+    #[cfg(target_os = "linux")]
+    ServiceState::Ready.notify();
+
+    // Wait for shutdown signal
+    let caused_by = loop {
+        tokio::select! {
+            signal = shutdown_signals.recv() => break signal,
+            _ = reload_signal.recv() => tokio::select! {
+                signal = shutdown_signals.recv() => break signal,
+                _ = reload::reload_on_signal(&inner) => {}
+            },
+        }
+    };
+    trc::event!(Server(trc::ServerEvent::Shutdown), CausedBy = caused_by);
+
+    #[cfg(target_os = "linux")]
+    ServiceState::Stopping.notify();
 
     // Stop services
     let _ = shutdown_tx.send(true);
 
+    // Persist the newest cache snapshots before the process exits
+    tokio::join!(inner.cache.swap.stop(), drain_queue_manager(&inner));
+
+    // Shutdown collector
+    Collector::shutdown();
+
     // Wait for services to finish
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    Ok(())
+    exit(0);
 }

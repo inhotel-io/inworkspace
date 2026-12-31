@@ -1,20 +1,22 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 #![warn(clippy::large_futures)]
 
+pub mod body;
 pub mod context;
+pub mod range;
 pub mod request;
 pub mod response;
 
 pub use form_urlencoded;
 
 use common::network::ServerInstance;
-use hyper::StatusCode;
-use std::{net::IpAddr, sync::Arc};
+use hyper::{StatusCode, body::Bytes};
+use std::{io, net::IpAddr, sync::Arc};
 
 pub type HttpRequest = hyper::Request<hyper::body::Incoming>;
 
@@ -31,8 +33,9 @@ pub struct HtmlResponse {
 
 pub enum HttpResponseBody {
     Text(String),
-    Binary(Vec<u8>),
-    Stream(http_body_util::combinators::BoxBody<hyper::body::Bytes, hyper::Error>),
+    Binary(Bytes),
+    Prefixed(body::PrefixedBody),
+    Stream(http_body_util::combinators::BoxBody<hyper::body::Bytes, io::Error>),
     WebsocketUpgrade(String),
     Empty,
 }
@@ -61,7 +64,10 @@ pub struct HttpSessionData {
 pub struct DownloadResponse {
     pub filename: String,
     pub content_type: String,
-    pub blob: Vec<u8>,
+    pub etag: String,
+    pub prefix: Option<Bytes>,
+    pub blob: Bytes,
+    pub range: Option<range::ContentRange>,
 }
 
 pub struct JsonProblemResponse(pub StatusCode);

@@ -1,17 +1,24 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use crate::{api::query::QueryResponseBuilder, changes::state::StateManager};
-use common::Server;
+use crate::{
+    api::{
+        metadata::{MetadataType, ObjectMetadata},
+        query::QueryResponseBuilder,
+    },
+    changes::state::StateManager,
+};
+use common::{Server, auth::AccessToken};
 use email::sieve::ingest::SieveScriptIngest;
 use jmap_proto::{
     method::query::{Filter, QueryRequest, QueryResponse},
     object::sieve::{Sieve, SieveComparator, SieveFilter},
+    request::capability::CapabilityIds,
 };
-use std::future::Future;
+use std::{future::Future, mem};
 use store::{
     IndexKeyPrefix, IterateParams, U32_LEN,
     roaring::RoaringBitmap,
@@ -28,6 +35,8 @@ pub trait SieveScriptQuery: Sync + Send {
     fn sieve_script_query(
         &self,
         request: QueryRequest<Sieve>,
+        access_token: &AccessToken,
+        using: CapabilityIds,
     ) -> impl Future<Output = trc::Result<QueryResponse>> + Send;
 }
 
@@ -35,8 +44,17 @@ impl SieveScriptQuery for Server {
     async fn sieve_script_query(
         &self,
         mut request: QueryRequest<Sieve>,
+        access_token: &AccessToken,
+        using: CapabilityIds,
     ) -> trc::Result<QueryResponse> {
         let account_id = request.account_id.document_id();
+        let object_metadata =
+            ObjectMetadata::new(self, access_token, using, MetadataType::SieveScript);
+        let sampled = object_metadata.viewer_change_id(self, account_id).await?;
+        let state = sampled.state(
+            self.get_state(account_id, SyncCollection::SieveScript)
+                .await?,
+        );
         let mut filters = Vec::with_capacity(request.filter.len());
         let active_script_id = if request
             .filter
@@ -74,7 +92,7 @@ impl SieveScriptQuery for Server {
                     names.push((
                         document_id,
                         key.get(IndexKeyPrefix::len()..key.len() - U32_LEN)
-                            .and_then(|v| std::str::from_utf8(v).ok())
+                            .and_then(|v| str::from_utf8(v).ok())
                             .unwrap_or_default()
                             .to_string(),
                     ));
@@ -87,7 +105,17 @@ impl SieveScriptQuery for Server {
             .await
             .caused_by(trc::location!())?;
 
-        for cond in std::mem::take(&mut request.filter) {
+        let metadata =
+            object_metadata.query(request.filter.iter().filter_map(|filter| match filter {
+                Filter::Property(SieveFilter::Metadata(filter)) => Some(filter),
+                _ => None,
+            }))?;
+        let mut metadata_matches = object_metadata
+            .evaluate(self, account_id, &metadata, || &document_ids)
+            .await?
+            .into_iter();
+
+        for cond in mem::take(&mut request.filter) {
             match cond {
                 Filter::Property(cond) => match cond {
                     SieveFilter::Name(name) => {
@@ -96,8 +124,7 @@ impl SieveScriptQuery for Server {
                         filters.push(SearchFilter::is_in_set(RoaringBitmap::from_iter(
                             names
                                 .iter()
-                                .filter_map(|(id, n)| (n.contains(&name)).then_some(*id))
-                                .collect::<Vec<_>>(),
+                                .filter_map(|(id, n)| n.contains(&name).then_some(*id)),
                         )));
                     }
                     SieveFilter::IsActive(is_active) => {
@@ -118,6 +145,9 @@ impl SieveScriptQuery for Server {
                             filters.push(SearchFilter::is_in_set(inactive_set));
                         }
                     }
+                    SieveFilter::Metadata(_) => filters.push(SearchFilter::is_in_set(
+                        metadata_matches.next().unwrap_or_default(),
+                    )),
                     SieveFilter::_T(other) => {
                         return Err(trc::JmapEvent::UnsupportedFilter.into_err().details(other));
                     }
@@ -137,8 +167,8 @@ impl SieveScriptQuery for Server {
             }
         }
 
-        // Parse sort criteria
-        let mut sort_by_active = None;
+        let mut name_ascending = None;
+        let mut active_ascending = None;
         for comparator in request
             .sort
             .take()
@@ -147,20 +177,23 @@ impl SieveScriptQuery for Server {
         {
             match comparator.property {
                 SieveComparator::Name => {
-                    if !comparator.is_ascending {
-                        names.reverse();
-                    }
+                    name_ascending.get_or_insert(comparator.is_ascending);
                 }
                 SieveComparator::IsActive => {
-                    sort_by_active = Some(comparator.is_ascending);
+                    if name_ascending.is_none() {
+                        active_ascending.get_or_insert(comparator.is_ascending);
+                    }
                 }
                 SieveComparator::_T(other) => {
                     return Err(trc::JmapEvent::UnsupportedSort.into_err().details(other));
                 }
             };
         }
+        if name_ascending == Some(false) {
+            names.reverse();
+        }
 
-        let mut results = SearchQuery::new(SearchIndex::InMemory)
+        let results = SearchQuery::new(SearchIndex::InMemory)
             .with_filters(filters)
             .with_mask(document_ids)
             .filter()
@@ -169,32 +202,24 @@ impl SieveScriptQuery for Server {
         let mut response = QueryResponseBuilder::new(
             results.len() as usize,
             self.core.jmap.query_max_results,
-            self.get_state(account_id, SyncCollection::SieveScript)
-                .await?,
+            state,
             &request,
         );
 
-        if !results.is_empty() {
-            if matches!(sort_by_active, Some(true))
-                && results.remove(active_script_id.unwrap_or_default())
-                && !response.add(0, active_script_id.unwrap())
-            {
-                return response.build();
-            }
-
-            let mut last_id = None;
-            for (document_id, _) in names {
-                if results.contains(document_id) {
-                    if sort_by_active.is_some() && Some(document_id) == active_script_id {
-                        last_id = Some(document_id);
-                    } else if !response.add(0, document_id) {
-                        return response.build();
-                    }
-                }
-            }
-
-            if let Some(active_id) = last_id {
-                response.add(0, active_id);
+        let active = active_script_id
+            .filter(|active_id| active_ascending.is_some() && results.contains(*active_id));
+        let (first, last) = if active_ascending == Some(false) {
+            (active, None)
+        } else {
+            (None, active)
+        };
+        let by_name = names
+            .into_iter()
+            .map(|(document_id, _)| document_id)
+            .filter(|document_id| results.contains(*document_id) && Some(*document_id) != active);
+        for document_id in first.into_iter().chain(by_name).chain(last) {
+            if !response.add(0, document_id) {
+                break;
             }
         }
 

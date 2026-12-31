@@ -1,23 +1,28 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use rusqlite::{Row, Rows, ToSql, types::FromSql};
-
-use crate::{IntoRows, QueryResult, QueryType, Value};
-
 use super::{SqliteStore, into_error};
+use crate::{IntoRows, QueryResult, QueryType, Value, backend::worker::Access};
+use rusqlite::{
+    Row, Rows, ToSql,
+    types::{Assign, FromSql},
+};
 
 impl SqliteStore {
-    pub(crate) async fn sql_query<T: QueryResult>(
+    pub(crate) fn sql_query<T: QueryResult>(
         &self,
         query: &str,
         params_: &[Value<'_>],
-    ) -> trc::Result<T> {
+    ) -> impl Future<Output = trc::Result<T>> {
         let manager = self.conn_pool.clone();
-        self.spawn_worker(move || {
+        let access = match T::query_type() {
+            QueryType::Execute => Access::Write,
+            QueryType::Exists | QueryType::QueryAll | QueryType::QueryOne => Access::Read,
+        };
+        self.block(access, move || {
             let conn = manager.get().map_err(into_error)?;
             let mut s = conn.prepare_cached(query).map_err(into_error)?;
             let params = params_
@@ -42,21 +47,18 @@ impl SqliteStore {
                 )),
             }
         })
-        .await
     }
 }
 
 impl ToSql for Value<'_> {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+    fn to_sql(&self, assign: Assign) -> rusqlite::Result<()> {
         match self {
-            Value::Integer(value) => value.to_sql(),
-            Value::Bool(value) => value.to_sql(),
-            Value::Float(value) => value.to_sql(),
-            Value::Text(value) => value.to_sql(),
-            Value::Blob(value) => value.to_sql(),
-            Value::Null => Ok(rusqlite::types::ToSqlOutput::Owned(
-                rusqlite::types::Value::Null,
-            )),
+            Value::Integer(value) => value.to_sql(assign),
+            Value::Bool(value) => value.to_sql(assign),
+            Value::Float(value) => value.to_sql(assign),
+            Value::Text(value) => value.to_sql(assign),
+            Value::Blob(value) => value.to_sql(assign),
+            Value::Null => assign.assign_null(),
         }
     }
 }
@@ -97,10 +99,7 @@ impl IntoRows for Rows<'_> {
             .map(|s| {
                 (
                     s.column_count(),
-                    s.column_names()
-                        .into_iter()
-                        .map(String::from)
-                        .collect::<Vec<_>>(),
+                    s.column_names().map(String::from).collect::<Vec<_>>(),
                 )
             })
             .unwrap_or((0, Vec::new()));

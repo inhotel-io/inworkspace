@@ -1,15 +1,16 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use std::future::Future;
-
+use crate::{
+    SpamFilterContext,
+    analysis::{ExcessEncoding, excess_encoding},
+};
 use common::Server;
 use mail_parser::HeaderName;
-
-use crate::SpamFilterContext;
+use std::future::Future;
 
 pub trait SpamFilterAnalyzeReplyTo: Sync + Send {
     fn spam_filter_analyze_reply_to(
@@ -24,23 +25,20 @@ impl SpamFilterAnalyzeReplyTo for Server {
         let mut is_from_list = false;
 
         for header in ctx.input.message.headers() {
-            match &header.name {
+            match header.name() {
                 HeaderName::ReplyTo => {
-                    reply_to_raw = ctx
-                        .input
-                        .message
-                        .raw_message()
-                        .get(header.offset_start as usize..header.offset_end as usize)
-                        .unwrap_or_default();
+                    reply_to_raw = header.raw_value();
                 }
                 HeaderName::ListUnsubscribe | HeaderName::ListId => {
                     is_from_list = true;
                 }
 
+                HeaderName::AutoSubmitted => {
+                    is_from_list = true;
+                }
                 HeaderName::Other(name) if !is_from_list => {
                     is_from_list = name.eq_ignore_ascii_case("X-To-Get-Off-This-List")
-                        || name.eq_ignore_ascii_case("X-List")
-                        || name.eq_ignore_ascii_case("Auto-Submitted");
+                        || name.eq_ignore_ascii_case("X-List");
                 }
                 _ => {}
             }
@@ -101,18 +99,17 @@ impl SpamFilterAnalyzeReplyTo for Server {
             }
 
             // Validate unnecessary encoding
-            let reply_to_raw_utf8 = std::str::from_utf8(reply_to_raw).unwrap_or_default();
-            if reply_to.email.address.is_ascii()
-                && reply_to_name.is_ascii()
-                && reply_to_raw_utf8.contains("=?")
-                && reply_to_raw_utf8.contains("?=")
-            {
-                if reply_to_raw_utf8.contains("?q?") || reply_to_raw_utf8.contains("?Q?") {
-                    // Reply-To header is unnecessarily encoded in quoted-printable
-                    ctx.result.add_tag("REPLYTO_EXCESS_QP");
-                } else if reply_to_raw_utf8.contains("?b?") || reply_to_raw_utf8.contains("?B?") {
-                    // Reply-To header is unnecessarily encoded in base64
-                    ctx.result.add_tag("REPLYTO_EXCESS_BASE64");
+            if reply_to.email.address.is_ascii() && reply_to_name.is_ascii() {
+                match excess_encoding(std::str::from_utf8(reply_to_raw).unwrap_or_default()) {
+                    ExcessEncoding::QuotedPrintable => {
+                        // Reply-To header is unnecessarily encoded in quoted-printable
+                        ctx.result.add_tag("REPLYTO_EXCESS_QP");
+                    }
+                    ExcessEncoding::Base64 => {
+                        // Reply-To header is unnecessarily encoded in base64
+                        ctx.result.add_tag("REPLYTO_EXCESS_BASE64");
+                    }
+                    ExcessEncoding::None | ExcessEncoding::Other => {}
                 }
             }
         } else {

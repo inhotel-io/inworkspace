@@ -1,22 +1,28 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
+use crate::changes::state::JmapCacheState;
 use common::{Server, auth::AccessToken};
-use groupware::{DestroyArchive, cache::GroupwareCache, calendar::CalendarEventNotification};
+use groupware::{
+    cache::GroupwareCache,
+    calendar::{
+        CalendarEventNotification,
+        notification::{CalendarNotificationDismiss, CalendarNotificationViewers},
+    },
+};
 use http_proto::HttpSessionData;
 use jmap_proto::{
     error::set::SetError,
     method::set::{SetRequest, SetResponse},
     object::calendar_event_notification,
-    request::IntoValid,
     types::state::State,
 };
 use store::{
     ValueKey,
-    write::{AlignedBytes, Archive, BatchBuilder},
+    write::{Archive, ArchiveBytes, BatchBuilder},
 };
 use trc::AddContext;
 use types::collection::{Collection, SyncCollection};
@@ -41,13 +47,19 @@ impl CalendarEventNotificationSet for Server {
     ) -> trc::Result<SetResponse<calendar_event_notification::CalendarEventNotification>> {
         let account_id = request.account_id.document_id();
         let cache = self
-            .fetch_dav_resources(
+            .fetch_groupware_resources(
                 access_token.account_id(),
                 account_id,
                 SyncCollection::CalendarEventNotification,
             )
             .await?;
-        let mut response = SetResponse::from_request(&request, self.core.jmap.set_max_objects)?;
+        let mut response = SetResponse::from_request(&request, self.core.jmap.set_max_objects)?
+            .with_state(cache.assert_state(false, &request.if_in_state)?);
+
+        let viewer = self
+            .notification_viewer(access_token, account_id)
+            .await
+            .caused_by(trc::location!())?;
 
         let mut batch = BatchBuilder::new();
         for (id, _) in request.unwrap_create() {
@@ -57,26 +69,28 @@ impl CalendarEventNotificationSet for Server {
             );
         }
 
-        // Process updates
-        for (id, _) in request.unwrap_update().into_valid() {
+        for (id, _) in request.unwrap_update() {
             response.not_updated.append(
                 id,
                 SetError::forbidden().with_description("Cannot update event notifications."),
             );
         }
 
-        // Process deletions
-        for id in request.unwrap_destroy().into_valid() {
+        for id in response.collect_will_destroy(request.unwrap_destroy()) {
             let document_id = id.document_id();
 
-            if !cache.has_item_id(&document_id) {
+            if !cache.item_by_id(document_id).is_some_and(|resource| {
+                resource
+                    .notification()
+                    .is_some_and(|notification| viewer.can_view(&notification))
+            }) {
                 response.not_destroyed.append(id, SetError::not_found());
                 continue;
             };
 
             let _event = if let Some(event) = self
                 .store()
-                .get_value::<Archive<AlignedBytes>>(ValueKey::archive(
+                .get_value::<Archive<ArchiveBytes>>(ValueKey::archive(
                     account_id,
                     Collection::CalendarEventNotification,
                     document_id,
@@ -92,24 +106,20 @@ impl CalendarEventNotificationSet for Server {
                 .to_unarchived::<CalendarEventNotification>()
                 .caused_by(trc::location!())?;
 
-            DestroyArchive(event)
-                .delete(
-                    access_token.account_tenant_ids(),
-                    account_id,
-                    document_id,
-                    &mut batch,
-                )
+            self.dismiss_notification(access_token, account_id, document_id, event, &mut batch)
+                .await
                 .caused_by(trc::location!())?;
 
             response.destroyed.push(id);
         }
 
-        // Write changes
         if !batch.is_empty() {
             let change_id = self
                 .commit_batch(batch)
                 .await
-                .and_then(|ids| ids.last_change_id(account_id))
+                .map(|ids| {
+                    ids.last_change_id(account_id, SyncCollection::CalendarEventNotification)
+                })
                 .caused_by(trc::location!())?;
 
             response.new_state = State::Exact(change_id).into();

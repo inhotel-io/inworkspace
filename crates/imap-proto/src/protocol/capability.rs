@@ -1,10 +1,11 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use super::{ImapResponse, authenticate::Mechanism};
+use crate::protocol::push_int;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
@@ -18,6 +19,7 @@ pub enum Capability {
     StartTLS,
     LoginDisabled,
     Idle,
+    CompressDeflate,
     Namespace,
     Id,
     Rights,
@@ -54,6 +56,20 @@ pub enum Capability {
     QuotaResource(QuotaResourceName),
     QuotaSet,
     JmapAccess,
+    UidOnly,
+    UidBatches,
+    MessageLimit(u32),
+    SaveLimit(u32),
+    Metadata,
+    MetadataServer,
+    ListMetadata,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthCapability {
+    Disabled,
+    Plain,
+    PlainAndBearer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +100,7 @@ impl Capability {
             Capability::ObjectIdPlus => b"OBJECTID+",
             Capability::Preview => b"PREVIEW",
             Capability::Idle => b"IDLE",
+            Capability::CompressDeflate => b"COMPRESS=DEFLATE",
             Capability::Namespace => b"NAMESPACE",
             Capability::Id => b"ID",
             Capability::Children => b"CHILDREN",
@@ -91,7 +108,7 @@ impl Capability {
             Capability::Binary => b"BINARY",
             Capability::Unselect => b"UNSELECT",
             Capability::ACL => b"ACL",
-            Capability::Rights => b"RIGHTS=texk",
+            Capability::Rights => b"RIGHTS=texkn",
             Capability::UIDPlus => b"UIDPLUS",
             Capability::ESearch => b"ESEARCH",
             Capability::SASLIR => b"SASL-IR",
@@ -121,10 +138,31 @@ impl Capability {
             }
             Capability::QuotaSet => b"QUOTA=SET",
             Capability::JmapAccess => b"JMAPACCESS",
+            Capability::UidOnly => b"UIDONLY",
+            Capability::UidBatches => b"UIDBATCHES",
+            Capability::Metadata => b"METADATA",
+            Capability::MetadataServer => b"METADATA-SERVER",
+            Capability::ListMetadata => b"LIST-METADATA",
+            Capability::MessageLimit(limit) => {
+                buf.extend_from_slice(b"MESSAGELIMIT=");
+                push_int(buf, *limit);
+                return;
+            }
+            Capability::SaveLimit(limit) => {
+                buf.extend_from_slice(b"SAVELIMIT=");
+                push_int(buf, *limit);
+                return;
+            }
         });
     }
 
-    pub fn all_capabilities(is_authenticated: bool, offer_tls: bool) -> Vec<Capability> {
+    pub fn all_capabilities(
+        is_authenticated: bool,
+        offer_tls: bool,
+        auth: AuthCapability,
+        message_limit: u32,
+        save_limit: u32,
+    ) -> Vec<Capability> {
         let mut capabilities = vec![
             Capability::IMAP4rev2,
             Capability::IMAP4rev1,
@@ -167,13 +205,21 @@ impl Capability {
                 Capability::Rights,
                 Capability::Quota,
                 Capability::QuotaResource(QuotaResourceName::Storage),
+                Capability::UidOnly,
+                Capability::UidBatches,
+                Capability::MessageLimit(message_limit),
+                Capability::SaveLimit(save_limit),
             ]);
         } else {
-            capabilities.extend([
-                Capability::Auth(Mechanism::Plain),
-                Capability::Auth(Mechanism::OAuthBearer),
-                Capability::Auth(Mechanism::XOauth2),
-            ]);
+            match auth {
+                AuthCapability::PlainAndBearer => capabilities.extend([
+                    Capability::Auth(Mechanism::Plain),
+                    Capability::Auth(Mechanism::OAuthBearer),
+                    Capability::Auth(Mechanism::XOauth2),
+                ]),
+                AuthCapability::Plain => capabilities.push(Capability::Auth(Mechanism::Plain)),
+                AuthCapability::Disabled => capabilities.push(Capability::LoginDisabled),
+            }
         }
         if offer_tls {
             capabilities.push(Capability::StartTLS);
@@ -184,37 +230,24 @@ impl Capability {
 }
 
 impl ImapResponse for Response {
-    fn serialize(self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(64);
+    fn serialize_into(&self, buf: &mut Vec<u8>) {
         buf.extend_from_slice(b"* CAPABILITY");
         for capability in self.capabilities.iter() {
             buf.push(b' ');
-            capability.serialize(&mut buf);
+            capability.serialize(buf);
         }
         buf.extend_from_slice(b"\r\n");
-        buf
+    }
+
+    fn size_hint(&self) -> usize {
+        const FRAMING_LEN: usize = 16;
+        const CAPABILITY_LEN: usize = 20;
+
+        FRAMING_LEN + self.capabilities.len() * CAPABILITY_LEN
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::protocol::{
-        ImapResponse,
-        capability::{Capability, Response},
-    };
-
-    #[test]
-    fn serialize_capability() {
-        assert_eq!(
-            &Response {
-                capabilities: vec![
-                    Capability::IMAP4rev2,
-                    Capability::StartTLS,
-                    Capability::LoginDisabled
-                ],
-            }
-            .serialize(),
-            "* CAPABILITY IMAP4rev2 STARTTLS LOGINDISABLED\r\n".as_bytes()
-        );
-    }
-}
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/imap-proto/src/protocol/capability/tests.rs"]
+mod tests;

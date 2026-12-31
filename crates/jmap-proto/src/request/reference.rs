@@ -1,17 +1,23 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use super::method::MethodName;
 use jmap_tools::{JsonPointer, Null};
-use std::{borrow::Cow, fmt::Display, str::FromStr};
+use serde::Deserialize;
+use std::{
+    fmt::{self, Display},
+    str::FromStr,
+};
+use utils::text::CowStr;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResultReference {
     #[serde(rename = "resultOf")]
     pub result_of: String,
+    #[serde(deserialize_with = "deserialize_reference_name")]
     pub name: MethodName,
     pub path: JsonPointer<Null>,
 }
@@ -29,8 +35,16 @@ pub enum MaybeResultReference<V> {
     Reference(ResultReference),
 }
 
+fn deserialize_reference_name<'de, D>(deserializer: D) -> Result<MethodName, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    CowStr::deserialize(deserializer)
+        .map(|name| MethodName::parse(&name.0).unwrap_or_else(MethodName::error))
+}
+
 impl Display for ResultReference {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "{{ resultOf: {}, name: {}, path: {} }}",
@@ -40,7 +54,7 @@ impl Display for ResultReference {
 }
 
 impl<V: FromStr + Display> Display for MaybeIdReference<V> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MaybeIdReference::Id(id) => write!(f, "{}", id),
             MaybeIdReference::Reference(str) => write!(f, "#{}", str),
@@ -54,7 +68,7 @@ impl<'de, V: FromStr> serde::Deserialize<'de> for MaybeIdReference<V> {
     where
         D: serde::Deserializer<'de>,
     {
-        let value = <Cow<'de, str>>::deserialize(deserializer)?;
+        let CowStr(value) = CowStr::deserialize(deserializer)?;
 
         if let Some(reference) = value.strip_prefix('#') {
             if reference.is_empty() {
@@ -102,6 +116,12 @@ impl<V: Display + FromStr> serde::Serialize for MaybeIdReference<V> {
 impl<V: Default> Default for MaybeResultReference<V> {
     fn default() -> Self {
         MaybeResultReference::Value(V::default())
+    }
+}
+
+impl<V: FromStr> Default for MaybeIdReference<V> {
+    fn default() -> Self {
+        MaybeIdReference::Invalid(String::new())
     }
 }
 

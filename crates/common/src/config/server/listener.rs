@@ -1,11 +1,11 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use super::{
-    Listener, Listeners, ServerProtocol, TcpListener,
+    DEFAULT_TLS_TIMEOUT, Listener, Listeners, ServerProtocol, TcpListener,
     tls::{TLS12_VERSION, TLS13_VERSION},
 };
 use crate::{
@@ -14,26 +14,55 @@ use crate::{
 };
 use registry::{
     schema::{
-        enums::{NetworkListenerProtocol, TlsCipherSuite, TlsVersion},
+        enums::{NetworkListenerProtocol, TlsCipherSuite, TlsKeyExchangeGroup, TlsVersion},
         prelude::{ObjectType, SocketAddr},
-        structs::{ClusterListenerGroup, NetworkListener, SystemSettings},
+        structs::{ClusterListenerGroup, NetworkListener, SystemSettings, TlsClientAuth},
     },
     types::{id::ObjectId, map::Map},
 };
 use rustls::{
-    ALL_VERSIONS, ServerConfig, SupportedCipherSuite,
+    ALL_VERSIONS, NamedGroup, ServerConfig, SupportedCipherSuite,
     crypto::aws_lc_rs::{ALL_CIPHER_SUITES, cipher_suite::*, default_provider},
 };
+use socket2::SockRef;
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr as StdSocketAddr},
-    str::FromStr,
+    iter,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr as StdSocketAddr},
     sync::Arc,
 };
 use store::registry::{RegistryObject, bootstrap::Bootstrap};
 use tokio::net::TcpSocket;
 use tokio_rustls::TlsAcceptor;
 use types::id::Id;
-use utils::snowflake::SnowflakeIdGenerator;
+use utils::{failed, snowflake::SnowflakeIdGenerator, tls::client_cert_verifier};
+
+const DEFAULT_RECOVERY_MODE_PORT: u16 = 8080;
+
+pub fn recovery_mode_addr() -> StdSocketAddr {
+    let ip = match std::env::var("STALWART_RECOVERY_MODE_BIND")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(ip) => ip.trim().parse().unwrap_or_else(|_| {
+            failed(&format!(
+                "Invalid STALWART_RECOVERY_MODE_BIND value {ip:?}: expected an IP address."
+            ))
+        }),
+        None => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    let port = match std::env::var("STALWART_RECOVERY_MODE_PORT")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(port) => port.trim().parse().unwrap_or_else(|_| {
+            failed(&format!(
+                "Invalid STALWART_RECOVERY_MODE_PORT value {port:?}: expected a port number."
+            ))
+        }),
+        None => DEFAULT_RECOVERY_MODE_PORT,
+    };
+    StdSocketAddr::new(ip, port)
+}
 
 impl Listeners {
     pub async fn parse(bp: &mut Bootstrap) -> Self {
@@ -66,19 +95,10 @@ impl Listeners {
                 RegistryObject {
                     id: ObjectId::new(ObjectType::NetworkListener, Id::singleton()),
                     object: NetworkListener {
-                        bind: Map::new(vec![
-                            SocketAddr::from_str(&format!(
-                                "[::]:{}",
-                                std::env::var("STALWART_RECOVERY_MODE_PORT")
-                                    .ok()
-                                    .and_then(|p| p.parse::<u16>().ok())
-                                    .unwrap_or(8080)
-                            ))
-                            .unwrap(),
-                        ]),
+                        bind: Map::new(vec![SocketAddr(recovery_mode_addr())]),
                         name: "http-recovery".to_string(),
                         protocol: NetworkListenerProtocol::Http,
-                        tls_implicit: false,
+                        implicit_tls: false,
                         ..Default::default()
                     },
                     revision: 0,
@@ -121,7 +141,9 @@ impl Listeners {
             } {
                 Ok(socket) => socket,
                 Err(err)
-                    if is_eafnosupport(&err) && addr.is_ipv6() && addr.ip().is_unspecified() =>
+                    if is_ipv6_unsupported(&err)
+                        && addr.is_ipv6()
+                        && addr.ip().is_unspecified() =>
                 {
                     let v4_addr =
                         StdSocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), addr.port());
@@ -150,65 +172,66 @@ impl Listeners {
                 }
             };
 
-            #[cfg(windows)]
-            if addr.is_ipv6()
-                && addr.ip().is_unspecified()
-                && let Err(err) = socket2::SockRef::from(&socket).set_only_v6(false)
-            {
-                bp.build_warning(
-                    id,
-                    format!(
-                        "Failed to disable IPV6_V6ONLY on {addr} ({err}); \
-                         IPv4 clients will not be able to connect to this listener"
-                    ),
-                );
+            let mut v4_companion = None;
+            if addr.is_ipv6() && addr.ip().is_unspecified() {
+                let has_v4_wildcard = listener.bind.iter().any(|other| {
+                    other.0.is_ipv4()
+                        && other.0.ip().is_unspecified()
+                        && other.0.port() == addr.port()
+                });
+                if has_v4_wildcard {
+                    if let Err(err) = SockRef::from(&socket).set_only_v6(true) {
+                        bp.build_warning(
+                            id,
+                            format!("Failed to enable IPV6_V6ONLY on {addr} ({err})"),
+                        );
+                    }
+                } else if let Err(err) = SockRef::from(&socket).set_only_v6(false) {
+                    let v4_addr =
+                        StdSocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), addr.port());
+                    bp.build_warning(
+                        id,
+                        format!(
+                            "Failed to disable IPV6_V6ONLY on {addr} ({err}); \
+                             binding an additional IPv4 socket on {v4_addr}"
+                        ),
+                    );
+                    match TcpSocket::new_v4() {
+                        Ok(socket) => v4_companion = Some((socket, v4_addr)),
+                        Err(err) => {
+                            bp.build_error(
+                                id,
+                                format!("Failed to create IPv4 socket for {v4_addr}: {err}"),
+                            );
+                            return;
+                        }
+                    }
+                }
             }
 
-            if let Err(err) = socket.set_reuseaddr(listener.socket_reuse_address) {
-                bp.build_error(id, format!("Failed to set SO_REUSEADDR: {err}"));
-                return;
-            }
+            for (socket, addr) in iter::once((socket, addr)).chain(v4_companion) {
+                if let Err(err) = configure_socket(&socket, &listener) {
+                    bp.build_error(id, err);
+                    return;
+                }
 
-            #[cfg(not(target_env = "msvc"))]
-            if let Err(err) = socket.set_reuseport(listener.socket_reuse_port) {
-                bp.build_error(id, format!("Failed to set SO_REUSEPORT: {err}"));
-                return;
+                listeners.push(TcpListener {
+                    socket,
+                    addr,
+                    ttl: listener.socket_ttl.map(|v| v as u32),
+                    backlog: listener.socket_backlog.map(|v| v as u32),
+                    nodelay: listener.socket_no_delay,
+                });
             }
-
-            if let Some(send_size) = listener.socket_send_buffer_size
-                && let Err(err) = socket.set_send_buffer_size(send_size as u32)
-            {
-                bp.build_error(id, format!("Failed to set SO_SNDBUF: {err}"));
-                return;
-            }
-
-            if let Some(recv_size) = listener.socket_receive_buffer_size
-                && let Err(err) = socket.set_recv_buffer_size(recv_size as u32)
-            {
-                bp.build_error(id, format!("Failed to set SO_RCVBUF: {err}"));
-                return;
-            }
-
-            if let Some(tos) = listener.socket_tos_v4
-                && let Err(err) = socket.set_tos_v4(tos as u32)
-            {
-                bp.build_error(id, format!("Failed to set IP_TOS: {err}"));
-                return;
-            }
-
-            listeners.push(TcpListener {
-                socket,
-                addr,
-                ttl: listener.socket_ttl.map(|v| v as u32),
-                backlog: listener.socket_backlog.map(|v| v as u32),
-                nodelay: listener.socket_no_delay,
-            });
         }
 
         let span_id_gen = self.span_id_gen.clone();
 
         self.servers.push(Listener {
             max_connections: listener.max_connections.unwrap_or(system.max_connections),
+            tls_timeout: listener
+                .tls_timeout
+                .map_or(DEFAULT_TLS_TIMEOUT, |timeout| timeout.into_inner()),
             id: listener.name.clone(),
             registry_id: id,
             protocol,
@@ -233,6 +256,16 @@ impl Listeners {
         for listener in std::mem::take(&mut self.parsed_listeners) {
             let id = listener.id;
             let listener = listener.object;
+
+            if matches!(listener.tls_client_auth, TlsClientAuth::Required(_))
+                && !(listener.use_tls && listener.implicit_tls)
+            {
+                bp.build_error(
+                    id,
+                    "Client certificates require implicit TLS, otherwise clients can skip the handshake",
+                );
+                continue;
+            }
 
             // Build TLS config
             let acceptor = if listener.use_tls {
@@ -291,8 +324,46 @@ impl Listeners {
                         .collect();
                 }
 
+                for disabled in listener.tls_disable_groups {
+                    let disabled = match disabled {
+                        TlsKeyExchangeGroup::X25519mlkem768 => NamedGroup::X25519MLKEM768,
+                        TlsKeyExchangeGroup::Secp384r1 => NamedGroup::secp384r1,
+                        TlsKeyExchangeGroup::X25519 => NamedGroup::X25519,
+                        TlsKeyExchangeGroup::Secp256r1 => NamedGroup::secp256r1,
+                    };
+                    provider.kx_groups.retain(|group| group.name() != disabled);
+                }
+
+                let provider = Arc::new(provider);
+                let client_verifier = match &listener.tls_client_auth {
+                    TlsClientAuth::Disabled => None,
+                    TlsClientAuth::Required(required) => {
+                        let verifier = match (
+                            required.ca_certificates.value().await,
+                            required.revocation_lists.value().await,
+                        ) {
+                            (Ok(ca_certificates), Ok(revocation_lists)) => client_cert_verifier(
+                                ca_certificates.as_bytes(),
+                                revocation_lists.as_ref().map(|crl| crl.as_bytes()),
+                                provider.clone(),
+                            ),
+                            (Err(err), _) | (_, Err(err)) => Err(err),
+                        };
+                        match verifier {
+                            Ok(verifier) => Some(verifier),
+                            Err(err) => {
+                                bp.build_error(
+                                    id,
+                                    format!("Invalid client certificate settings: {err}"),
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                };
+
                 // Build server config
-                let mut server_config = match ServerConfig::builder_with_provider(provider.into())
+                let mut server_config = match ServerConfig::builder_with_provider(provider)
                     .with_protocol_versions(if tls_v3 == tls_v2 {
                         ALL_VERSIONS
                     } else if tls_v3 {
@@ -300,12 +371,14 @@ impl Listeners {
                     } else {
                         TLS12_VERSION
                     }) {
-                    Ok(server_config) => server_config
-                        .with_no_client_auth()
-                        .with_cert_resolver(resolver.clone()),
+                    Ok(server_config) => match client_verifier {
+                        Some(verifier) => server_config.with_client_cert_verifier(verifier),
+                        None => server_config.with_no_client_auth(),
+                    }
+                    .with_cert_resolver(resolver.clone()),
                     Err(err) => {
                         bp.build_error(id, format!("Failed to build TLS server config: {err}"));
-                        return;
+                        continue;
                     }
                 };
 
@@ -316,7 +389,7 @@ impl Listeners {
                 TcpAcceptor::Tls {
                     acceptor: TlsAcceptor::from(default_config.clone()),
                     config: default_config,
-                    implicit: listener.tls_implicit,
+                    implicit: listener.implicit_tls,
                 }
             } else {
                 TcpAcceptor::Plain
@@ -327,18 +400,54 @@ impl Listeners {
     }
 }
 
-fn is_eafnosupport(err: &std::io::Error) -> bool {
+fn configure_socket(socket: &TcpSocket, listener: &NetworkListener) -> Result<(), String> {
+    socket
+        .set_reuseaddr(listener.socket_reuse_address)
+        .map_err(|err| format!("Failed to set SO_REUSEADDR: {err}"))?;
+
+    #[cfg(not(target_env = "msvc"))]
+    socket
+        .set_reuseport(listener.socket_reuse_port)
+        .map_err(|err| format!("Failed to set SO_REUSEPORT: {err}"))?;
+
+    if let Some(send_size) = listener.socket_send_buffer_size {
+        socket
+            .set_send_buffer_size(send_size as u32)
+            .map_err(|err| format!("Failed to set SO_SNDBUF: {err}"))?;
+    }
+
+    if let Some(recv_size) = listener.socket_receive_buffer_size {
+        socket
+            .set_recv_buffer_size(recv_size as u32)
+            .map_err(|err| format!("Failed to set SO_RCVBUF: {err}"))?;
+    }
+
+    if let Some(tos) = listener.socket_tos_v4 {
+        socket
+            .set_tos_v4(tos as u32)
+            .map_err(|err| format!("Failed to set IP_TOS: {err}"))?;
+    }
+
+    Ok(())
+}
+
+fn is_ipv6_unsupported(err: &std::io::Error) -> bool {
     let code = err.raw_os_error();
     #[cfg(unix)]
     {
-        code == Some(libc::EAFNOSUPPORT)
+        matches!(code, Some(libc::EAFNOSUPPORT) | Some(libc::EPROTONOSUPPORT))
     }
     #[cfg(windows)]
     {
-        code == Some(10047)
+        matches!(code, Some(10047) | Some(10043))
     }
     #[cfg(not(any(unix, windows)))]
     {
         false
     }
 }
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../../stalwart-tests/unit/common/src/config/server/listener/tests.rs"]
+mod tests;

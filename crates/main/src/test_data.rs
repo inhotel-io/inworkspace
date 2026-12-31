@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -30,8 +30,8 @@ use registry::{
 use smtp::{
     queue::{
         Error, ErrorDetails, FROM_AUTHENTICATED, FROM_DSN, FROM_REPORT, HostResponse, Message,
-        MessageWrapper, RCPT_DSN_SENT, RCPT_SPAM_PAYLOAD, Recipient, Schedule, Status,
-        UnexpectedResponse,
+        MessageWrapper, RCPT_DSN_SENT, Recipient, Schedule, Status, UnexpectedResponse,
+        rcpt_spam_flag,
     },
     reporting::index::{ExternalReportIndex, InternalReportIndex},
 };
@@ -45,7 +45,12 @@ pub async fn insert_test_data(server: &Server) {
     let future = one_year_from_now_u64();
     for message in sample_raw_messages() {
         let (hash, _) = server
-            .put_temporary_blob(u32::MAX, message.as_bytes(), future)
+            .put_temporary_blob(
+                u32::MAX,
+                message.as_bytes(),
+                future,
+                &server.core.blob.email,
+            )
             .await
             .unwrap();
         hashes.push(hash);
@@ -57,7 +62,7 @@ pub async fn insert_test_data(server: &Server) {
             server.inner.data.queue_id_gen.generate(),
             QueueName::default(),
         );
-        assert!(qm.save_changes(server, None).await);
+        assert!(qm.save_changes(server, None, None).await);
     }
 
     for report in sample_tls_internal_reports() {
@@ -71,7 +76,7 @@ pub async fn insert_test_data(server: &Server) {
             ValueClass::Registry(RegistryClass::Item { object_id, item_id }),
             report_bytes,
         );
-        server.store().write(batch.build_all()).await.unwrap();
+        server.store().write_batch(&mut batch).await.unwrap();
     }
 
     for report in sample_dmarc_internal_reports() {
@@ -85,28 +90,28 @@ pub async fn insert_test_data(server: &Server) {
             ValueClass::Registry(RegistryClass::Item { object_id, item_id }),
             report_bytes,
         );
-        server.store().write(batch.build_all()).await.unwrap();
+        server.store().write_batch(&mut batch).await.unwrap();
     }
 
     for report in sample_tls_external_reports() {
         let mut batch = BatchBuilder::new();
         let item_id = server.inner.data.queue_id_gen.generate();
         report.write_ops(&mut batch, item_id, true);
-        server.store().write(batch.build_all()).await.unwrap();
+        server.store().write_batch(&mut batch).await.unwrap();
     }
 
     for report in sample_dmarc_external_reports() {
         let mut batch = BatchBuilder::new();
         let item_id = server.inner.data.queue_id_gen.generate();
         report.write_ops(&mut batch, item_id, true);
-        server.store().write(batch.build_all()).await.unwrap();
+        server.store().write_batch(&mut batch).await.unwrap();
     }
 
     for report in sample_arf_external_reports() {
         let mut batch = BatchBuilder::new();
         let item_id = server.inner.data.queue_id_gen.generate();
         report.write_ops(&mut batch, item_id, true);
-        server.store().write(batch.build_all()).await.unwrap();
+        server.store().write_batch(&mut batch).await.unwrap();
     }
 }
 
@@ -154,20 +159,26 @@ fn sample_queued_messages(blob_hashes: Vec<BlobHash>) -> Vec<Message> {
                     },
                     expires: QueueExpiry::Ttl(365 * 24 * 3600),
                     queue: Default::default(),
-                    status: Status::Completed(HostResponse {
+                    status: Status::Completed(Box::new(HostResponse {
                         hostname: "mx.example.org".into(),
                         response: Response {
                             code: 250,
                             esc: [2, 1, 5],
                             message: "OK".into(),
                         },
-                    }),
+                    })),
                     flags: RCPT_DSN_SENT,
-                    orcpt: Some("rfc822;bob@example.org".into()),
+                    orcpt: Some("bob@example.org".into()),
                 },
             ],
             received_from_ip: std::net::IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
             received_via_port: 25,
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            tenant_ids: Default::default(),
+            // SPDX-SnippetEnd
             flags: FROM_AUTHENTICATED,
             env_id: Some("env-001".into()),
             priority: 0,
@@ -191,22 +202,28 @@ fn sample_queued_messages(blob_hashes: Vec<BlobHash>) -> Vec<Message> {
                 },
                 expires: QueueExpiry::Ttl(365 * 24 * 3600),
                 queue: Default::default(),
-                status: Status::TemporaryFailure(ErrorDetails {
+                status: Status::TemporaryFailure(Box::new(ErrorDetails {
                     entity: "mx.remote.net".into(),
-                    details: Error::UnexpectedResponse(UnexpectedResponse {
+                    details: Error::UnexpectedResponse(Box::new(UnexpectedResponse {
                         command: "RCPT TO".into(),
                         response: Response {
                             code: 450,
                             esc: [4, 2, 1],
                             message: "Mailbox temporarily unavailable".into(),
                         },
-                    }),
-                }),
+                    })),
+                })),
                 flags: 0,
                 orcpt: None,
             }],
             received_from_ip: std::net::IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
             received_via_port: 587,
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            tenant_ids: Default::default(),
+            // SPDX-SnippetEnd
             flags: FROM_DSN,
             env_id: None,
             priority: -5,
@@ -230,15 +247,21 @@ fn sample_queued_messages(blob_hashes: Vec<BlobHash>) -> Vec<Message> {
                 },
                 expires: QueueExpiry::Ttl(365 * 24 * 3600),
                 queue: Default::default(),
-                status: Status::TemporaryFailure(ErrorDetails {
+                status: Status::TemporaryFailure(Box::new(ErrorDetails {
                     entity: "mx.bigcorp.com".into(),
                     details: Error::ConnectionError("Rejected by policy".into()),
-                }),
-                flags: RCPT_SPAM_PAYLOAD,
+                })),
+                flags: rcpt_spam_flag(72),
                 orcpt: None,
             }],
             received_from_ip: std::net::IpAddr::V4(Ipv4Addr::new(172, 16, 0, 5)),
             received_via_port: 465,
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
+            tenant_ids: Default::default(),
+            // SPDX-SnippetEnd
             flags: FROM_REPORT | FROM_AUTHENTICATED,
             env_id: Some("env-report-99".into()),
             priority: 10,
@@ -465,7 +488,7 @@ fn sample_dmarc_internal_reports() -> Vec<DmarcInternalReport> {
             domain: "trusted-sender.com".to_string(),
             policy_identifier: 100,
             report: DmarcReport {
-                date_range_begin: days_ago(1),
+                date_range_start: days_ago(1),
                 date_range_end: now(),
                 email: "dmarc@myserver.com".to_string(),
                 errors: Map::new(vec![]),
@@ -521,7 +544,7 @@ fn sample_dmarc_internal_reports() -> Vec<DmarcInternalReport> {
             domain: "strict-domain.org".to_string(),
             policy_identifier: 200,
             report: DmarcReport {
-                date_range_begin: days_ago(1),
+                date_range_start: days_ago(1),
                 date_range_end: now(),
                 email: "dmarc@myserver.com".to_string(),
                 errors: Map::new(vec!["DKIM signature verification failed".to_string()]),
@@ -577,7 +600,7 @@ fn sample_dmarc_internal_reports() -> Vec<DmarcInternalReport> {
             domain: "new-policy.io".to_string(),
             policy_identifier: 300,
             report: DmarcReport {
-                date_range_begin: days_ago(1),
+                date_range_start: days_ago(1),
                 date_range_end: now(),
                 email: "dmarc@myserver.com".to_string(),
                 errors: Map::new(vec![]),
@@ -666,7 +689,12 @@ fn sample_tls_external_reports() -> Vec<TlsExternalReport> {
         TlsExternalReport {
             expires_at: future,
             from: "tls-reports@bigprovider.com".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: TlsReport {
                 contact_info: Some("postmaster@bigprovider.com".to_string()),
@@ -732,7 +760,12 @@ fn sample_tls_external_reports() -> Vec<TlsExternalReport> {
         TlsExternalReport {
             expires_at: future,
             from: "noreply@securemail.org".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: TlsReport {
                 contact_info: None,
@@ -822,7 +855,12 @@ fn sample_tls_external_reports() -> Vec<TlsExternalReport> {
         TlsExternalReport {
             expires_at: future,
             from: "reports@mailhoster.net".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: TlsReport {
                 contact_info: Some("abuse@mailhoster.net".to_string()),
@@ -918,10 +956,15 @@ fn sample_dmarc_external_reports() -> Vec<DmarcExternalReport> {
         DmarcExternalReport {
             expires_at: future,
             from: "noreply-dmarc@google.com".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: DmarcReport {
-                date_range_begin: days_ago(1),
+                date_range_start: days_ago(1),
                 date_range_end: now(),
                 email: "noreply-dmarc@google.com".to_string(),
                 errors: Map::new(vec![]),
@@ -1027,10 +1070,15 @@ fn sample_dmarc_external_reports() -> Vec<DmarcExternalReport> {
         DmarcExternalReport {
             expires_at: future,
             from: "dmarc@yahoo.com".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: DmarcReport {
-                date_range_begin: days_ago(1),
+                date_range_start: days_ago(1),
                 date_range_end: now(),
                 email: "dmarc@yahoo.com".to_string(),
                 errors: Map::new(vec![]),
@@ -1148,10 +1196,15 @@ fn sample_dmarc_external_reports() -> Vec<DmarcExternalReport> {
         DmarcExternalReport {
             expires_at: future,
             from: "dmarc-noreply@microsoft.com".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: DmarcReport {
-                date_range_begin: days_ago(1),
+                date_range_start: days_ago(1),
                 date_range_end: now(),
                 email: "dmarc-noreply@microsoft.com".to_string(),
                 errors: Map::new(vec![]),
@@ -1266,7 +1319,12 @@ fn sample_arf_external_reports() -> Vec<ArfExternalReport> {
         ArfExternalReport {
             expires_at: future,
             from: "fbl@isp-provider.com".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: ArfFeedbackReport {
                 arrival_date: Some(days_ago(1)),
@@ -1310,7 +1368,12 @@ fn sample_arf_external_reports() -> Vec<ArfExternalReport> {
         ArfExternalReport {
             expires_at: future,
             from: "authfail@receiver.org".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: ArfFeedbackReport {
                 arrival_date: Some(days_ago(2)),
@@ -1355,7 +1418,12 @@ fn sample_arf_external_reports() -> Vec<ArfExternalReport> {
         ArfExternalReport {
             expires_at: future,
             from: "reports@antiphish.net".to_string(),
+            // SPDX-SnippetBegin
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+            // SPDX-License-Identifier: LicenseRef-SEL
+            #[cfg(feature = "enterprise")]
             member_tenant_id: None,
+            // SPDX-SnippetEnd
             received_at: now(),
             report: ArfFeedbackReport {
                 arrival_date: Some(days_ago(3)),

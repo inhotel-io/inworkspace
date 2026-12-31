@@ -1,13 +1,18 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use super::{Event, ece::ece_encrypt, email_push::build_email_push_object};
-use crate::state_manager::PushRegistration;
+use super::{
+    Event,
+    ece::{ECE_WEBPUSH_MAX_PLAINTEXT_SIZE, WEBPUSH_MAX_BODY_SIZE, ece_encrypt},
+    email_push::build_email_push_object,
+};
+use crate::state_manager::{PushBatch, PushRegistration, push::destroy_push_subscription};
 use calcard::jscalendar::JSCalendarDateTime;
 use common::{Server, ipc::PushNotification, network::webpush::Vapid};
+use compact_str::CompactString;
 use email::push::{PushSubscription, Urgency};
 use jmap_proto::{
     object::email::{EmailProperty, EmailValue},
@@ -15,55 +20,70 @@ use jmap_proto::{
     types::state::State,
 };
 use jmap_tools::Value;
-use reqwest::header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE};
+use reqwest::{
+    Method, StatusCode,
+    header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE},
+};
 use std::time::{Duration, Instant};
 use store::write::now;
 use tokio::sync::mpsc;
 use trc::PushSubscriptionEvent;
-use types::{id::Id, type_state::DataType};
-use utils::map::vec_map::VecMap;
+use types::id::Id;
+use utils::{
+    HttpLimitResponse, error_chain,
+    map::vec_map::VecMap,
+    outbound::{OutboundClient, OutboundPolicy, Redirects},
+};
+
+const MAX_ERROR_RESPONSE_LEN: usize = 1024;
+const MAX_REDIRECTS: usize = 4;
+const PUSH_OBJECT_OVERHEAD: usize = 128;
+
+pub(crate) enum PushOutcome {
+    Done,
+    Retry,
+    Gone,
+}
 
 #[derive(Default)]
 struct EmailPushObject {
     emails: Vec<Value<'static, EmailProperty, EmailValue>>,
     change_id: Option<u64>,
     urgency: Urgency,
+    used: usize,
 }
 
 impl PushRegistration {
     pub fn send(
         &mut self,
         id: Id,
+        push_client: &OutboundClient,
         push_tx: mpsc::Sender<Event>,
         push_timeout: Duration,
         server: Server,
     ) {
         let subscription = self.server.clone();
-        let notifications = std::mem::take(&mut self.notifications);
+        let push_client = push_client.clone();
+        let batch = std::mem::take(&mut self.pending);
 
         self.in_flight = true;
         self.last_request = Instant::now();
 
         tokio::spawn(async move {
-            let mut changed: VecMap<Id, VecMap<DataType, State>> = VecMap::new();
+            let vapid = server.core.jmap.vapid.as_ref();
             let mut email_pushes: VecMap<Id, EmailPushObject> = VecMap::new();
 
-            let mut failed_state_change = false;
+            let mut failed = PushBatch::default();
             let mut failed_email_pushes = Vec::new();
             let mut failed_calendar_alerts = Vec::new();
+            let mut is_gone = false;
 
-            for notification in &notifications {
+            for notification in &batch.notifications {
                 match notification {
-                    PushNotification::StateChange(state_change) => {
-                        for type_state in state_change.types {
-                            changed
-                                .get_mut_or_insert(state_change.account_id.into())
-                                .set(type_state, (state_change.change_id).into());
-                        }
-                    }
+                    PushNotification::StateChange(_) | PushNotification::ViewerStateChange(_) => {}
                     PushNotification::CalendarAlert(calendar_alert) => {
                         let payload = PushObject::CalendarAlert {
-                            account_id: calendar_alert.account_id.into(),
+                            account_id: calendar_alert.event_account_id.into(),
                             calendar_event_id: calendar_alert.event_id.into(),
                             uid: calendar_alert.uid.clone(),
                             recurrence_id: calendar_alert.recurrence_id.map(|timestamp| {
@@ -71,17 +91,20 @@ impl PushRegistration {
                             }),
                             alert_id: calendar_alert.alert_id.clone(),
                         };
-                        if !http_request(
+                        match post_object(
+                            &push_client,
                             &subscription,
-                            serde_json::to_string(&payload).unwrap().into_bytes(),
+                            &payload,
                             push_timeout,
-                            server.core.jmap.vapid.as_ref(),
+                            vapid,
                             Urgency::Normal,
                         )
                         .await
                         {
-                            failed_calendar_alerts
-                                .push((calendar_alert.account_id, calendar_alert.event_id));
+                            PushOutcome::Done => {}
+                            PushOutcome::Retry => failed_calendar_alerts
+                                .push((calendar_alert.account_id, calendar_alert.event_id)),
+                            PushOutcome::Gone => is_gone = true,
                         }
                     }
                     PushNotification::EmailPush(email_push) => {
@@ -90,18 +113,30 @@ impl PushRegistration {
                             .iter()
                             .find(|config| config.account_id == email_push.account_id)
                         {
+                            let emails =
+                                email_pushes.get_mut_or_insert(Id::from(email_push.account_id));
+                            let remaining = server
+                                .core
+                                .jmap
+                                .push_max_size
+                                .min(if subscription.keys.is_some() {
+                                    ECE_WEBPUSH_MAX_PLAINTEXT_SIZE
+                                } else {
+                                    WEBPUSH_MAX_BODY_SIZE
+                                })
+                                .saturating_sub(PUSH_OBJECT_OVERHEAD)
+                                .saturating_sub(emails.used);
+
                             match build_email_push_object(
                                 &server,
                                 email_push.account_id,
                                 email_push.email_id,
                                 config,
-                                server.core.jmap.push_max_size,
+                                remaining,
                             )
                             .await
                             {
-                                Ok(Some(object)) => {
-                                    let emails = email_pushes
-                                        .get_mut_or_insert(email_push.account_id.into());
+                                Ok(Some((object, used))) => {
                                     emails.urgency = config.urgency;
                                     if emails
                                         .change_id
@@ -109,6 +144,7 @@ impl PushRegistration {
                                     {
                                         emails.change_id = Some(email_push.change_id);
                                     }
+                                    emails.used += used;
                                     emails.emails.push(object);
                                 }
                                 Ok(None) => {}
@@ -126,77 +162,85 @@ impl PushRegistration {
                 }
             }
 
-            if !changed.is_empty() {
-                failed_state_change = !http_request(
+            if !batch.state_changes.is_empty() {
+                let payload = PushObject::StateChange {
+                    changed: batch.state_changes,
+                };
+                match post_object(
+                    &push_client,
                     &subscription,
-                    serde_json::to_string(&PushObject::StateChange { changed })
-                        .unwrap()
-                        .into_bytes(),
+                    &payload,
                     push_timeout,
-                    server.core.jmap.vapid.as_ref(),
+                    vapid,
                     Urgency::Normal,
                 )
-                .await;
+                .await
+                {
+                    PushOutcome::Done => {}
+                    PushOutcome::Retry => {
+                        if let PushObject::StateChange { changed } = payload {
+                            failed.state_changes = changed;
+                        }
+                    }
+                    PushOutcome::Gone => is_gone = true,
+                }
             }
 
             for (account_id, email_push) in email_pushes {
+                if email_push.emails.is_empty() {
+                    continue;
+                }
+
                 let payload = PushObject::EmailPush {
                     account_id,
                     emails: email_push.emails,
-                    state: email_push.change_id.map(State::from),
+                    state: email_push.change_id.map(State::Exact),
                 };
 
-                if !http_request(
+                match post_object(
+                    &push_client,
                     &subscription,
-                    serde_json::to_string(&payload).unwrap().into_bytes(),
+                    &payload,
                     push_timeout,
-                    server.core.jmap.vapid.as_ref(),
+                    vapid,
                     email_push.urgency,
                 )
                 .await
                 {
-                    failed_email_pushes.push(account_id.document_id());
+                    PushOutcome::Done => {}
+                    PushOutcome::Retry => failed_email_pushes.push(account_id.document_id()),
+                    PushOutcome::Gone => is_gone = true,
                 }
             }
 
-            let result = if !failed_state_change
+            let result = if is_gone {
+                if let Err(err) =
+                    destroy_push_subscription(&server, id.document_id(), subscription.id).await
+                {
+                    trc::error!(err.caused_by(trc::location!()));
+                }
+                Event::DeliveryGone { id }
+            } else if failed.state_changes.is_empty()
                 && failed_email_pushes.is_empty()
                 && failed_calendar_alerts.is_empty()
             {
                 Event::DeliverySuccess { id }
             } else {
-                let mut failed_notifications = Vec::with_capacity(
-                    failed_state_change as usize
-                        + failed_email_pushes.len()
-                        + failed_calendar_alerts.len(),
-                );
-
-                for notification in notifications {
-                    match &notification {
-                        PushNotification::StateChange(_) => {
-                            if failed_state_change {
-                                failed_notifications.push(notification);
-                            }
-                        }
+                failed.notifications = batch
+                    .notifications
+                    .into_iter()
+                    .filter(|notification| match notification {
+                        PushNotification::StateChange(_)
+                        | PushNotification::ViewerStateChange(_) => false,
                         PushNotification::EmailPush(email_push) => {
-                            if failed_email_pushes.contains(&email_push.account_id) {
-                                failed_notifications.push(notification);
-                            }
+                            failed_email_pushes.contains(&email_push.account_id)
                         }
-                        PushNotification::CalendarAlert(calendar_alert) => {
-                            if failed_calendar_alerts
-                                .contains(&(calendar_alert.account_id, calendar_alert.event_id))
-                            {
-                                failed_notifications.push(notification);
-                            }
-                        }
-                    }
-                }
+                        PushNotification::CalendarAlert(calendar_alert) => failed_calendar_alerts
+                            .contains(&(calendar_alert.account_id, calendar_alert.event_id)),
+                    })
+                    .collect();
 
-                Event::DeliveryFailure {
-                    id,
-                    notifications: failed_notifications,
-                }
+                Event::DeliveryFailure { id, failed }
             };
 
             push_tx.send(result).await.ok();
@@ -204,34 +248,80 @@ impl PushRegistration {
     }
 }
 
+async fn post_object(
+    push_client: &OutboundClient,
+    subscription: &PushSubscription,
+    object: &PushObject,
+    push_timeout: Duration,
+    vapid: Option<&Vapid>,
+    urgency: Urgency,
+) -> PushOutcome {
+    match serde_json::to_vec(object) {
+        Ok(body) => {
+            http_request(
+                push_client,
+                subscription,
+                body,
+                push_timeout,
+                vapid,
+                urgency,
+            )
+            .await
+        }
+        Err(err) => {
+            trc::event!(
+                PushSubscription(PushSubscriptionEvent::Error),
+                Details = "Failed to serialize push object",
+                Url = subscription.url.to_string(),
+                Reason = err.to_string()
+            );
+            PushOutcome::Done
+        }
+    }
+}
+
+pub(crate) fn build_push_client() -> OutboundClient {
+    OutboundClient::new(
+        utils::http::http_client_builder(cfg!(stalwart_tests)),
+        OutboundPolicy::PublicOnly,
+        Redirects::SameOrganization(MAX_REDIRECTS),
+    )
+}
+
 pub(crate) async fn http_request(
+    push_client: &OutboundClient,
     details: &PushSubscription,
     mut body: Vec<u8>,
     push_timeout: Duration,
     vapid: Option<&Vapid>,
     urgency: Urgency,
-) -> bool {
-    let client_builder = reqwest::Client::builder().timeout(push_timeout);
-
-    #[cfg(feature = "test_mode")]
-    let client_builder = client_builder.danger_accept_invalid_certs(true);
-
-    let mut client = client_builder
-        .build()
-        .unwrap_or_default()
-        .post(details.url.as_str())
-        .header(CONTENT_TYPE, "application/json")
-        .header("TTL", "86400")
-        .header("Urgency", urgency.as_str());
+) -> PushOutcome {
+    let mut client = match push_client.request(Method::POST, &details.url) {
+        Ok(client) => client,
+        Err(err) => {
+            trc::event!(
+                PushSubscription(PushSubscriptionEvent::Error),
+                Details = "Push subscription URL rejected",
+                Url = CompactString::from(&details.url),
+                Reason = err.as_str()
+            );
+            return PushOutcome::Done;
+        }
+    }
+    .timeout(push_timeout)
+    .header("TTL", "86400")
+    .header("Urgency", urgency.as_str());
 
     if let Some(authorization) = vapid.and_then(|vapid| vapid.authorization(&details.url, now())) {
         client = client.header(AUTHORIZATION, authorization);
     }
 
+    let mut content_type = "application/json";
     if let Some(keys) = &details.keys {
         match ece_encrypt(&keys.p256dh, &keys.auth, &body) {
             Ok(body_) => {
                 body = body_;
+                content_type = "application/octet-stream";
                 client = client.header(CONTENT_ENCODING, "aes128gcm");
             }
             Err(err) => {
@@ -240,43 +330,61 @@ pub(crate) async fn http_request(
                 trc::event!(
                     PushSubscription(PushSubscriptionEvent::Error),
                     Details = "Failed to encrypt push subscription",
-                    Url = details.url.to_string(),
+                    Url = CompactString::from(&details.url),
                     Reason = err
                 );
-                return true;
+                return PushOutcome::Done;
             }
         }
     }
 
-    match client.body(body).send().await {
+    match client
+        .header(CONTENT_TYPE, content_type)
+        .body(body)
+        .send()
+        .await
+    {
         Ok(response) => {
-            if response.status().is_success() {
+            let status = response.status();
+
+            if status.is_success() {
                 trc::event!(
                     PushSubscription(PushSubscriptionEvent::Success),
-                    Url = details.url.to_string()
+                    Url = CompactString::from(&details.url)
                 );
 
-                true
+                PushOutcome::Done
             } else {
+                let reason = response
+                    .bytes_prefix(MAX_ERROR_RESPONSE_LEN)
+                    .await
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .unwrap_or_default();
+
                 trc::event!(
                     PushSubscription(PushSubscriptionEvent::Error),
                     Details = "HTTP POST failed",
-                    Url = details.url.to_string(),
-                    Code = response.status().as_u16(),
+                    Url = CompactString::from(&details.url),
+                    Code = status.as_u16(),
+                    Reason = reason,
                 );
 
-                false
+                if matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE) {
+                    PushOutcome::Gone
+                } else {
+                    PushOutcome::Retry
+                }
             }
         }
         Err(err) => {
             trc::event!(
                 PushSubscription(PushSubscriptionEvent::Error),
                 Details = "HTTP POST failed",
-                Url = details.url.to_string(),
-                Reason = err.to_string()
+                Url = CompactString::from(&details.url),
+                Reason = error_chain(&err)
             );
 
-            false
+            PushOutcome::Retry
         }
     }
 }

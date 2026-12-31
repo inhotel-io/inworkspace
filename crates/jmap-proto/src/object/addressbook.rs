@@ -1,18 +1,22 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
 use crate::{
     object::{
-        AnyId, JmapObject, JmapObjectId, JmapRight, JmapSharedObject, MaybeReference, parse_ref,
+        AnyId, JmapObject, JmapObjectId, JmapRight, JmapSharedObject,
+        metadata::{MetadataFilter, MetadataProperty, MetadataRoot},
+        parse_ref,
+        pointer::PointerProperty,
     },
     request::{deserialize::DeserializeArguments, reference::MaybeIdReference},
 };
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Property};
-use std::{borrow::Cow, str::FromStr};
-use types::{acl::Acl, id::Id, special_use::SpecialUse};
+use jmap_tools::{Element, JsonPointer, Key, PointerDepth, Property};
+use serde::{Serialize, Serializer};
+use std::{borrow::Cow, fmt, str::FromStr};
+use types::{acl::Acl, id::Id, text::Text};
 
 #[derive(Debug, Clone, Default)]
 pub struct AddressBook;
@@ -27,6 +31,8 @@ pub enum AddressBookProperty {
     IsSubscribed,
     ShareWith,
     MyRights,
+    Metadata,
+    PrivateMetadata,
 
     // Other
     IdValue(Id),
@@ -40,58 +46,40 @@ pub enum AddressBookRight {
     MayWrite,
     MayShare,
     MayDelete,
+    MaySetMetadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AddressBookValue {
     Id(Id),
     IdReference(String),
-    Role(SpecialUse),
 }
 
-impl Property for AddressBookProperty {
-    fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
-        let allow_patch = key.is_none();
-        if let Some(Key::Property(key)) = key {
-            match key.patch_or_prop() {
-                AddressBookProperty::ShareWith => {
-                    Id::from_str(value).ok().map(AddressBookProperty::IdValue)
-                }
-                _ => AddressBookProperty::parse(value, allow_patch),
-            }
-        } else {
-            AddressBookProperty::parse(value, allow_patch)
-        }
+property_names!(AddressBookProperty {
+    "id" => Id,
+    "name" => Name,
+    "description" => Description,
+    "sortOrder" => SortOrder,
+    "isDefault" => IsDefault,
+    "isSubscribed" => IsSubscribed,
+    "shareWith" => ShareWith,
+    "myRights" => MyRights,
+    "metadata" => Metadata,
+    "privateMetadata" => PrivateMetadata,
+    rights AddressBookRight {
+        "mayRead" => MayRead,
+        "mayWrite" => MayWrite,
+        "mayDelete" => MayDelete,
+        "mayShare" => MayShare,
+        "maySetMetadata" => MaySetMetadata,
     }
+    dynamic {
+        IdValue(id) => Text::Id(*id),
+        Pointer(pointer) => Text::Display(pointer),
+    }
+});
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            AddressBookProperty::Id => "id",
-            AddressBookProperty::Name => "name",
-            AddressBookProperty::Description => "description",
-            AddressBookProperty::SortOrder => "sortOrder",
-            AddressBookProperty::IsDefault => "isDefault",
-            AddressBookProperty::IsSubscribed => "isSubscribed",
-            AddressBookProperty::ShareWith => "shareWith",
-            AddressBookProperty::MyRights => "myRights",
-            AddressBookProperty::Rights(addressbook_right) => addressbook_right.as_str(),
-            AddressBookProperty::Pointer(json_pointer) => return json_pointer.to_string().into(),
-            AddressBookProperty::IdValue(id) => return id.to_string().into(),
-        }
-        .into()
-    }
-}
-
-impl AddressBookRight {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            AddressBookRight::MayRead => "mayRead",
-            AddressBookRight::MayWrite => "mayWrite",
-            AddressBookRight::MayShare => "mayShare",
-            AddressBookRight::MayDelete => "mayDelete",
-        }
-    }
-}
+shared_property!(AddressBookProperty, AddressBookRight);
 
 impl Element for AddressBookValue {
     type Property = AddressBookProperty;
@@ -99,11 +87,9 @@ impl Element for AddressBookValue {
     fn try_parse<P>(key: &Key<'_, Self::Property>, value: &str) -> Option<Self> {
         if let Key::Property(prop) = key {
             match prop.patch_or_prop() {
-                AddressBookProperty::Id => match parse_ref(value) {
-                    MaybeReference::Value(v) => Some(AddressBookValue::Id(v)),
-                    MaybeReference::Reference(v) => Some(AddressBookValue::IdReference(v)),
-                    MaybeReference::ParseError => None,
-                },
+                AddressBookProperty::Id => {
+                    parse_ref(value, AddressBookValue::Id, AddressBookValue::IdReference)
+                }
                 _ => None,
             }
         } else {
@@ -111,47 +97,14 @@ impl Element for AddressBookValue {
         }
     }
 
-    fn to_cow(&self) -> Cow<'static, str> {
-        match self {
-            AddressBookValue::Id(id) => id.to_string().into(),
-            AddressBookValue::IdReference(r) => format!("#{r}").into(),
-            AddressBookValue::Role(special_use) => special_use.as_str().unwrap_or_default().into(),
-        }
-    }
+    value_text!();
 }
 
-impl AddressBookProperty {
-    fn parse(value: &str, allow_patch: bool) -> Option<Self> {
-        hashify::tiny_map!(value.as_bytes(),
-            b"id" => AddressBookProperty::Id,
-            b"name" => AddressBookProperty::Name,
-            b"description" => AddressBookProperty::Description,
-            b"sortOrder" => AddressBookProperty::SortOrder,
-            b"isDefault" => AddressBookProperty::IsDefault,
-            b"isSubscribed" => AddressBookProperty::IsSubscribed,
-            b"shareWith" => AddressBookProperty::ShareWith,
-            b"myRights" => AddressBookProperty::MyRights,
-            b"mayRead" => AddressBookProperty::Rights(AddressBookRight::MayRead),
-            b"mayWrite" => AddressBookProperty::Rights(AddressBookRight::MayWrite),
-            b"mayShare" => AddressBookProperty::Rights(AddressBookRight::MayShare),
-            b"mayDelete" => AddressBookProperty::Rights(AddressBookRight::MayDelete)
-        )
-        .or_else(|| {
-            if allow_patch && value.contains('/') {
-                AddressBookProperty::Pointer(JsonPointer::parse(value)).into()
-            } else {
-                None
-            }
-        })
-    }
-
-    fn patch_or_prop(&self) -> &AddressBookProperty {
-        if let AddressBookProperty::Pointer(ptr) = self
-            && let Some(JsonPointerItem::Key(Key::Property(prop))) = ptr.last()
-        {
-            prop
-        } else {
-            self
+impl AddressBookValue {
+    pub fn text(&self) -> Text<'_> {
+        match self {
+            AddressBookValue::Id(id) => Text::Id(*id),
+            AddressBookValue::IdReference(r) => Text::Reference(r),
         }
     }
 }
@@ -183,11 +136,32 @@ impl<'de> DeserializeArguments<'de> for AddressBookSetArguments {
     }
 }
 
-impl FromStr for AddressBookProperty {
-    type Err = ();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressBookFilter {
+    Metadata(MetadataFilter),
+    _T(String),
+}
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        AddressBookProperty::parse(s, false).ok_or(())
+impl<'de> DeserializeArguments<'de> for AddressBookFilter {
+    fn deserialize_argument<A>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error>
+    where
+        A: serde::de::MapAccess<'de>,
+    {
+        *self = match MetadataFilter::try_deserialize(key, map)? {
+            Some(filter) => AddressBookFilter::Metadata(filter),
+            None => {
+                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                AddressBookFilter::_T(key.to_string())
+            }
+        };
+
+        Ok(())
+    }
+}
+
+impl Default for AddressBookFilter {
+    fn default() -> Self {
+        AddressBookFilter::_T("".to_string())
     }
 }
 
@@ -198,7 +172,7 @@ impl JmapObject for AddressBook {
 
     type Id = Id;
 
-    type Filter = ();
+    type Filter = AddressBookFilter;
 
     type Comparator = ();
 
@@ -213,6 +187,12 @@ impl JmapObject for AddressBook {
     type ParseArguments = ();
 
     const ID_PROPERTY: Self::Property = AddressBookProperty::Id;
+
+    fn success_reference(
+        arguments: &mut AddressBookSetArguments,
+    ) -> Option<&mut MaybeIdReference<Id>> {
+        arguments.on_success_set_is_default.as_mut()
+    }
 }
 
 impl JmapSharedObject for AddressBook {
@@ -221,134 +201,37 @@ impl JmapSharedObject for AddressBook {
     const SHARE_WITH_PROPERTY: Self::Property = AddressBookProperty::ShareWith;
 }
 
-impl From<Id> for AddressBookProperty {
-    fn from(id: Id) -> Self {
-        AddressBookProperty::IdValue(id)
-    }
-}
-
-impl TryFrom<AddressBookProperty> for Id {
-    type Error = ();
-
-    fn try_from(value: AddressBookProperty) -> Result<Self, Self::Error> {
-        if let AddressBookProperty::IdValue(id) = value {
-            Ok(id)
-        } else {
-            Err(())
-        }
-    }
-}
-
-impl TryFrom<AddressBookProperty> for AddressBookRight {
-    type Error = ();
-
-    fn try_from(value: AddressBookProperty) -> Result<Self, Self::Error> {
-        if let AddressBookProperty::Rights(right) = value {
-            Ok(right)
-        } else {
-            Err(())
-        }
-    }
-}
-
 impl From<Id> for AddressBookValue {
     fn from(id: Id) -> Self {
         AddressBookValue::Id(id)
     }
 }
 
-impl JmapObjectId for AddressBookValue {
-    fn as_id(&self) -> Option<Id> {
-        if let AddressBookValue::Id(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        if let AddressBookValue::Id(id) = self {
-            Some(AnyId::Id(*id))
-        } else {
-            None
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        if let AddressBookValue::IdReference(r) = self {
-            Some(r)
-        } else {
-            None
-        }
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(new_id) = new_id {
-            *self = AddressBookValue::Id(new_id);
-            return true;
-        }
-        false
-    }
-}
+jmap_object_ids!(AddressBookValue { id Id reference IdReference });
 
 impl JmapRight for AddressBookRight {
     fn to_acl(&self) -> &'static [Acl] {
         match self {
-            AddressBookRight::MayDelete => &[Acl::Delete, Acl::RemoveItems],
+            AddressBookRight::MayDelete => &[Acl::Delete],
             AddressBookRight::MayShare => &[Acl::Share],
+            AddressBookRight::MaySetMetadata => &[Acl::ModifyMetadata],
             AddressBookRight::MayRead => &[Acl::Read, Acl::ReadItems],
-            AddressBookRight::MayWrite => &[Acl::Modify, Acl::AddItems, Acl::ModifyItems],
+            AddressBookRight::MayWrite => &[
+                Acl::Modify,
+                Acl::AddItems,
+                Acl::ModifyItems,
+                Acl::RemoveItems,
+            ],
         }
     }
 
     fn all_rights() -> &'static [Self] {
-        &[
-            AddressBookRight::MayRead,
-            AddressBookRight::MayWrite,
-            AddressBookRight::MayDelete,
-            AddressBookRight::MayShare,
-        ]
+        Self::ALL
     }
 }
 
-impl From<AddressBookRight> for AddressBookProperty {
-    fn from(right: AddressBookRight) -> Self {
-        AddressBookProperty::Rights(right)
-    }
-}
-
-impl JmapObjectId for AddressBookProperty {
-    fn as_id(&self) -> Option<Id> {
-        if let AddressBookProperty::IdValue(id) = self {
-            Some(*id)
-        } else {
-            None
-        }
-    }
-
-    fn as_any_id(&self) -> Option<AnyId> {
-        if let AddressBookProperty::IdValue(id) = self {
-            Some(AnyId::Id(*id))
-        } else {
-            None
-        }
-    }
-
-    fn as_id_ref(&self) -> Option<&str> {
-        None
-    }
-
-    fn try_set_id(&mut self, new_id: AnyId) -> bool {
-        if let AnyId::Id(new_id) = new_id {
-            *self = AddressBookProperty::IdValue(new_id);
-            return true;
-        }
-        false
-    }
-}
-
-impl std::fmt::Display for AddressBookProperty {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for AddressBookProperty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.to_cow())
     }
 }

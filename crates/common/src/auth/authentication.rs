@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -7,23 +7,36 @@
 use crate::{
     Server,
     auth::{
-        AccessToken, AuthRequest, DomainCache,
+        AccessToken, AuthRequest, DomainCache, TokenScope,
         credential::{ApiKey, AppPassword},
-        oauth::GrantType,
+        oauth::{
+            GrantType,
+            pages::PagesClientId,
+            scope::OAuthScopes,
+            token::{TOKEN_HEADER, assert_credential_version},
+        },
     },
 };
-use base64::{Engine, engine::general_purpose};
+use compact_str::CompactString;
 use directory::{
     Credentials, Directory, Recipient,
+    backend::oidc::{ExternalScopes, ExternalToken, TokenAccess, TokenContext},
     core::secret::{SecretVerificationResult, verify_mfa_secret_hash, verify_secret_hash},
 };
+use encodify::base64::URL_SAFE_NO_PAD;
 use registry::schema::{
-    enums::Permission,
+    enums::{OAuthClientKind, Permission},
     structs::{self, Credential},
 };
-use std::{net::IpAddr, sync::Arc};
+use serde::Deserialize;
+use std::{borrow::Cow, net::IpAddr, sync::Arc};
 use store::write::now;
 use trc::AddContext;
+
+pub struct Authenticated {
+    pub access_token: AccessToken,
+    pub expires_in: Option<u64>,
+}
 
 pub struct UsernameParts {
     pub account: Username,
@@ -37,346 +50,645 @@ pub struct Username {
 }
 
 impl Server {
-    pub async fn authenticate(&self, req: &AuthRequest) -> trc::Result<AccessToken> {
-        match Box::pin(self.route_auth_request(req))
-            .await
-            .and_then(|token| token.assert_has_permission(Permission::Authenticate))
+    pub async fn authenticate(&self, req: &AuthRequest) -> trc::Result<Authenticated> {
+        let epoch = self.inner.cache.grant_revocations.epoch();
+        let result = match &req.credentials {
+            Credentials::Basic {
+                username,
+                secret,
+                mfa_token,
+            } => self
+                .authenticate_basic(req, username, secret, mfa_token.as_deref())
+                .await
+                .map(|access_token| Authenticated {
+                    access_token,
+                    expires_in: None,
+                }),
+            Credentials::Bearer { username, token } => {
+                self.authenticate_bearer(req, username.as_deref(), token)
+                    .await
+            }
+        };
+
+        match result.and_then(|authenticated| {
+            authenticated
+                .access_token
+                .assert_has_permission(Permission::Authenticate)
+                .map(|access_token| Authenticated {
+                    access_token: access_token.with_revocation_epoch(epoch),
+                    expires_in: authenticated.expires_in,
+                })
+        }) {
+            Ok(authenticated) => Ok(authenticated),
+            Err(err) => Err(self
+                .reject_authentication(err, req.remote_ip, req.username())
+                .await),
+        }
+    }
+
+    pub(crate) async fn reject_authentication(
+        &self,
+        err: trc::Error,
+        remote_ip: IpAddr,
+        username: Option<&str>,
+    ) -> trc::Error {
+        self.delay_failed_authentication().await;
+        self.auth_failure(err, remote_ip, username).await
+    }
+
+    pub(crate) async fn delay_failed_authentication(&self) {
+        // Random delay to mitigate user enumeration attacks
+        #[cfg(not(stalwart_tests))]
         {
-            Ok(token) => Ok(token),
-            Err(err) => {
-                // Random delay to mitigate user enumeration attacks
-                #[cfg(not(feature = "test_mode"))]
-                {
-                    use store::rand::{self, RngExt};
+            use store::rand::{self, RngExt};
 
-                    let delay = rand::rng().random_range(50..500);
-                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-                }
+            let delay = rand::rng().random_range(50..500);
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
+    }
 
-                if matches!(
-                    err.as_ref(),
-                    trc::EventType::Auth(trc::AuthEvent::Failed)
-                        | trc::EventType::Security(trc::SecurityEvent::IpUnauthorized)
-                ) && self.has_auth_fail2ban()
-                    && self
-                        .is_auth_fail2banned(req.remote_ip, req.username())
-                        .await?
-                {
-                    Err(trc::SecurityEvent::AuthenticationBan
+    pub async fn auth_failure(
+        &self,
+        err: trc::Error,
+        remote_ip: IpAddr,
+        username: Option<&str>,
+    ) -> trc::Error {
+        if matches!(
+            err.as_ref(),
+            trc::EventType::Auth(trc::AuthEvent::Failed)
+                | trc::EventType::Security(trc::SecurityEvent::IpUnauthorized)
+        ) && self.has_auth_fail2ban()
+        {
+            match self.is_auth_fail2banned(remote_ip, username).await {
+                Ok(true) => {
+                    return trc::SecurityEvent::AuthenticationBan
                         .into_err()
-                        .ctx(trc::Key::RemoteIp, req.remote_ip)
-                        .ctx_opt(trc::Key::AccountName, req.username().map(|s| s.to_string())))
+                        .ctx(trc::Key::RemoteIp, remote_ip)
+                        .ctx_opt(trc::Key::AccountName, username.map(CompactString::from));
+                }
+                Ok(false) => {}
+                Err(err) => return err,
+            }
+        }
+
+        err.details_to_reason().ctx(trc::Key::RemoteIp, remote_ip)
+    }
+
+    async fn authenticate_basic(
+        &self,
+        req: &AuthRequest,
+        username: &str,
+        secret: &str,
+        mfa_token: Option<&str>,
+    ) -> trc::Result<AccessToken> {
+        let mut username = UsernameParts::new(username);
+
+        // Try to authenticate as fallback admin if configured
+        if let Some((fallback_user, fallback_hash)) = &self.registry().recovery_admin()
+            && username.auth_as().address() == fallback_user
+        {
+            return if verify_secret_hash(
+                &self.inner.data.password_verifier,
+                fallback_hash,
+                secret.as_bytes(),
+            )
+            .await?
+            {
+                if username.is_master() {
+                    let address = username.account().address();
+                    if let Some(account_id) =
+                        self.impersonated_account_id(username.account()).await?
+                    {
+                        trc::event!(
+                            Auth(trc::AuthEvent::Success),
+                            AccountName = CompactString::from(address),
+                            AccountId = account_id,
+                            SpanId = req.session_id,
+                            Address = CompactString::from(fallback_user),
+                        );
+
+                        self.access_token(account_id)
+                            .await
+                            .and_then(|token| AccessToken::new(token, req.remote_ip))
+                    } else {
+                        Err(trc::AuthEvent::Failed
+                            .into_err()
+                            .ctx(trc::Key::AccountName, CompactString::from(address))
+                            .reason(
+                                "Master user account not found for fallback admin authentication",
+                            ))
+                    }
                 } else {
-                    Err(err.ctx(trc::Key::RemoteIp, req.remote_ip))
+                    trc::event!(
+                        Auth(trc::AuthEvent::Success),
+                        AccountName = CompactString::from(fallback_user),
+                        SpanId = req.session_id,
+                    );
+
+                    Ok(AccessToken::new_admin())
+                }
+            } else {
+                Err(trc::AuthEvent::Failed
+                    .into_err()
+                    .ctx(trc::Key::AccountName, CompactString::from(fallback_user))
+                    .ctx(trc::Key::SpanId, req.session_id)
+                    .reason("Fallback admin authentication failed"))
+            };
+        }
+
+        // Add domain if missing, use the default domain
+        self.add_missing_domain(&mut username.account);
+        if let Some(master_user) = &mut username.master_user {
+            self.add_missing_domain(master_user);
+        }
+
+        // Obtain domain
+        let auth_as = username.auth_as();
+        let auth_as_address = auth_as.address();
+        let auth_as_local = auth_as.local();
+        let auth_as_domain = auth_as.domain().unwrap();
+        let domain = self.resolve_domain(auth_as_domain).await?;
+
+        // Authenticate app passwords
+        if let Some(app_pass) = AppPassword::parse(secret) {
+            if username.is_master() {
+                return Err(trc::AuthEvent::Failed
+                    .into_err()
+                    .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                    .ctx(trc::Key::SpanId, req.session_id)
+                    .reason("App passwords cannot be used for impersonation"));
+            }
+            return if let Some(account_id) =
+                self.account_id_from_parts(auth_as_local, domain.id).await?
+            {
+                self.validate_credential(
+                    account_id,
+                    app_pass.credential_id,
+                    app_pass.secret.as_ref(),
+                    req.remote_ip,
+                    req.session_id,
+                )
+                .await
+            } else {
+                Err(trc::AuthEvent::Failed
+                    .into_err()
+                    .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                    .reason("App password authentication failed: account not found"))
+            };
+        }
+
+        // Obtain external directory, if any
+        let mut is_alias_login = false;
+        let token = if let Some(directory) = self.get_directory_for_cached_domain(&domain) {
+            let directory_account = if username.is_master() {
+                directory
+                    .authenticate(
+                        &Credentials::Basic {
+                            username: auth_as_address.to_string(),
+                            secret: secret.to_string(),
+                            mfa_token: mfa_token.map(String::from),
+                        },
+                        &self.inner.data.password_verifier,
+                    )
+                    .await
+            } else {
+                directory
+                    .authenticate(&req.credentials, &self.inner.data.password_verifier)
+                    .await
+            }
+            .map_err(|err| {
+                err.ctx_unique(trc::Key::AccountName, CompactString::from(auth_as_address))
+                    .ctx_unique(trc::Key::SpanId, req.session_id)
+            })?;
+
+            self.assert_account_directory(&directory_account.email, directory)
+                .await?;
+            is_alias_login = directory_account.email != auth_as_address;
+            self.build_directory_token(directory_account, req.remote_ip)
+                .await
+        } else if let Some(account_id) =
+            self.account_id_from_parts(auth_as_local, domain.id).await?
+        {
+            if let Some(account) = self
+                .registry()
+                .object::<structs::Account>(account_id.into())
+                .await?
+                .and_then(|account| account.into_user())
+            {
+                let Some(credential) = account.password_credential() else {
+                    return Err(trc::AuthEvent::Failed
+                        .into_err()
+                        .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                        .ctx(trc::Key::AccountId, account_id)
+                        .ctx(trc::Key::SpanId, req.session_id)
+                        .reason("Password credential not found for account"));
+                };
+
+                match verify_mfa_secret_hash(
+                    &self.inner.data.password_verifier,
+                    credential.otp_url.as_deref(),
+                    mfa_token,
+                    credential.secret.as_str(),
+                    secret,
+                )
+                .await?
+                {
+                    SecretVerificationResult::Valid => {
+                        is_alias_login = account.name != auth_as_local;
+                        self.access_token(account_id)
+                            .await
+                            .and_then(|token| AccessToken::new(token, req.remote_ip))
+                    }
+                    SecretVerificationResult::Invalid => Err(trc::AuthEvent::Failed
+                        .into_err()
+                        .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                        .ctx(trc::Key::AccountId, account_id)
+                        .ctx(trc::Key::SpanId, req.session_id)
+                        .reason("Authentication failed")),
+                    SecretVerificationResult::MissingMfaToken => Err(trc::AuthEvent::MfaRequired
+                        .into_err()
+                        .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                        .ctx(trc::Key::AccountId, account_id)
+                        .ctx(trc::Key::SpanId, req.session_id)
+                        .reason("MFA token required")),
+                }
+            } else {
+                Err(trc::AuthEvent::Error
+                    .into_err()
+                    .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                    .ctx(trc::Key::AccountId, account_id)
+                    .reason("Account not found in registry"))
+            }
+        } else {
+            Err(trc::AuthEvent::Failed
+                .into_err()
+                .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                .reason("Account not found"))
+        }?;
+
+        // Enforce alias login restrictions
+        if is_alias_login && !token.has_permission(Permission::AuthenticateWithAlias) {
+            return Err(trc::AuthEvent::Failed
+                .into_err()
+                .ctx(trc::Key::AccountName, CompactString::from(auth_as_address))
+                .ctx(trc::Key::AccountId, token.account_id())
+                .ctx(trc::Key::SpanId, req.session_id)
+                .reason("Authenticated using an email alias but account does not have AuthenticateAlias permission"));
+        }
+
+        // Validate master user access
+        if username.is_master() {
+            token.assert_has_permissions(&[Permission::Impersonate, Permission::Authenticate])?;
+            let address = username.account().address();
+            let master_address = auth_as_address;
+            if let Some(account_id) = self.impersonated_account_id(username.account()).await? {
+                trc::event!(
+                    Auth(trc::AuthEvent::Success),
+                    AccountName = CompactString::from(address),
+                    AccountId = account_id,
+                    SpanId = req.session_id,
+                    Address = CompactString::from(master_address),
+                );
+
+                self.access_token(account_id)
+                    .await
+                    .map(AccessToken::new_maybe_invalid)
+            } else {
+                Err(trc::AuthEvent::Failed
+                    .into_err()
+                    .ctx(trc::Key::AccountName, CompactString::from(address))
+                    .ctx(trc::Key::Address, CompactString::from(master_address))
+                    .reason("Master user account not found"))
+            }
+        } else {
+            trc::event!(
+                Auth(trc::AuthEvent::Success),
+                AccountName = CompactString::from(auth_as_address),
+                AccountId = token.account_id(),
+                SpanId = req.session_id,
+            );
+
+            Ok(token)
+        }
+    }
+
+    async fn authenticate_bearer(
+        &self,
+        req: &AuthRequest,
+        username: Option<&str>,
+        token: &str,
+    ) -> trc::Result<Authenticated> {
+        // Handle API key authentication
+        if let Some(key) = ApiKey::parse(token) {
+            return self
+                .validate_credential(
+                    key.account_id,
+                    key.credential_id,
+                    key.secret.as_ref(),
+                    req.remote_ip,
+                    req.session_id,
+                )
+                .await
+                .map(|access_token| Authenticated {
+                    access_token,
+                    expires_in: None,
+                });
+        }
+
+        #[cfg(feature = "dev_mode")]
+        if std::env::var("API_TOKEN_ADMIN").is_ok_and(|admin_token| admin_token == token) {
+            return Ok(Authenticated {
+                access_token: AccessToken::new_admin(),
+                expires_in: None,
+            });
+        }
+
+        if token.starts_with(TOKEN_HEADER) {
+            return self.authenticate_oauth_token(req, token).await;
+        }
+
+        // Obtain external directory, if any. When no username is supplied
+        // (e.g. HTTP bearer auth), peek at the JWT claims to find the
+        // user's domain so per-domain OIDC directories are reachable.
+        let directory = self.bearer_directory(username, token).await?;
+
+        // Try external directory authentication first if supported, then fallback to internal OAuth.
+        let mut external_error = None;
+        if let Some(directory) = directory
+            && directory.has_bearer_token_support()
+        {
+            match self
+                .authenticate_external_token(directory, token)
+                .await
+                .and_then(|external| {
+                    let token_scope = match external.access {
+                        TokenAccess::Unrestricted => None,
+                        TokenAccess::Scoped(scopes) => Some(TokenScope::External {
+                            scopes: OAuthScopes::from_external(scopes),
+                        }),
+                        TokenAccess::Identity => {
+                            return Err(trc::AuthEvent::Failed.into_err().reason(
+                                "Token was issued to the booking and poll pages and only identifies the visitor there",
+                            ));
+                        }
+                    };
+                    Ok((external, token_scope))
+                }) {
+                Ok((external, token_scope)) => {
+                    self.assert_account_directory(&external.account.email, directory)
+                        .await?;
+                    let expires_in = external.expires_at.map(|exp| exp.saturating_sub(now()));
+                    let account_name = CompactString::from(external.account.email.as_str());
+                    let access_token = self
+                        .build_directory_token(external.account, req.remote_ip)
+                        .await?;
+                    trc::event!(
+                        Auth(trc::AuthEvent::Success),
+                        AccountName = account_name,
+                        AccountId = access_token.account_id(),
+                        SpanId = req.session_id,
+                        Details = "Authenticated with external OAuth token",
+                    );
+                    return Ok(Authenticated {
+                        access_token: access_token.with_token_scope(token_scope),
+                        expires_in,
+                    });
+                }
+                Err(err) => {
+                    external_error = Some(err);
+                }
+            }
+        }
+
+        // Internal OAuth
+        match self.authenticate_oauth_token(req, token).await {
+            Ok(authenticated) => Ok(authenticated),
+            Err(err) => {
+                if let Some(external_error) = external_error {
+                    Err(external_error)
+                } else {
+                    Err(err)
                 }
             }
         }
     }
 
-    async fn route_auth_request(&self, req: &AuthRequest) -> trc::Result<AccessToken> {
-        match &req.credentials {
-            Credentials::Basic {
-                username,
-                secret,
-                mfa_token,
-            } => {
-                let mut username = UsernameParts::new(username);
+    pub async fn authenticate_external_token(
+        &self,
+        directory: &Directory,
+        token: &str,
+    ) -> trc::Result<ExternalToken> {
+        let resources = &self.core.network.resources;
+        let applications = &self.inner.data.applications;
+        let app_policy = self.app_origin_policy(None);
+        directory
+            .authenticate_token(
+                token,
+                &TokenContext {
+                    is_resource: &|audience| {
+                        let audience = audience.strip_suffix('/').unwrap_or(audience);
+                        resources
+                            .identifiers
+                            .iter()
+                            .any(|identifier| identifier.eq_ignore_ascii_case(audience))
+                    },
+                    is_first_party: &|client_id| {
+                        applications.is_first_party_client(client_id, app_policy)
+                    },
+                    is_pages_client: &|client_id| PagesClientId::parse(client_id).is_some(),
+                },
+            )
+            .await
+    }
 
-                // Try to authenticate as fallback admin if configured
-                if let Some((fallback_user, fallback_hash)) = &self.registry().recovery_admin()
-                    && username.auth_as().address() == fallback_user
-                {
-                    return if verify_secret_hash(fallback_hash, secret.as_bytes()).await? {
-                        if username.is_master() {
-                            let address = username.account().address();
-                            if let Some(account_id) =
-                                self.account_id_from_email(address, false).await?
-                            {
-                                trc::event!(
-                                    Auth(trc::AuthEvent::Success),
-                                    AccountName = address.to_string(),
-                                    AccountId = account_id,
-                                    SpanId = req.session_id,
-                                    Details = fallback_user.to_string(),
-                                );
-
-                                self.access_token(account_id)
-                                    .await
-                                    .and_then(|token| AccessToken::new(token, req.remote_ip))
-                            } else {
-                                Err(trc::AuthEvent::Failed
-                                    .into_err()
-                                    .ctx(trc::Key::AccountName, address.to_string())
-                                    .reason("Master user account not found for fallback admin authentication"))
-                            }
-                        } else {
-                            trc::event!(
-                                Auth(trc::AuthEvent::Success),
-                                AccountName = fallback_user.to_string(),
-                                SpanId = req.session_id,
-                            );
-
-                            Ok(AccessToken::new_admin())
-                        }
-                    } else {
-                        Err(trc::AuthEvent::Failed
-                            .into_err()
-                            .ctx(trc::Key::AccountName, fallback_user.to_string())
-                            .ctx(trc::Key::SpanId, req.session_id)
-                            .reason("Fallback admin authentication failed"))
-                    };
-                }
-
-                // Add domain if missing, use the default domain
-                self.add_missing_domain(&mut username.account);
-                if let Some(master_user) = &mut username.master_user {
-                    self.add_missing_domain(master_user);
-                }
-
-                // Obtain domain
-                let auth_as = username.auth_as();
-                let auth_as_address = auth_as.address();
-                let auth_as_local = auth_as.local();
-                let auth_as_domain = auth_as.domain().unwrap();
-                let domain = self.resolve_domain(auth_as_domain).await?;
-
-                // Authenticate app passwords
-                if let Some(app_pass) = AppPassword::parse(secret) {
-                    if username.is_master() {
-                        return Err(trc::AuthEvent::Failed
-                            .into_err()
-                            .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                            .ctx(trc::Key::SpanId, req.session_id)
-                            .reason("App passwords cannot be used for impersonation"));
-                    }
-                    return if let Some(account_id) =
-                        self.account_id_from_parts(auth_as_local, domain.id).await?
-                    {
-                        self.validate_credential(
-                            account_id,
-                            app_pass.credential_id,
-                            app_pass.secret.as_ref(),
-                            req.remote_ip,
-                            req.session_id,
-                        )
-                        .await
-                    } else {
-                        Err(trc::AuthEvent::Failed
-                            .into_err()
-                            .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                            .reason("App password authentication failed: account not found"))
-                    };
-                }
-
-                // Obtain external directory, if any
-                let mut is_alias_login = false;
-                let token = if let Some(directory) = self.get_directory_for_cached_domain(&domain) {
-                    let directory_account = if username.is_master() {
-                        directory
-                            .authenticate(&Credentials::Basic {
-                                username: auth_as_address.to_string(),
-                                secret: secret.clone(),
-                                mfa_token: mfa_token.clone(),
-                            })
-                            .await?
-                    } else {
-                        directory.authenticate(&req.credentials).await?
-                    };
-
-                    is_alias_login = directory_account.email != auth_as_address;
-                    self.build_directory_token(directory_account, req.remote_ip)
-                        .await
-                } else if let Some(account_id) =
-                    self.account_id_from_parts(auth_as_local, domain.id).await?
-                {
-                    if let Some(account) = self
-                        .registry()
-                        .object::<structs::Account>(account_id.into())
-                        .await?
-                        .and_then(|account| account.into_user())
-                    {
-                        let Some(credential) = account.password_credential() else {
-                            return Err(trc::AuthEvent::Failed
-                                .into_err()
-                                .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                                .ctx(trc::Key::AccountId, account_id)
-                                .ctx(trc::Key::SpanId, req.session_id)
-                                .reason("Password credential not found for account"));
-                        };
-
-                        match verify_mfa_secret_hash(
-                            credential.otp_auth.as_deref(),
-                            mfa_token.as_deref(),
-                            credential.secret.as_str(),
-                            secret,
-                        )
-                        .await?
-                        {
-                            SecretVerificationResult::Valid => {
-                                is_alias_login = account.name != auth_as_local;
-                                self.access_token(account_id)
-                                    .await
-                                    .and_then(|token| AccessToken::new(token, req.remote_ip))
-                            }
-                            SecretVerificationResult::Invalid => Err(trc::AuthEvent::Failed
-                                .into_err()
-                                .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                                .ctx(trc::Key::AccountId, account_id)
-                                .ctx(trc::Key::SpanId, req.session_id)
-                                .reason("Authentication failed")),
-                            SecretVerificationResult::MissingMfaToken => {
-                                Err(trc::AuthEvent::MfaRequired
-                                    .into_err()
-                                    .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                                    .ctx(trc::Key::AccountId, account_id)
-                                    .ctx(trc::Key::SpanId, req.session_id)
-                                    .reason("MFA token required"))
-                            }
-                        }
-                    } else {
-                        Err(trc::AuthEvent::Error
-                            .into_err()
-                            .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                            .ctx(trc::Key::AccountId, account_id)
-                            .reason("Account not found in registry"))
-                    }
-                } else {
-                    Err(trc::AuthEvent::Failed
-                        .into_err()
-                        .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                        .reason("Account not found"))
-                }?;
-
-                // Enforce alias login restrictions
-                if is_alias_login && !token.has_permission(Permission::AuthenticateWithAlias) {
-                    return Err(trc::AuthEvent::Failed
-                        .into_err()
-                        .ctx(trc::Key::AccountName, auth_as_address.to_string())
-                        .ctx(trc::Key::AccountId, token.account_id())
-                        .ctx(trc::Key::SpanId, req.session_id)
-                        .reason("Authenticated using an email alias but account does not have AuthenticateAlias permission"));
-                }
-
-                // Validate master user access
-                if username.is_master() {
-                    token.assert_has_permissions(&[
-                        Permission::Impersonate,
-                        Permission::Authenticate,
-                    ])?;
-                    let address = username.account().address();
-                    let master_address = auth_as_address;
-                    let mut account_id = self.account_id_from_email(address, false).await?;
-                    if account_id.is_none()
-                        && let Some(impersonated_domain) = username.account().domain()
-                        && let Some(impersonated_domain_cache) =
-                            self.domain(impersonated_domain).await?
-                        && let Some(directory) =
-                            self.get_directory_for_cached_domain(&impersonated_domain_cache)
-                        && let Recipient::Account(account) = directory.recipient(address).await?
-                    {
-                        account_id = Some(Box::pin(self.synchronize_account(account)).await?.id);
-                    }
-                    if let Some(account_id) = account_id {
-                        trc::event!(
-                            Auth(trc::AuthEvent::Success),
-                            AccountName = address.to_string(),
-                            AccountId = account_id,
-                            SpanId = req.session_id,
-                            Details = master_address.to_string(),
-                        );
-
-                        self.access_token(account_id)
-                            .await
-                            .map(AccessToken::new_maybe_invalid)
-                    } else {
-                        Err(trc::AuthEvent::Failed
-                            .into_err()
-                            .ctx(trc::Key::AccountName, address.to_string())
-                            .details(master_address.to_string())
-                            .reason("Master user account not found"))
-                    }
-                } else {
-                    trc::event!(
-                        Auth(trc::AuthEvent::Success),
-                        AccountName = auth_as_address.to_string(),
-                        AccountId = token.account_id(),
-                        SpanId = req.session_id,
-                    );
-
-                    Ok(token)
-                }
-            }
-            Credentials::Bearer { username, token } => {
-                // Handle API key authentication
-                if let Some(key) = ApiKey::parse(token) {
-                    return self
-                        .validate_credential(
-                            key.account_id,
-                            key.credential_id,
-                            key.secret.as_ref(),
-                            req.remote_ip,
-                            req.session_id,
-                        )
-                        .await;
-                }
-
-                #[cfg(feature = "dev_mode")]
-                if std::env::var("API_TOKEN_ADMIN").is_ok_and(|admin_token| &admin_token == token) {
-                    return Ok(AccessToken::new_admin());
-                }
-
-                // Obtain external directory, if any. When no username is supplied
-                // (e.g. HTTP bearer auth), peek at the JWT claims to find the
-                // user's domain so per-domain OIDC directories are reachable.
-                let directory = if let Some(username) = username.as_deref().map(UsernameParts::new)
-                {
-                    if let Some(domain_name) = username.auth_as().domain() {
-                        self.get_directory_for_domain(domain_name).await?
-                    } else if let Some(domain_name) = extract_jwt_domain(token) {
-                        self.get_directory_for_domain(&domain_name).await?
-                    } else {
-                        self.get_default_directory()
-                    }
-                } else if let Some(domain_name) = extract_jwt_domain(token) {
-                    self.get_directory_for_domain(&domain_name).await?
-                } else {
-                    self.get_default_directory()
-                };
-
-                // Try external directory authentication first if supported, then fallback to internal OAuth.
-                let mut external_error = None;
-                if let Some(directory) = directory
-                    && directory.has_bearer_token_support()
-                {
-                    match directory.authenticate(&req.credentials).await {
-                        Ok(result) => {
-                            return self.build_directory_token(result, req.remote_ip).await;
-                        }
-                        Err(err) => {
-                            external_error = Some(err);
-                        }
-                    }
-                }
-
-                // Internal OAuth
-                match self
-                    .validate_access_token(GrantType::AccessToken.into(), token)
-                    .await
-                {
-                    Ok(token_info) => self
-                        .access_token(token_info.account_id)
-                        .await
-                        .and_then(|token| AccessToken::new(token, req.remote_ip)),
-                    Err(err) => {
-                        if let Some(external_error) = external_error {
-                            Err(external_error)
-                        } else {
-                            Err(err)
-                        }
-                    }
-                }
-            }
+    async fn assert_account_directory(
+        &self,
+        email: &str,
+        directory: &Arc<Directory>,
+    ) -> trc::Result<()> {
+        let account_directory = match email.rsplit_once('@') {
+            Some((_, domain)) => self
+                .get_directory_for_domain(domain)
+                .await
+                .caused_by(trc::location!())?,
+            None => None,
+        };
+        if account_directory
+            .is_some_and(|account_directory| Arc::ptr_eq(account_directory, directory))
+        {
+            Ok(())
+        } else {
+            Err(trc::AuthEvent::Failed
+                .into_err()
+                .ctx(trc::Key::AccountName, CompactString::from(email))
+                .reason(
+                    "The account's domain is not served by the directory that authenticated it",
+                ))
         }
+    }
+
+    async fn authenticate_oauth_token(
+        &self,
+        req: &AuthRequest,
+        token: &str,
+    ) -> trc::Result<Authenticated> {
+        let token_info = self
+            .decode_access_token(GrantType::AccessToken.into(), token)
+            .map_err(|err| {
+                if err.matches(trc::EventType::Auth(trc::AuthEvent::Error)) {
+                    trc::AuthEvent::Failed.into_err().caused_by(err)
+                } else {
+                    err
+                }
+            })?;
+        let Some(grant) = token_info.grant else {
+            return Err(trc::AuthEvent::Failed
+                .into_err()
+                .details("Access token is not bound to an OAuth grant"));
+        };
+        let inner = self.access_token(token_info.account_id).await?;
+        assert_credential_version(token_info.credential_version, inner.credential_version())?;
+        let token_scope = self
+            .oauth_grant_scope(grant.id, token_info.account_id)
+            .await?;
+
+        let access_token = AccessToken::renew(inner, None, Some(token_scope), req.remote_ip)?;
+        trc::event!(
+            Auth(trc::AuthEvent::Success),
+            AccountId = token_info.account_id,
+            Id = grant.id,
+            SpanId = req.session_id,
+            Details = "Authenticated with OAuth token",
+        );
+        Ok(Authenticated {
+            access_token,
+            expires_in: Some(token_info.expires_in),
+        })
+    }
+
+    pub async fn authenticate_visitor(
+        &self,
+        token: &str,
+        remote_ip: IpAddr,
+    ) -> trc::Result<Option<u32>> {
+        if !token.starts_with(TOKEN_HEADER) {
+            return self.authenticate_external_visitor(token, remote_ip).await;
+        }
+        let Some(token_info) = self
+            .decode_access_token(GrantType::AccessToken.into(), token)
+            .ok()
+        else {
+            return Ok(None);
+        };
+        let Some(grant) = token_info.grant else {
+            return Ok(None);
+        };
+        let Some(stored) = self
+            .oauth_grant(grant.id)
+            .await?
+            .filter(|stored| stored.account_id() == token_info.account_id)
+        else {
+            return Ok(None);
+        };
+        let scopes = OAuthScopes::from_grant(&stored.grant);
+        if !scopes.intersects(OAuthScopes::CALENDARS | OAuthScopes::FULL)
+            && (stored.grant.client_kind != OAuthClientKind::MetadataDocument
+                || !self.is_pages_grant(&stored.grant.client_id).await?)
+        {
+            return Ok(None);
+        }
+        let inner = match self.access_token(token_info.account_id).await {
+            Ok(inner) => inner,
+            Err(err) => return visitor_failure(err),
+        };
+        if assert_credential_version(token_info.credential_version, inner.credential_version())
+            .is_err()
+        {
+            return Ok(None);
+        }
+        Ok(AccessToken::renew(
+            inner,
+            None,
+            Some(TokenScope::Grant {
+                grant_id: stored.id,
+                scopes,
+            }),
+            remote_ip,
+        )
+        .ok()
+        .filter(|access_token| access_token.has_permission(Permission::Authenticate))
+        .map(|access_token| access_token.account_id()))
+    }
+
+    async fn authenticate_external_visitor(
+        &self,
+        token: &str,
+        remote_ip: IpAddr,
+    ) -> trc::Result<Option<u32>> {
+        let Some(directory) = self.visitor_directory(token) else {
+            return Ok(None);
+        };
+        let external = match self.authenticate_external_token(directory, token).await {
+            Ok(external) => external,
+            Err(err) => return visitor_failure(err),
+        };
+        let is_allowed = match external.access {
+            TokenAccess::Unrestricted => true,
+            TokenAccess::Scoped(scopes) => {
+                scopes.contains(ExternalScopes::CALENDARS) || scopes.contains(ExternalScopes::FULL)
+            }
+            TokenAccess::Identity => match external.pages_client.as_deref() {
+                Some(client_id) => self.is_pages_grant(client_id).await?,
+                None => false,
+            },
+        };
+        if !is_allowed {
+            return Ok(None);
+        }
+        if let Err(err) = self
+            .assert_account_directory(&external.account.email, directory)
+            .await
+        {
+            return visitor_failure(err);
+        }
+        match self
+            .build_directory_token(external.account, remote_ip)
+            .await
+        {
+            Ok(access_token) => Ok(access_token
+                .has_permission(Permission::Authenticate)
+                .then(|| access_token.account_id())),
+            Err(err) => visitor_failure(err),
+        }
+    }
+
+    pub(crate) fn visitor_directory(&self, token: &str) -> Option<&Arc<Directory>> {
+        let payload = JwtClaims::decode_payload(token)?;
+        let issuer = JwtClaims::parse(&payload)?.iss?;
+        self.get_directory_for_issuer(&issuer)
+            .or_else(|| {
+                self.get_default_directory()
+                    .filter(|directory| directory.accepts_oidc_issuer(&issuer))
+            })
+            .filter(|directory| directory.has_bearer_token_support())
+    }
+
+    pub async fn impersonated_account_id(&self, username: &Username) -> trc::Result<Option<u32>> {
+        let address = username.address();
+
+        if let Some(account_id) = self.account_id_from_email(address, false).await? {
+            return Ok(Some(account_id));
+        }
+
+        if let Some(domain) = username.domain()
+            && let Some(domain_cache) = self.domain(domain).await?
+            && let Some(directory) = self.get_directory_for_cached_domain(&domain_cache)
+            && let Recipient::Account(account) = directory.recipient(address).await?
+        {
+            return Ok(Some(self.synchronize_account(account).await?.id));
+        }
+
+        Ok(None)
     }
 
     async fn validate_credential(
@@ -403,7 +715,13 @@ impl Server {
                 })
             {
                 if credential.credential_id.document_id() == credential_id {
-                    if !verify_secret_hash(&credential.secret, secret).await? {
+                    if !verify_secret_hash(
+                        &self.inner.data.password_verifier,
+                        &credential.secret,
+                        secret,
+                    )
+                    .await?
+                    {
                         return Err(trc::AuthEvent::Failed
                             .into_err()
                             .ctx(trc::Key::AccountName, account.name)
@@ -475,7 +793,7 @@ impl Server {
         } else {
             Err(trc::AuthEvent::Failed
                 .into_err()
-                .ctx(trc::Key::Details, domain_name.to_string())
+                .ctx(trc::Key::Domain, CompactString::from(domain_name))
                 .reason("Domain not found"))
         }
     }
@@ -484,7 +802,7 @@ impl Server {
         if address.domain().is_none() {
             trc::event!(
                 Auth(trc::AuthEvent::Warning),
-                AccountName = address.address().to_string(),
+                AccountName = CompactString::from(address.address()),
                 Reason = "No domain in username",
             );
             address.domain_start = address.name.len() + 1;
@@ -497,18 +815,34 @@ impl Server {
         account: directory::Account,
         remote_ip: IpAddr,
     ) -> trc::Result<AccessToken> {
-        let account = Box::pin(self.synchronize_account(account)).await?;
+        let account = self.synchronize_account(account).await?;
         self.access_token_from_account(account.id, account.account)
             .await
             .and_then(|token| AccessToken::new(token, remote_ip))
     }
 
+    pub(crate) async fn bearer_directory(
+        &self,
+        username: Option<&str>,
+        token: &str,
+    ) -> trc::Result<Option<&Arc<Directory>>> {
+        let username = username.map(UsernameParts::new);
+        match username
+            .as_ref()
+            .and_then(|username| username.auth_as().domain())
+        {
+            Some(domain_name) => self.get_directory_for_domain(domain_name).await,
+            None => self.get_directory_for_token(token).await,
+        }
+    }
+
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
     pub async fn get_directory_for_domain(
         &self,
         domain_name: &str,
     ) -> trc::Result<Option<&Arc<Directory>>> {
         // SPDX-SnippetBegin
-        // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
         // SPDX-License-Identifier: LicenseRef-SEL
         #[cfg(feature = "enterprise")]
         if self.core.is_enterprise_edition() {
@@ -525,9 +859,86 @@ impl Server {
         Ok(self.get_default_directory())
     }
 
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+    pub async fn get_directory_for_host(&self, host: &str) -> trc::Result<Option<&Arc<Directory>>> {
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        if self.core.is_enterprise_edition() {
+            let registrable_len = psl::domain_str(host).map_or(host.len(), str::len);
+            let mut name = host;
+            loop {
+                if let Some(directory) = self
+                    .domain(name)
+                    .await
+                    .caused_by(trc::location!())?
+                    .and_then(|domain| domain.id_directory)
+                    .and_then(|id_directory| self.core.storage.directories.get(&id_directory))
+                {
+                    return Ok(Some(directory));
+                }
+                match name.split_once('.') {
+                    Some((_, parent)) if parent.len() >= registrable_len => name = parent,
+                    _ => break,
+                }
+            }
+        }
+        // SPDX-SnippetEnd
+
+        Ok(self.get_default_directory())
+    }
+
+    async fn get_directory_for_token(&self, token: &str) -> trc::Result<Option<&Arc<Directory>>> {
+        let Some(payload) = JwtClaims::decode_payload(token) else {
+            return Ok(self.get_default_directory());
+        };
+        let Some(claims) = JwtClaims::parse(&payload) else {
+            return Ok(self.get_default_directory());
+        };
+
+        if let Some(directory) = claims
+            .iss
+            .as_deref()
+            .and_then(|issuer| self.get_directory_for_issuer(issuer))
+        {
+            return Ok(Some(directory));
+        }
+
+        match claims.domain() {
+            Some(domain_name) => self.get_directory_for_domain(domain_name).await,
+            None => Ok(self.get_default_directory()),
+        }
+    }
+
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+    fn get_directory_for_issuer(&self, issuer: &str) -> Option<&Arc<Directory>> {
+        // SPDX-SnippetBegin
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+        // SPDX-License-Identifier: LicenseRef-SEL
+        #[cfg(feature = "enterprise")]
+        if self.core.is_enterprise_edition() {
+            let mut matches = self
+                .core
+                .storage
+                .directories
+                .values()
+                .filter(|directory| directory.accepts_oidc_issuer(issuer));
+
+            return match (matches.next(), matches.next()) {
+                (Some(directory), None) => Some(directory),
+                _ => None,
+            };
+        }
+        // SPDX-SnippetEnd
+
+        None
+    }
+
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
     pub fn get_directory_for_cached_domain(&self, domain: &DomainCache) -> Option<&Arc<Directory>> {
         // SPDX-SnippetBegin
-        // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+        // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
         // SPDX-License-Identifier: LicenseRef-SEL
         #[cfg(feature = "enterprise")]
         if self.core.is_enterprise_edition() {
@@ -542,25 +953,50 @@ impl Server {
     }
 }
 
-fn extract_jwt_domain(token: &str) -> Option<String> {
-    let mut parts = token.split('.');
-    let _header = parts.next()?;
-    let payload = parts.next()?;
-    let _signature = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    let payload_bytes = general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?;
-    let claims: serde_json::Value = serde_json::from_slice(&payload_bytes).ok()?;
-    for claim in ["email", "preferred_username", "upn"] {
-        if let Some(val) = claims.get(claim).and_then(|v| v.as_str())
-            && let Some((_, domain)) = val.rsplit_once('@')
-            && !domain.is_empty()
-        {
-            return Some(domain.to_ascii_lowercase());
+#[derive(Deserialize)]
+struct JwtClaims<'x> {
+    #[serde(borrow, default)]
+    iss: Option<Cow<'x, str>>,
+    #[serde(borrow, default)]
+    email: Option<Cow<'x, str>>,
+    #[serde(borrow, default)]
+    preferred_username: Option<Cow<'x, str>>,
+    #[serde(borrow, default)]
+    upn: Option<Cow<'x, str>>,
+}
+
+impl<'x> JwtClaims<'x> {
+    fn decode_payload(token: &str) -> Option<Vec<u8>> {
+        if token.starts_with(TOKEN_HEADER) {
+            return None;
         }
+
+        let mut parts = token.split('.');
+        let _header = parts.next()?;
+        let payload = parts.next()?;
+        let _signature = parts.next()?;
+        if parts.next().is_some() {
+            return None;
+        }
+
+        URL_SAFE_NO_PAD.decode(payload).ok()
     }
-    None
+
+    fn parse(payload: &'x [u8]) -> Option<Self> {
+        serde_json::from_slice(payload).ok()
+    }
+
+    fn domain(&self) -> Option<&str> {
+        [&self.email, &self.preferred_username, &self.upn]
+            .into_iter()
+            .flatten()
+            .find_map(|claim| {
+                claim
+                    .rsplit_once('@')
+                    .map(|(_, domain)| domain)
+                    .filter(|domain| !domain.is_empty())
+            })
+    }
 }
 
 impl UsernameParts {
@@ -658,3 +1094,15 @@ impl AuthRequest {
         }
     }
 }
+
+fn visitor_failure(err: trc::Error) -> trc::Result<Option<u32>> {
+    match err.event_type() {
+        trc::EventType::Store(_) | trc::EventType::Auth(trc::AuthEvent::Unavailable) => Err(err),
+        _ => Ok(None),
+    }
+}
+
+#[cfg(all(test, stalwart_tests))]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/common/src/auth/authentication/tests.rs"]
+mod tests;

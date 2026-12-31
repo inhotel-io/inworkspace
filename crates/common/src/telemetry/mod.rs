@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+ * SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
  *
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
@@ -69,33 +69,10 @@ impl Telemetry {
         Collector::set_metrics(self.metrics);
         Collector::reload();
     }
-
-    #[cfg(feature = "test_mode")]
-    pub fn test_tracer(level: trc::Level) {
-        let mut interests = trc::ipc::subscriber::Interests::default();
-        for event in trc::EventType::variants() {
-            if level.is_contained(event.level()) {
-                interests.set(*event);
-            }
-        }
-
-        spawn_console_tracer(
-            SubscriberBuilder::new("stderr".to_string())
-                .with_interests(interests.clone())
-                .with_lossy(false),
-            crate::config::telemetry::ConsoleTracer {
-                ansi: true,
-                multiline: false,
-                buffered: false,
-            },
-        );
-
-        Collector::union_interests(interests);
-        Collector::reload();
-    }
 }
 
 impl TelemetrySubscriberType {
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
     pub fn spawn(self, builder: SubscriberBuilder, is_enterprise: bool) {
         match self {
             TelemetrySubscriberType::ConsoleTracer(settings) => {
@@ -109,7 +86,7 @@ impl TelemetrySubscriberType {
                 tracers::journald::spawn_journald_tracer(builder, subscriber)
             }
             // SPDX-SnippetBegin
-            // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+            // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
             // SPDX-License-Identifier: LicenseRef-SEL
             #[cfg(feature = "enterprise")]
             TelemetrySubscriberType::StoreTracer(subscriber) => {
@@ -120,3 +97,8 @@ impl TelemetrySubscriberType {
         }
     }
 }
+
+#[cfg(stalwart_tests)]
+#[rustfmt::skip]
+#[path = "../../../../../stalwart-tests/unit/common/src/telemetry/test_support.rs"]
+mod test_support;
